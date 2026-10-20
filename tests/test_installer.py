@@ -1,6 +1,7 @@
 """install_build / make_backup / restore_backup: Phase A, which may only change the Kodi home once apply starts."""
 
 import base64
+import dataclasses
 import hashlib
 import os
 import sqlite3
@@ -251,6 +252,14 @@ def backups(env, pattern="*.zip"):
 
 def put(path, data):
     LocalFS().write_bytes(path, data)
+
+
+def saved_logins_file(env):
+    return os.path.join(env.paths.keep, "logins.json")
+
+
+def sidecar(backup_zip):
+    return backup_zip + ".record.json"
 
 
 # ---- the happy path --------------------------------------------------------------------------------
@@ -574,6 +583,7 @@ def test_apply_failure_without_backup(tmp_path):
     applying = read_applying(env.fs, env.paths)
     assert applying is not None and applying.backup == ""  # first start reports the interrupted install
     assert read_pending(env.fs, env.paths) is None
+    assert os.path.exists(saved_logins_file(env))  # R23: still needed, the home is half-installed and has no backup
 
 
 def test_apply_failure_when_the_restore_fails_too(tmp_path):
@@ -703,3 +713,110 @@ def test_restore_apply_failure_leaves_the_marker_for_first_start(tmp_path):
     out = restore_backup(env, b)
     assert out.reason == "apply_failed" and "No space left on device" in out.detail and out.backup == b
     assert read_applying(env.fs, env.paths).backup == b and read_pending(env.fs, env.paths) is None
+
+
+# ---- R22: a backup carries the install record ------------------------------------------------------
+
+PREVIOUS = InstallRecord(
+    "main", "VagVal Main", "1.0.0", "21.0.0", "21.89.99", ["plugin.video.seren"], "2026-01-01 00:00:00", complete=True
+)
+
+
+def test_backup_saves_the_install_record_next_to_it(tmp_path):
+    env, _entry = env_for(tmp_path)
+    write_record(env.fs, env.paths, PREVIOUS)
+    b = make_backup(env, "manual")
+    assert read(sidecar(b)) == read(env.paths.record)
+
+
+def test_restore_brings_back_the_backed_up_build_record(tmp_path):
+    env, entry = env_for(tmp_path)
+    write_record(env.fs, env.paths, PREVIOUS)
+    b = make_backup(env, "manual")
+    assert install_build(env, entry, "fresh", KeepOptions()).ok
+    assert read_record(env.fs, env.paths).version == "2.0.0"
+    assert restore_backup(env, b).ok
+    assert read_record(env.fs, env.paths) == dataclasses.replace(PREVIOUS, complete=False)  # first start completes it
+    assert os.path.exists(sidecar(b))  # the backup can be restored again
+
+
+def test_pruning_removes_the_sidecar_with_its_zip(tmp_path):
+    env, _entry = env_for(tmp_path)
+    write_record(env.fs, env.paths, PREVIOUS)
+    first = make_backup(env, "auto")
+    assert os.path.exists(sidecar(first))
+    second = make_backup(env, "auto")
+    assert sorted(os.listdir(env.paths.backups)) == sorted(os.path.basename(p) for p in (second, sidecar(second)))
+
+
+def test_backup_without_an_install_record_restores_as_before(tmp_path):
+    env, _entry = env_for(tmp_path)  # make_profile's install.json is "{}": no usable record
+    b = make_backup(env, "manual")
+    assert not os.path.exists(sidecar(b))
+    assert restore_backup(env, b).ok
+    record = read_record(env.fs, env.paths)
+    assert (record.build_id, record.version, record.complete) == ("backup", "20261020-100000", False)
+
+
+# ---- R23: the plain-text logins saved for an install do not linger ---------------------------------
+
+
+class FailingWriteFS(LocalFS):
+    """A LocalFS that cannot write files with the given base name."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def write_bytes(self, p, data):
+        if os.path.basename(p) == self.name:
+            raise OSError("No space left on device")
+        super().write_bytes(p, data)
+
+
+class StuckLoginsFS(LocalFS):
+    """A LocalFS that cannot remove keep/logins.json."""
+
+    def delete(self, p):
+        return False if os.path.basename(p) == "logins.json" else super().delete(p)
+
+
+def build_with_fen_store(tmp_path):
+    """A build that ships Fen Light's settings DB (logged out), so every saved login can be applied at once."""
+    members = good_build_members()
+    members[FEN_DB] = fen_db(tmp_path, {"rd.token": ("empty_setting", "empty_setting")})
+    return members
+
+
+def test_saved_logins_are_removed_after_a_clean_install(tmp_path):
+    env, entry = env_for(tmp_path, members=build_with_fen_store(tmp_path))
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.ok and out.report.pending_logins == {} and out.detail == ""
+    assert not os.path.exists(saved_logins_file(env))
+    assert seren_setting(env.paths.home, "trakt.auth") == "T"
+
+
+def test_saved_logins_stay_for_first_start_while_logins_are_pending(tmp_path):
+    env, entry = env_for(tmp_path)  # the build has no Fen Light: its settings DB is wiped and its login waits
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.ok and out.report.pending_logins and os.path.exists(saved_logins_file(env))
+
+
+def test_saved_logins_that_cannot_be_removed_are_a_warning(tmp_path):
+    env, entry = env_for(tmp_path, fs=StuckLoginsFS(), members=build_with_fen_store(tmp_path))
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.ok and "saved logins" in out.detail
+
+
+def test_saved_logins_are_removed_after_a_rolled_back_install(tmp_path):
+    env, entry = env_for(tmp_path, fs=FailingFS(fail_on_write=5, after_path_suffix="applying.json"))
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.reason == "apply_failed_restored" and not os.path.exists(saved_logins_file(env))
+
+
+@pytest.mark.parametrize("unwritable", ["files.json", "applying.json"])
+def test_saved_logins_are_removed_when_the_install_stops_after_saving_them(tmp_path, unwritable):
+    env, entry = env_for(tmp_path, fs=FailingWriteFS(unwritable))
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.reason == "save_failed" and digest_outside_data(env) == before
+    assert not os.path.exists(saved_logins_file(env))

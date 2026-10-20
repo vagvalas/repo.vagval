@@ -26,6 +26,7 @@ injected InstallUI.
 """
 
 import base64
+import dataclasses
 import datetime
 import os
 import re
@@ -43,6 +44,7 @@ from .manifest import Manifest
 from .package import PackageError, PackageMeta, build_package, estimate_size
 from .record import (
     Applying,
+    InstallRecord,
     Pending,
     WizardPaths,
     clear_applying,
@@ -51,6 +53,7 @@ from .record import (
     write_applying,
     write_json,
     write_pending,
+    write_record,
 )
 from .space import check_space, install_need
 from .staging import StagingError, stage
@@ -59,8 +62,9 @@ from .versions import in_range, kodi_major, kodi_range_for_major
 STAGES = ("download", "check", "backup", "install")
 INSTALL_MODES = ("fresh", "update")
 NOW_FORMAT = "%Y-%m-%d %H:%M:%S"  # what InstallEnv.now returns (Kodi's own date format in the Addons DB)
-KEEP_LOGINS = "logins.json"  # in paths.keep: the logins saved before the last install
+KEEP_LOGINS = "logins.json"  # in paths.keep: the logins saved for an install; removed once no longer needed
 KEEP_FILES_JSON = "files.json"  # in paths.keep: KEEP_FILES key -> base64 of the file, saved before the last install
+RECORD_SUFFIX = ".record.json"  # <backup zip> + this: the install record when the backup was made
 DOWNLOAD_RETRIES = 5  # failed requests in a row; the backoff then covers an outage of about 15 s
 
 _STAMP_FORMAT = "%Y%m%d-%H%M%S"
@@ -169,6 +173,23 @@ def _finish(env: InstallEnv) -> str:
     return ""
 
 
+def _read_record_at(fs: FS, paths: WizardPaths, path: str) -> Optional[InstallRecord]:
+    """The install record stored at path (install.json or a backup's sidecar); None when unusable or unreadable."""
+    try:
+        return read_record(fs, dataclasses.replace(paths, record=path))
+    except OSError:
+        return None
+
+
+def _saved_logins(paths: WizardPaths) -> str:
+    return os.path.join(paths.keep, KEEP_LOGINS)
+
+
+def _drop_saved_logins(env: InstallEnv) -> None:
+    """The plain-text logins saved for this install are no longer needed: the home is as it was, or restored."""
+    _quietly(lambda: env.fs.delete(_saved_logins(env.paths)))
+
+
 def download_path(paths: WizardPaths, entry: BuildEntry) -> str:
     """Where the build zip of entry is downloaded: <id>-<version>.zip in the downloads folder, as one plain file name
     whatever the catalog says."""
@@ -182,8 +203,10 @@ def make_backup(env: InstallEnv, label: str) -> str:
     """Back up the Kodi home to backups/<label>-<YYYYmmdd-HHMMSS>.zip and return its path.
 
     The zip is a package of kind "backup", id "backup", version the timestamp, for the whole Kodi major release
-    that is running (so it still restores after a point update). After an "auto" backup, the older auto-*.zip are
-    deleted. Raises PackageError (or another exception) when the backup cannot be made; nothing is deleted then.
+    that is running (so it still restores after a point update). When an install record exists, it is saved next to
+    the zip as <zip>RECORD_SUFFIX, for restore_backup. After an "auto" backup, the older auto-*.zip are deleted with
+    their records. Raises PackageError (or another exception) when the backup cannot be made; nothing is deleted
+    then, and no zip is left.
     """
     if not _LABEL.match(label):
         raise ValueError("a backup label is a plain lowercase word, not %r" % (label,))
@@ -192,16 +215,25 @@ def make_backup(env: InstallEnv, label: str) -> str:
     zip_path = os.path.join(env.paths.backups, name)
     kodi_min, kodi_max = kodi_range_for_major(kodi_major(env.kodi_version))
     meta = PackageMeta(kind="backup", id="backup", version=stamp, kodi_min=kodi_min, kodi_max=kodi_max, name="Backup")
+    record = _read_record_at(env.fs, env.paths, env.paths.record)
     env.ui.progress("backup", 0)
     tmp = _make_tmp(env)
     try:
         build_package(env.fs, env.paths.home, zip_path, meta, env.km, tmp_dir=tmp)
     finally:
         _drop_tmp(env)
+    if record is not None:
+        try:
+            write_record(env.fs, dataclasses.replace(env.paths, record=zip_path + RECORD_SUFFIX), record)
+        except Exception:
+            _quietly(lambda: env.fs.delete(zip_path))  # a backup is the zip and its record, or nothing
+            raise
     if label == "auto":
         for other in env.fs.listdir(env.paths.backups)[1]:
             if other != name and other.startswith("auto-") and other.endswith(".zip"):
-                env.fs.delete(os.path.join(env.paths.backups, other))
+                other_path = os.path.join(env.paths.backups, other)
+                if env.fs.delete(other_path):
+                    env.fs.delete(other_path + RECORD_SUFFIX)
     env.ui.progress("backup", 100)
     return zip_path
 
@@ -209,9 +241,10 @@ def make_backup(env: InstallEnv, label: str) -> str:
 def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     """Put the Kodi home back as backup_zip holds it: stage it, then apply it in "restore" mode.
 
-    Writes Pending(mode="restore", name="Backup") for first start. No keep data is collected: the backup holds the
-    user's own files and logins. applying.json names backup_zip while the restore runs, so an interrupted or failed
-    restore is offered again at first start. The backup zip itself is never deleted.
+    Writes Pending(mode="restore", name="Backup") for first start. The install record saved with the backup (if
+    any) becomes install.json again, with complete=False until first start finishes. No keep data is collected:
+    the backup holds the user's own files and logins. applying.json names backup_zip while the restore runs, so an
+    interrupted or failed restore is offered again at first start. The backup zip itself is never deleted.
     """
     try:
         return _restore(env, backup_zip)
@@ -230,6 +263,7 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
         detail = "%s is a %s, not a backup" % (backup_zip, manifest.kind)
         return InstallOutcome(False, "invalid_backup", detail, backup=backup_zip)
     env.ui.progress("check", 100)
+    record = _read_record_at(fs, paths, backup_zip + RECORD_SUFFIX)
     try:
         write_applying(fs, paths, Applying(manifest.id, manifest.version, backup_zip, env.now()))
     except OSError as exc:
@@ -237,6 +271,8 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     env.ui.progress("install", 0)
     try:
         report = apply_install(fs, paths, manifest, "restore", None, env.km, {}, {}, env.now())
+        if record is not None:  # instead of the record apply_install wrote for the "backup" package
+            write_record(fs, paths, dataclasses.replace(record, complete=False))
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name="Backup", version=manifest.version, mode="restore", skin=manifest.skin,
             binary_addons=list(manifest.binary_addons), enable=_enable(manifest),
@@ -334,10 +370,11 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         return InstallOutcome(False, "logins_unreadable", str(exc), backup=backup)
     try:
         keep_files = _read_keep_files(fs, paths.home, keep)
-        write_json(fs, os.path.join(paths.keep, KEEP_LOGINS), saved)
+        write_json(fs, _saved_logins(paths), saved)
         encoded = {key: base64.b64encode(data).decode("ascii") for key, data in keep_files.items()}
         write_json(fs, os.path.join(paths.keep, KEEP_FILES_JSON), encoded)
     except OSError as exc:
+        _drop_saved_logins(env)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
 
     # 7. Apply. install.json is put back as it was if apply fails and the backup is restored.
@@ -346,6 +383,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         record_bytes = fs.read_bytes(paths.record) if fs.exists(paths.record) else None  # type: Optional[bytes]
         write_applying(fs, paths, Applying(entry.id, entry.version, backup, env.now()))
     except OSError as exc:
+        _drop_saved_logins(env)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
     ui.progress("install", 0)
     try:
@@ -364,6 +402,9 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         _write_pending_logins(fs, paths, keep, saved, report.pending_logins)
     except OSError as exc:
         warnings.append("cannot save the logins still to restore: %s" % _describe(exc))
+    # The saved logins are all applied now; while some wait, first start needs them and removes them itself.
+    if not report.pending_logins and not fs.delete(_saved_logins(paths)):
+        warnings.append("cannot remove the saved logins %s" % _saved_logins(paths))
     warnings.append(_finish(env))
     ui.progress("install", 100)
     return InstallOutcome(True, detail="\n".join(w for w in warnings if w), backup=backup, report=report)
@@ -400,12 +441,14 @@ def _roll_back(env: InstallEnv, backup: str, record_bytes: Optional[bytes], exc:
     fs, paths = env.fs, env.paths
     detail = _describe(exc)
     _quietly(lambda: fs.delete(paths.pending))  # whatever happens next, this install is not pending
+    # When the home cannot be put back, the saved logins stay: it is half-installed and they may still be needed.
     if not backup:
         return InstallOutcome(False, "apply_failed", detail)
     restored = restore_backup(env, backup)
     if not restored.ok:
         detail += "\nrestoring the backup failed too: %s" % restored.detail
         return InstallOutcome(False, "apply_failed", detail, backup=backup)
+    _drop_saved_logins(env)
     if record_bytes is None:
         _quietly(lambda: fs.delete(paths.record))
     else:

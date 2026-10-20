@@ -1,0 +1,1 @@
+<addon id="skin.estuary" version="21.0.0"><extension point="xbmc.gui.skin" debugging="false"/><extension point="xbmc.addon.metadata"><platform>all</platform></extension></addon>

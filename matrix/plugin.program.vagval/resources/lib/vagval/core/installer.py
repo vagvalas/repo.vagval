@@ -6,13 +6,16 @@ own data folder changes (download, staging and temp folders, keep data, the auto
 apply is rolled back from the automatic backup.
 
 Every outcome is an InstallOutcome. Its reason when ok is False:
+- "unfinished_install": applying.json says an earlier install did not finish; detail names its backup (also in
+  backup), to be restored first. Nothing is changed. restore_backup still runs: it is the way out.
 - "kodi_version": the build is not for this Kodi.
 - "no_space": not enough free space for the install; detail says how much is needed.
 - "cancelled": the user cancelled, or declined to go on without a backup.
 - "download:<DownloadError reason>" ("download:network", "download:checksum_mismatch", "download:http_404", ...),
   or "download:write_failed" when the zip cannot be written to the wizard's folder.
-- "invalid_build": the zip failed the package check; detail holds the problems, one per line.
-- "backup_failed": the automatic backup could not be made.
+- "invalid_build": the zip failed the package check, or the wizard's tmp folder cannot be made for it; detail
+  holds the problems, one per line.
+- "backup_failed": the automatic backup could not be made (also when the wizard's tmp folder cannot be made).
 - "logins_unreadable": a login store cannot be read (locked, cannot be opened, I/O); detail names it. Turning off
   Keep logins gets past it. The automatic backup just made is kept (it is the newest copy of this setup).
 - "save_failed": the keep data or the applying marker could not be written to the wizard's folder.
@@ -48,6 +51,7 @@ from .record import (
     Pending,
     WizardPaths,
     clear_applying,
+    read_applying,
     read_json,
     read_record,
     write_applying,
@@ -130,12 +134,18 @@ def _tmp_dir(paths: WizardPaths) -> str:
     return os.path.join(paths.data, "tmp")
 
 
-def _make_tmp(env: InstallEnv) -> Optional[str]:
+def _make_tmp(env: InstallEnv) -> str:
+    """Create the tmp folder and return it. There is no fallback to the system temp folder: a backup's copies of
+    login databases must stay in the wizard's folder, and Android and tvOS may not let us write there anyway.
+    Raises OSError("cannot create <tmp folder>: ...") instead."""
     tmp = _tmp_dir(env.paths)
     try:
         env.fs.makedirs(tmp)
-    except Exception:
-        return None  # the system temp folder then; a check that cannot use it says so in its problems
+        made = env.fs.isdir(tmp)
+    except Exception as exc:
+        raise OSError("cannot create %s: %s" % (tmp, _describe(exc)))
+    if not made:
+        raise OSError("cannot create %s: something that is not a folder is in the way" % tmp)
     return tmp
 
 
@@ -152,7 +162,10 @@ def _drop_tmp(env: InstallEnv) -> None:
 
 
 def _stage(env: InstallEnv, zip_path: str, expected: Optional[BuildEntry]) -> Manifest:
-    tmp = _make_tmp(env)
+    try:
+        tmp = _make_tmp(env)
+    except OSError as exc:
+        raise StagingError([str(exc)])
     try:
         return stage(zip_path, env.fs, env.paths.staging, env.km, env.kodi_version, expected=expected, tmp_dir=tmp)
     finally:
@@ -217,7 +230,10 @@ def make_backup(env: InstallEnv, label: str) -> str:
     meta = PackageMeta(kind="backup", id="backup", version=stamp, kodi_min=kodi_min, kodi_max=kodi_max, name="Backup")
     record = _read_record_at(env.fs, env.paths, env.paths.record)
     env.ui.progress("backup", 0)
-    tmp = _make_tmp(env)
+    try:
+        tmp = _make_tmp(env)
+    except OSError as exc:
+        raise PackageError([str(exc)])
     try:
         build_package(env.fs, env.paths.home, zip_path, meta, env.km, tmp_dir=tmp)
     finally:
@@ -229,13 +245,31 @@ def make_backup(env: InstallEnv, label: str) -> str:
             _quietly(lambda: env.fs.delete(zip_path))  # a backup is the zip and its record, or nothing
             raise
     if label == "auto":
-        for other in env.fs.listdir(env.paths.backups)[1]:
-            if other != name and other.startswith("auto-") and other.endswith(".zip"):
-                other_path = os.path.join(env.paths.backups, other)
-                if env.fs.delete(other_path):
-                    env.fs.delete(other_path + RECORD_SUFFIX)
+        _prune_auto_backups(env, name)
     env.ui.progress("backup", 100)
     return zip_path
+
+
+def _path_key(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _prune_auto_backups(env: InstallEnv, newest: str) -> None:
+    """Delete the auto-*.zip other than newest, each with its record, but never the one applying.json names: until
+    it is restored, it may be the only copy of the setup from before an unfinished install. When applying.json is
+    there but cannot be read or parsed, nothing is deleted: it may name any of them."""
+    try:
+        applying = read_applying(env.fs, env.paths)
+    except OSError:
+        return
+    if applying is None and env.fs.exists(env.paths.applying):
+        return
+    named = _path_key(applying.backup) if applying is not None and applying.backup else None
+    for other in env.fs.listdir(env.paths.backups)[1]:
+        if other != newest and other.startswith("auto-") and other.endswith(".zip"):
+            other_path = os.path.join(env.paths.backups, other)
+            if _path_key(other_path) != named and env.fs.delete(other_path):
+                env.fs.delete(other_path + RECORD_SUFFIX)
 
 
 def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
@@ -295,6 +329,9 @@ def install_build(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptio
     """
     if mode not in INSTALL_MODES:
         raise ValueError("unknown install mode %r" % (mode,))
+    unfinished = _unfinished_install(env)
+    if unfinished is not None:
+        return unfinished
     zip_path = download_path(env.paths, entry)
     try:
         return _install(env, entry, mode, keep, zip_path)
@@ -302,6 +339,26 @@ def install_build(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptio
         _quietly(lambda: env.fs.delete(zip_path))
         _quietly(lambda: env.fs.rmtree(env.paths.staging))
         _drop_tmp(env)
+
+
+def _unfinished_install(env: InstallEnv) -> Optional[InstallOutcome]:
+    """The refusal to start while applying.json says an earlier install did not finish, or None to go ahead.
+
+    A new install would make a new automatic backup of the half-installed home and write its own applying.json,
+    losing the way back to the setup from before. A damaged applying.json reads as none, as every state file does.
+    """
+    try:
+        applying = read_applying(env.fs, env.paths)
+    except OSError as exc:
+        return InstallOutcome(False, "unfinished_install", "cannot read %s: %s" % (env.paths.applying, _describe(exc)))
+    if applying is None:
+        return None
+    what = "an install of %s %s did not finish" % (applying.build_id, applying.version)
+    if applying.backup:
+        detail = "%s: restore the backup %s first" % (what, applying.backup)
+    else:
+        detail = "%s, and it made no backup" % what
+    return InstallOutcome(False, "unfinished_install", detail, backup=applying.backup)
 
 
 def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, zip_path: str) -> InstallOutcome:

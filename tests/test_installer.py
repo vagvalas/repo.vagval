@@ -29,8 +29,9 @@ from vagval.core.installer import (
 )
 from vagval.core.keepmap import load_keepmap
 from vagval.core.manifest import load_manifest
-from vagval.core.package import plan_files
+from vagval.core.package import PackageError, plan_files
 from vagval.core.record import (
+    Applying,
     InstallRecord,
     Pending,
     WizardPaths,
@@ -38,6 +39,7 @@ from vagval.core.record import (
     read_json,
     read_pending,
     read_record,
+    write_applying,
     write_json,
     write_pending,
     write_record,
@@ -820,3 +822,129 @@ def test_saved_logins_are_removed_when_the_install_stops_after_saving_them(tmp_p
     out = install_build(env, entry, "fresh", KeepOptions())
     assert out.reason == "save_failed" and digest_outside_data(env) == before
     assert not os.path.exists(saved_logins_file(env))
+
+
+# ---- review fix 1: temporary copies never fall back to the system temp folder ----------------------
+
+
+class TmpFailsFS(LocalFS):
+    """A LocalFS that cannot create the wizard's tmp folder after `ok_calls` successful tries."""
+
+    def __init__(self, ok_calls=0):
+        self.ok_calls = ok_calls
+        self.calls = 0
+
+    def makedirs(self, p):
+        if os.path.basename(p) == "tmp":
+            self.calls += 1
+            if self.calls > self.ok_calls:
+                raise PermissionError(13, "Permission denied", p)
+        super().makedirs(p)
+
+
+@pytest.fixture
+def mkdtemp_dirs(monkeypatch):
+    """The dir= of every tempfile.mkdtemp call."""
+    folders = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def spy(*args, **kwargs):
+        folders.append(kwargs.get("dir"))
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", spy)
+    return folders
+
+
+def test_a_stray_file_at_the_tmp_folder_fails_staging_cleanly(tmp_path, mkdtemp_dirs):
+    env, entry = env_for(tmp_path)
+    put(tmp_folder(env), b"not a folder")
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.reason == "invalid_build" and "cannot create %s" % tmp_folder(env) in out.detail
+    assert digest_outside_data(env) == before and backups(env) == [] and mkdtemp_dirs == []
+    assert read_applying(env.fs, env.paths) is None
+
+
+def test_a_stray_file_at_the_tmp_folder_fails_the_backup_cleanly(tmp_path, mkdtemp_dirs):
+    env, _entry = env_for(tmp_path)
+    put(tmp_folder(env), b"not a folder")
+    with pytest.raises(PackageError, match="cannot create"):
+        make_backup(env, "manual")
+    assert backups(env) == [] and mkdtemp_dirs == []
+
+
+def test_a_stray_file_at_the_tmp_folder_fails_a_restore_cleanly(tmp_path, mkdtemp_dirs):
+    env, _entry = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    del mkdtemp_dirs[:]
+    put(tmp_folder(env), b"not a folder")
+    before = digest_outside_data(env)
+    out = restore_backup(env, b)
+    assert out.reason == "invalid_backup" and "cannot create %s" % tmp_folder(env) in out.detail
+    assert digest_outside_data(env) == before and mkdtemp_dirs == []
+
+
+def test_a_tmp_folder_that_cannot_be_made_for_the_backup_fails_it_cleanly(tmp_path, mkdtemp_dirs):
+    env, entry = env_for(tmp_path, fs=TmpFailsFS(ok_calls=1))  # staging gets its tmp folder, the backup does not
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.reason == "backup_failed" and "cannot create %s" % tmp_folder(env) in out.detail
+    assert "Permission denied" in out.detail and digest_outside_data(env) == before and backups(env) == []
+    assert set(mkdtemp_dirs) <= {tmp_folder(env)}
+
+
+# ---- review fix 2: an unfinished install keeps its backup ------------------------------------------
+
+
+def test_install_refuses_to_start_while_an_install_is_unfinished(tmp_path):
+    env, entry = env_for(tmp_path)
+    b = make_backup(env, "auto")
+    write_applying(env.fs, env.paths, Applying("main", "2.0.0", b, "2026-10-20 09:00:00"))
+    marker, seen = read(env.paths.applying), list(env.ui.seen)
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert not out.ok and out.reason == "unfinished_install" and b in out.detail and out.backup == b
+    assert digest_outside_data(env) == before and read(env.paths.applying) == marker
+    assert backups(env) == [b] and env.opener.requests == 0 and env.ui.seen == seen  # not even a progress update
+
+
+def test_retrying_after_an_unrestorable_apply_keeps_the_backup(tmp_path):
+    """The review scenario: apply fails, the restore fails too, and the user simply tries again."""
+    env, entry = env_for(tmp_path, fs=FullHomeFS(WizardPaths.from_home(str(tmp_path / "home")).data))
+    write_record(env.fs, env.paths, PREVIOUS)
+    first = install_build(env, entry, "fresh", KeepOptions())
+    assert first.reason == "apply_failed" and first.backup
+    env.fs = LocalFS()  # the disk has room again
+    again = install_build(env, entry, "fresh", KeepOptions())
+    assert again.reason == "unfinished_install" and again.backup == first.backup
+    assert os.path.exists(first.backup) and os.path.exists(sidecar(first.backup))
+    assert read_applying(env.fs, env.paths).backup == first.backup
+
+
+def test_auto_pruning_keeps_the_backup_an_unfinished_install_names(tmp_path):
+    env, _entry = env_for(tmp_path)
+    write_record(env.fs, env.paths, PREVIOUS)
+    named = make_backup(env, "auto")
+    write_applying(env.fs, env.paths, Applying("main", "2.0.0", named, "2026-10-20 09:00:00"))
+    other = os.path.join(env.paths.backups, "auto-20260101-000000.zip")
+    put(other, b"PK an older automatic backup")
+    newest = make_backup(env, "auto")
+    assert backups(env, "auto-*.zip") == sorted([named, newest])
+    assert os.path.exists(sidecar(named)) and os.path.exists(sidecar(newest))
+
+
+def test_auto_pruning_stops_when_the_applying_marker_is_unusable(tmp_path):
+    env, _entry = env_for(tmp_path)
+    older = make_backup(env, "auto")
+    put(env.paths.applying, b"{not json")  # it may have named any backup: keep them all
+    newest = make_backup(env, "auto")
+    assert backups(env, "auto-*.zip") == [older, newest]
+
+
+def test_restore_runs_while_an_install_is_unfinished(tmp_path):
+    env, _entry = env_for(tmp_path)
+    b = make_backup(env, "auto")
+    write_applying(env.fs, env.paths, Applying("main", "2.0.0", b, "2026-10-20 09:00:00"))
+    out = restore_backup(env, b)
+    assert out.ok and read_applying(env.fs, env.paths) is None and not os.path.exists(env.paths.applying)

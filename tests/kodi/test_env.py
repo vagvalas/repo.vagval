@@ -7,6 +7,7 @@ import sys
 import types
 
 import pytest
+import xbmc
 
 from vagval.core.firstrun import WIZARD_TITLE, KodiOps
 from vagval.core.fs import FS
@@ -181,6 +182,28 @@ def test_write_bytes_raises_when_the_parent_is_a_file(tmp_path):
     (tmp_path / "blocker").write_bytes(b"i am a file")
     with pytest.raises(OSError):
         KodiFS().write_bytes(str(tmp_path / "blocker" / "x.xml"), b"<x/>")
+
+
+def test_write_bytes_of_nothing_never_calls_file_write(tmp_path, fakes):
+    # R32: an empty write is only an open and a close; xbmcvfs.File.write may answer False for zero bytes.
+    fakes.write_ok = False  # any File.write would fail
+    p = str(tmp_path / "empty.json")
+    KodiFS().write_bytes(p, b"")
+    assert fakes.vfs_writes == [] and os.path.getsize(p) == 0
+
+
+def test_write_bytes_of_nothing_empties_a_file(tmp_path, fakes):
+    p = str(tmp_path / "favourites.xml")
+    KodiFS().write_bytes(p, b"<favourites>a lot</favourites>")
+    KodiFS().write_bytes(p, b"")
+    assert os.path.getsize(p) == 0 and fakes.vfs_writes == [p]
+
+
+def test_write_bytes_of_nothing_raises_when_no_file_was_made(tmp_path):
+    folder = tmp_path / "a_folder"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        KodiFS().write_bytes(str(folder), b"")
 
 
 def test_read_bytes_of_a_missing_file_raises(tmp_path):
@@ -415,6 +438,47 @@ def test_has_addon_is_false_for_an_addon_kodi_does_not_know(fakes):
 def test_has_addon_is_false_on_a_reply_that_is_not_json(fakes):
     fakes.jsonrpc_replies["Addons.GetAddonDetails"] = "<html>not json</html>"
     assert KodiPlatformOps().has_addon("x.y") is False
+
+
+@pytest.fixture(autouse=True)
+def fresh_warning_memory(monkeypatch):
+    """_rpc logs a repeated warning once; a test must not inherit what the previous test logged last."""
+    monkeypatch.setattr(env, "_last_warning", [""])
+
+
+def warnings_logged(fakes):
+    return [message for level, message in fakes.log_records if level == xbmc.LOGWARNING]
+
+
+def test_a_reply_that_is_not_json_is_logged_as_a_warning(fakes):
+    fakes.jsonrpc_replies["Addons.SetAddonEnabled"] = "<html>not json</html>"
+    KodiPlatformOps().set_enabled("x.y", True)
+    (warning,) = warnings_logged(fakes)
+    assert "Addons.SetAddonEnabled" in warning and "<html>not json</html>" in warning
+
+
+def test_an_error_reply_is_logged_as_a_warning(fakes):
+    KodiPlatformOps().set_enabled("not.installed", True)
+    (warning,) = warnings_logged(fakes)
+    assert "Addons.SetAddonEnabled" in warning and "not.installed" in warning and "Invalid params." in warning
+
+
+def test_an_accepted_reply_is_not_logged(fakes):
+    fakes.installed["x.y"] = False
+    KodiPlatformOps().set_enabled("x.y", True)
+    assert warnings_logged(fakes) == []
+
+
+def test_the_same_error_again_and_again_is_logged_once(fakes):
+    # install_addon polls has_addon every 0.5 s; a missing addon answers with the same error each time
+    ops = KodiPlatformOps()
+    for _ in range(5):
+        ops.has_addon("inputstream.adaptive")
+    ops.set_enabled("not.installed", True)
+    ops.has_addon("inputstream.adaptive")
+    warnings = warnings_logged(fakes)
+    assert len(warnings) == 3
+    assert ["GetAddonDetails" in w for w in warnings] == [True, False, True]
 
 
 def test_install_addon_confirms_dialog(fakes):

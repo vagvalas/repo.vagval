@@ -18,6 +18,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
+from vagval import ADDON_ID
 from vagval.core.download import Opener, make_opener
 from vagval.core.firstrun import WIZARD_TITLE, KodiOps
 from vagval.core.fs import FS
@@ -87,11 +88,15 @@ class KodiFS(FS):
             self.makedirs(parent)
         handle = xbmcvfs.File(p, "wb")
         try:
-            accepted = handle.write(bytearray(data))
+            # Nothing to write: opening for writing already made the file empty, and File.write may say False
+            # for zero bytes.
+            accepted = handle.write(bytearray(data)) if data else True
         finally:
             handle.close()
         if not accepted:
             raise OSError("could not write %s" % p)
+        if not data and not xbmcvfs.exists(p):
+            raise OSError("could not create %s" % p)
         stored = xbmcvfs.Stat(p).st_size()
         if stored != len(data):
             raise OSError("wrote %d of %d bytes to %s" % (stored, len(data), p))
@@ -221,14 +226,33 @@ _CONFIRM = "SendClick(yesnodialog,11)"  # button 11 of the yes/no dialog is "Yes
 _SKIN_SETTING = "lookandfeel.skin"
 
 
+_last_warning = [""]  # the last JSON-RPC warning logged, so a poll that gets the same answer logs it once
+
+
+def _warn(message: str) -> None:
+    if message != _last_warning[0]:
+        _last_warning[0] = message
+        xbmc.log("[%s] %s" % (ADDON_ID, message), xbmc.LOGWARNING)
+
+
 def _rpc(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
-    """One JSON-RPC call; the reply as a dict ({} when Kodi's answer is not JSON)."""
+    """One JSON-RPC call; the reply as a dict ({} when Kodi's answer is not JSON).
+
+    A reply that is not JSON, or that carries an error, is logged as a warning (once while it repeats): on a device
+    that is the trace of what Kodi answered.
+    """
     request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    raw = xbmc.executeJSONRPC(json.dumps(request))
     try:
-        reply = json.loads(xbmc.executeJSONRPC(json.dumps(request)))
+        reply = json.loads(raw)
     except (TypeError, ValueError):
+        reply = None
+    if not isinstance(reply, dict):
+        _warn("JSON-RPC %s %s: the reply is not JSON: %.300r" % (method, json.dumps(params), raw))
         return {}
-    return reply if isinstance(reply, dict) else {}
+    if "error" in reply:
+        _warn("JSON-RPC %s %s: %s" % (method, json.dumps(params), json.dumps(reply["error"])))
+    return reply
 
 
 def _accepted(reply: Dict[str, Any]) -> bool:

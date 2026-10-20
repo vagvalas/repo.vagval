@@ -1,4 +1,5 @@
-"""Fake xbmc: records builtins and JSON-RPC payloads, answers conditions from the shared state, never sleeps."""
+"""Fake xbmc: records builtins, JSON-RPC payloads and log lines, answers conditions from the shared state, never
+sleeps."""
 
 from fakestate import STATE
 
@@ -27,6 +28,7 @@ def getInfoLabel(infotag):
 
 def log(msg, level=LOGDEBUG):
     STATE.logs.append(str(msg))
+    STATE.log_records.append((level, str(msg)))
 
 
 def sleep(timemillis):

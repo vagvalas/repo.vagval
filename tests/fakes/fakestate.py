@@ -47,6 +47,7 @@ class FakeKodi:
         self.skin_applies = True  # False: the setting is accepted but the skin does not change
         self.jsonrpc_replies = {}  # type: Dict[str, Any]  # method -> reply dict, callable(params) or raw string
         self.logs = []  # type: List[str]
+        self.log_records = []  # type: List[Any]  # (level, message) of every xbmc.log
 
         # time
         self.now = 0.0

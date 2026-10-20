@@ -5,11 +5,23 @@ calls STATE.reset(root) before every test, so nothing carries over. Nothing unde
 
 Time is virtual: xbmc.Monitor().waitForAbort(n) and xbmc.sleep(ms) never block, they move STATE.now forward and
 run what was scheduled for then. STATE.waits lists every wait, so a test can see how long the code "waited".
+
+For the wizard's screens: STATE.items / STATE.listing are what xbmcplugin listed, STATE.dialogs what xbmcgui showed,
+the fake xbmcaddon reads the addon's own strings.po and settings.xml defaults, and STATE.opener is a FakeOpener the
+router tests hand to the wizard in place of the network.
 """
 
 import json
 import os
+import xml.etree.ElementTree as ET
 from typing import Any, Callable, Dict, List, Optional, Set
+
+# The wizard addon whose resources/settings.xml and strings.po the fake xbmcaddon reads.
+ADDON_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "matrix", "plugin.program.vagval"
+)
+STRINGS_PO = os.path.join(ADDON_DIR, "resources", "language", "resource.language.en_gb", "strings.po")
+SETTINGS_XML = os.path.join(ADDON_DIR, "resources", "settings.xml")
 
 
 def _arguments(function: str) -> List[str]:
@@ -64,11 +76,21 @@ class FakeKodi:
             "xbmc.addon": {"version": "21.0.0"},
             "plugin.program.vagval": {"id": "plugin.program.vagval", "version": "2.0.0"},
         }  # type: Dict[str, Dict[str, str]]
-        self.settings = {}  # type: Dict[str, str]
+        self.settings = {}  # type: Dict[str, str]  # what was set; getSetting falls back to settings.xml's defaults
+        self.settings_opened = 0
 
         # xbmcgui
         self.dialogs = []  # type: List[Dict[str, Any]]
-        self.yesno_answer = True
+        self.yesno_answer = True  # the answer to every yes/no question once the queued answers are used up
+        self._yesno_queue = []  # type: List[bool]
+        self.browse_answer = ""  # what Dialog().browse returns ("" is what Kodi returns when it is cancelled)
+        self.progress = []  # type: List[Any]  # ("create" | "update" | "close", args) of every DialogProgress call
+        self.progress_cancelled = False  # what DialogProgress.iscanceled() answers
+        self.window_props = {}  # type: Dict[Any, str]  # (window id, key) -> value
+
+        # the wizard's own seams (patched in by the router tests)
+        self.force_closed = False
+        self.opener = FakeOpener()
 
         # xbmcvfs
         self.vfs_writes = []  # type: List[str]  # the path of every File(...).write(...)
@@ -82,6 +104,53 @@ class FakeKodi:
 
         # xbmcplugin
         self.plugin_calls = []  # type: List[Any]
+
+    # ---- helpers for the wizard tests ------------------------------------------------------------
+
+    def kodi_version(self, version: str) -> None:
+        """The internal xbmc.addon version Kodi reports, e.g. "21.3.0"."""
+        self.addon_info["xbmc.addon"]["version"] = version
+
+    def yesno_answers(self, answers: List[bool]) -> None:
+        """The answers to the next yes/no questions, in order (then yesno_answer)."""
+        self._yesno_queue = list(answers)
+
+    def next_yesno(self) -> bool:
+        return self._yesno_queue.pop(0) if self._yesno_queue else self.yesno_answer
+
+    @property
+    def listing(self) -> List[Dict[str, Any]]:
+        """Every xbmcplugin.addDirectoryItem as {"label", "url", "folder", "art", "plot"}."""
+        out = []
+        for name, args, kwargs in self.plugin_calls:
+            if name != "addDirectoryItem":
+                continue
+            named = dict(zip(("handle", "url", "listitem", "isFolder"), args))
+            named.update(kwargs)
+            item = named["listitem"]
+            out.append({
+                "label": item.getLabel(), "url": named["url"], "folder": bool(named.get("isFolder", False)),
+                "art": dict(item.art), "plot": item.plot,
+            })  # fmt: skip
+        return out
+
+    @property
+    def items(self) -> List[str]:
+        """The labels of the listed items, in order."""
+        return [entry["label"] for entry in self.listing]
+
+    @property
+    def downloads(self) -> List[str]:
+        """The build zips the opener was asked for."""
+        return [url for url in self.opener.requests if url.endswith(".zip")]
+
+    def localized(self, string_id: int) -> str:
+        return _strings().get(int(string_id), "")
+
+    def setting(self, setting_id: str) -> str:
+        if setting_id in self.settings:
+            return self.settings[setting_id]
+        return _setting_defaults().get(setting_id, "")
 
     # ---- time ------------------------------------------------------------------------------------
 
@@ -227,6 +296,98 @@ class FakeKodi:
                     "yesnodialog", on_click=None if self.skin_keeps else revert, on_expire=revert, expires_in=10.0
                 )
         return {"result": True}
+
+
+
+# ---- the addon's own files -----------------------------------------------------------------------
+
+
+def _unquote(text: str) -> str:
+    """The content of one "..." line of a .po file."""
+    body = text.strip()[1:-1]
+    return body.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+
+
+def _strings() -> Dict[int, str]:
+    """id -> msgid of the addon's strings.po ({} when it is not there)."""
+    if not os.path.isfile(STRINGS_PO):
+        return {}
+    found = {}  # type: Dict[int, str]
+    context = None  # type: Optional[int]
+    collecting = None  # type: Optional[List[str]]
+    with open(STRINGS_PO, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    for line in lines + [""]:
+        stripped = line.strip()
+        if collecting is not None and stripped.startswith('"'):
+            collecting.append(_unquote(stripped))
+            continue
+        if collecting is not None and context is not None:
+            found[context] = "".join(collecting)
+            context = None
+        collecting = None
+        if stripped.startswith("msgctxt "):
+            value = _unquote(stripped[len("msgctxt "):])
+            context = int(value[1:]) if value.startswith("#") and value[1:].isdigit() else None
+        elif stripped.startswith("msgid ") and context is not None:
+            collecting = [_unquote(stripped[len("msgid "):])]
+    return found
+
+
+def _setting_defaults() -> Dict[str, str]:
+    """setting id -> default of the addon's resources/settings.xml ({} when it is not there)."""
+    if not os.path.isfile(SETTINGS_XML):
+        return {}
+    defaults = {}  # type: Dict[str, str]
+    for setting in ET.parse(SETTINGS_XML).getroot().iter("setting"):
+        default = setting.find("default")
+        defaults[setting.get("id", "")] = (default.text or "") if default is not None else ""
+    return defaults
+
+
+# ---- the network ---------------------------------------------------------------------------------
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self.headers = {"Content-Length": str(len(body))}
+        self._body = body
+        self._pos = 0
+
+    def read(self, n: int = -1) -> bytes:
+        end = len(self._body) if n is None or n < 0 else self._pos + n
+        data = self._body[self._pos:end]
+        self._pos += len(data)
+        return data
+
+    def close(self) -> None:
+        pass
+
+
+class FakeOpener:
+    """The opener the wizard gets from make_kodi_opener in the router tests: serves what serve() was given, raises
+    a network error (an OSError, like urllib's URLError) for everything else or what fail() names."""
+
+    def __init__(self) -> None:
+        self.routes = {}  # type: Dict[str, Any]  # url -> (status, body) or an exception to raise
+        self.requests = []  # type: List[str]
+
+    def serve(self, url: str, body: bytes, status: int = 200) -> None:
+        self.routes[url] = (status, body)
+
+    def fail(self, url: str, error: Optional[BaseException] = None) -> None:
+        self.routes[url] = error or ConnectionRefusedError(61, "Connection refused")
+
+    def __call__(self, url: str, headers: Dict[str, str]) -> FakeResponse:
+        self.requests.append(url)
+        route = self.routes.get(url)
+        if route is None:
+            raise OSError("<urlopen error [Errno 8] nodename nor servname provided, or not known>")
+        if isinstance(route, BaseException):
+            raise route
+        status, body = route
+        return FakeResponse(status, body)
 
 
 STATE = FakeKodi()

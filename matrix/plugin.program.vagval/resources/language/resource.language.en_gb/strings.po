@@ -1,0 +1,373 @@
+# Kodi Media Center language file
+# Addon Name: VAGVAL Wizard
+# Addon id: plugin.program.vagval
+# Addon Provider: vagvalas
+msgid ""
+msgstr ""
+"Project-Id-Version: plugin.program.vagval\n"
+"Report-Msgid-Bugs-To: https://github.com/vagvalas/repo.vagval/issues\n"
+"POT-Creation-Date: \n"
+"PO-Revision-Date: \n"
+"Last-Translator: \n"
+"Language-Team: English (United Kingdom)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_GB\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "#30000"
+msgid "VAGVAL Wizard"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Save data"
+msgstr ""
+
+msgctxt "#30002"
+msgid "Keep logins"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Keep favourites"
+msgstr ""
+
+msgctxt "#30004"
+msgid "Keep sources"
+msgstr ""
+
+msgctxt "#30005"
+msgid "Keep advancedsettings.xml"
+msgstr ""
+
+msgctxt "#30006"
+msgid "Build list address"
+msgstr ""
+
+msgctxt "#30007"
+msgid "Your addon logins (Trakt, Real-Debrid and the like) are saved before an install and put back after it."
+msgstr ""
+
+msgctxt "#30008"
+msgid "Your favourites are kept over any install."
+msgstr ""
+
+msgctxt "#30009"
+msgid "Your file sources are kept over any install."
+msgstr ""
+
+msgctxt "#30010"
+msgid "Your advancedsettings.xml is kept over any install. Off: the build's own is used."
+msgstr ""
+
+msgctxt "#30020"
+msgid "Finish build setup"
+msgstr ""
+
+msgctxt "#30021"
+msgid "Current build: {name} v{version}"
+msgstr ""
+
+msgctxt "#30022"
+msgid "No build installed"
+msgstr ""
+
+msgctxt "#30023"
+msgid "Update available: v{version}"
+msgstr ""
+
+msgctxt "#30024"
+msgid "Builds"
+msgstr ""
+
+msgctxt "#30025"
+msgid "Backup / Restore"
+msgstr ""
+
+msgctxt "#30026"
+msgid "Maintenance"
+msgstr ""
+
+msgctxt "#30027"
+msgid "About"
+msgstr ""
+
+msgctxt "#30030"
+msgid "Can't reach the build list — check your connection"
+msgstr ""
+
+msgctxt "#30031"
+msgid "No builds for Kodi {major}. Builds exist for Kodi {majors}"
+msgstr ""
+
+msgctxt "#30032"
+msgid "There are no builds in the build list yet."
+msgstr ""
+
+msgctxt "#30033"
+msgid "{name}  v{version}  ({size} MB)"
+msgstr ""
+
+msgctxt "#30034"
+msgid "This build is no longer in the build list."
+msgstr ""
+
+msgctxt "#30040"
+msgid "Version {version} · {size} MB · skin {skin}"
+msgstr ""
+
+msgctxt "#30041"
+msgid "What's new"
+msgstr ""
+
+msgctxt "#30042"
+msgid "Fresh install"
+msgstr ""
+
+msgctxt "#30043"
+msgid "Update (keep my stuff)"
+msgstr ""
+
+msgctxt "#30044"
+msgid "{name} v{version}"
+msgstr ""
+
+msgctxt "#30045"
+msgid "No notes for this version."
+msgstr ""
+
+msgctxt "#30050"
+msgid "This replaces your current addons and settings. A backup is made first. Continue?"
+msgstr ""
+
+msgctxt "#30051"
+msgid "Update {name} to v{version}? Your logins, favourites and sources are kept."
+msgstr ""
+
+msgctxt "#30052"
+msgid "Kodi will now close to finish installing."
+msgstr ""
+
+msgctxt "#30053"
+msgid "Open Kodi again to finish."
+msgstr ""
+
+msgctxt "#30054"
+msgid "There's room for the install but not for the automatic backup ({need} MB needed, {free} MB free). Install without a backup?"
+msgstr ""
+
+msgctxt "#30055"
+msgid "Downloading…"
+msgstr ""
+
+msgctxt "#30056"
+msgid "Checking…"
+msgstr ""
+
+msgctxt "#30057"
+msgid "Making a backup…"
+msgstr ""
+
+msgctxt "#30058"
+msgid "Installing…"
+msgstr ""
+
+msgctxt "#30059"
+msgid "Done, with these warnings:"
+msgstr ""
+
+msgctxt "#30060"
+msgid "…and {count} more"
+msgstr ""
+
+msgctxt "#30070"
+msgid "The last install didn't finish. Restart Kodi — it will offer to restore your backup."
+msgstr ""
+
+msgctxt "#30071"
+msgid "This build isn't made for your Kodi version."
+msgstr ""
+
+msgctxt "#30072"
+msgid "There isn't enough free space for this build."
+msgstr ""
+
+msgctxt "#30073"
+msgid "Install cancelled. Nothing was changed."
+msgstr ""
+
+msgctxt "#30074"
+msgid "The download failed — check your connection."
+msgstr ""
+
+msgctxt "#30075"
+msgid "The download was damaged, so it wasn't used. Try again."
+msgstr ""
+
+msgctxt "#30076"
+msgid "The server refused the download (HTTP {status})."
+msgstr ""
+
+msgctxt "#30077"
+msgid "The build's download address isn't secure, so it wasn't used."
+msgstr ""
+
+msgctxt "#30078"
+msgid "The download couldn't be saved — check the free space."
+msgstr ""
+
+msgctxt "#30079"
+msgid "The download failed ({why})."
+msgstr ""
+
+msgctxt "#30080"
+msgid "The build failed its safety check, so nothing was installed."
+msgstr ""
+
+msgctxt "#30081"
+msgid "The automatic backup couldn't be made, so nothing was installed."
+msgstr ""
+
+msgctxt "#30082"
+msgid "The logins of {addon} couldn't be read. Turn off Save data → Keep logins to install without saving them."
+msgstr ""
+
+msgctxt "#30083"
+msgid "A login store couldn't be read. Turn off Save data → Keep logins to install without saving them."
+msgstr ""
+
+msgctxt "#30084"
+msgid "The wizard couldn't save its own data, so nothing was changed."
+msgstr ""
+
+msgctxt "#30085"
+msgid "The install failed, so your previous setup was put back. Kodi will now close to finish restoring it."
+msgstr ""
+
+msgctxt "#30086"
+msgid "The install failed and your previous setup couldn't be put back. Kodi will now close; when it starts again it will offer to restore your backup."
+msgstr ""
+
+msgctxt "#30087"
+msgid "The install failed and there was no backup to put back. Kodi will now close; install the build again once it starts."
+msgstr ""
+
+msgctxt "#30088"
+msgid "This backup can't be restored on this Kodi."
+msgstr ""
+
+msgctxt "#30089"
+msgid "The backup couldn't be restored. Kodi will now close; when it starts again it will offer the backup again."
+msgstr ""
+
+msgctxt "#30090"
+msgid "The install failed ({reason})."
+msgstr ""
+
+msgctxt "#30091"
+msgid "Something went wrong. The details are in the Kodi log."
+msgstr ""
+
+msgctxt "#30100"
+msgid "Clear cache"
+msgstr ""
+
+msgctxt "#30101"
+msgid "Clear packages"
+msgstr ""
+
+msgctxt "#30102"
+msgid "Clear thumbnails (closes Kodi)"
+msgstr ""
+
+msgctxt "#30103"
+msgid "View the Kodi log"
+msgstr ""
+
+msgctxt "#30104"
+msgid "Copy the Kodi log"
+msgstr ""
+
+msgctxt "#30105"
+msgid "Freed {mb} MB."
+msgstr ""
+
+msgctxt "#30106"
+msgid "Kodi will now close so thumbnails can rebuild."
+msgstr ""
+
+msgctxt "#30107"
+msgid "Copy log to…"
+msgstr ""
+
+msgctxt "#30108"
+msgid "Log copied to {folder}"
+msgstr ""
+
+msgctxt "#30109"
+msgid "The Kodi log isn't there."
+msgstr ""
+
+msgctxt "#30110"
+msgid "Kodi log"
+msgstr ""
+
+msgctxt "#30111"
+msgid "The log couldn't be copied."
+msgstr ""
+
+msgctxt "#30112"
+msgid "Build setup is already running — wait for it to finish."
+msgstr ""
+
+msgctxt "#30113"
+msgid "There's no build to finish setting up."
+msgstr ""
+
+msgctxt "#30114"
+msgid "Finishing build setup…"
+msgstr ""
+
+msgctxt "#30120"
+msgid "Make a backup now"
+msgstr ""
+
+msgctxt "#30121"
+msgid "{label} · {date} · {size} MB"
+msgstr ""
+
+msgctxt "#30122"
+msgid "Restore this backup? Your current setup is replaced."
+msgstr ""
+
+msgctxt "#30123"
+msgid "Backup saved: {name}"
+msgstr ""
+
+msgctxt "#30124"
+msgid "The backup couldn't be made."
+msgstr ""
+
+msgctxt "#30125"
+msgid "That backup isn't there any more."
+msgstr ""
+
+msgctxt "#30126"
+msgid "Kodi will now close to finish restoring the backup."
+msgstr ""
+
+msgctxt "#30140"
+msgid "VAGVAL Wizard v{version}"
+msgstr ""
+
+msgctxt "#30141"
+msgid "Kodi {major} ({version}) on {platform}"
+msgstr ""
+
+msgctxt "#30142"
+msgid "Builds and source: github.com/vagvalas/repo.vagval"
+msgstr ""
+
+msgctxt "#30150"
+msgid "Update available: {name} v{version}"
+msgstr ""

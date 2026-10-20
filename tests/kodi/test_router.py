@@ -962,7 +962,11 @@ def fake_retry(monkeypatch, effect=None):
     return calls
 
 
+NOTHING_TO_FINISH = "There's no build to finish setting up."
+
+
 def test_finish_setup_runs_retry_setup_under_the_lock(fakes, monkeypatch):
+    write_rec(complete=False)
     calls = fake_retry(monkeypatch)
     run("maint", op="finish_setup")
     assert len(calls) == 1 and calls[0]["paths"] == wizard_paths() and calls[0]["lock"]
@@ -981,15 +985,64 @@ def test_finish_setup_waits_for_the_service(fakes, monkeypatch):
 
 @pytest.mark.parametrize("effect, message", [
     (UnfinishedApply("applying.json names an install that did not finish"), UNFINISHED),
-    (ValueError("no build to finish"), "There's no build to finish setting up."),
+    (ValueError("a bug deep in the setup run"), GENERIC),
     (OSError("cannot read install.json"), GENERIC),
     (RuntimeError("bug"), GENERIC),
 ])  # fmt: skip
 def test_finish_setup_failures(fakes, monkeypatch, effect, message):
+    write_rec(complete=False)
     fake_retry(monkeypatch, effect)
     run("maint", op="finish_setup")
     assert messages() == [message]
     assert (10000, "vagval.firstrun") not in fakes.window_props
+    if message == GENERIC:
+        assert any("Traceback" in line and str(effect) in line for line in errors_logged())
+
+
+def test_a_value_error_after_setup_work_is_an_error_not_nothing_to_finish(fakes, monkeypatch):
+    # retry_setup counts the attempt in pending.json first; a ValueError after that (here a UnicodeDecodeError, as
+    # a login store could give) is a failure of the run, not a sign that there was nothing to finish.
+    write_rec(complete=False)
+    pending = Pending(build_id="main", name="Main", version="2.0.0", mode="fresh", skin="skin.estuary",
+                      binary_addons=[], enable=[])  # fmt: skip
+
+    def retry(fs, paths, ops, km):
+        write_pending(fs, paths, Pending(**dict(vars(pending), attempts=1)))
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(router, "retry_setup", retry)
+    run("maint", op="finish_setup")
+    assert messages() == [GENERIC] and NOTHING_TO_FINISH not in messages()
+    assert any("Traceback" in line and "UnicodeDecodeError" in line for line in errors_logged())
+    assert (10000, "vagval.firstrun") not in fakes.window_props
+
+
+@pytest.mark.parametrize("state", ["nothing", "damaged_pending", "damaged_record"])
+def test_finish_setup_with_nothing_to_finish_never_calls_retry_setup(fakes, monkeypatch, state):
+    if state == "damaged_pending":  # reads as no marker, as retry_setup reads it
+        put(wizard_paths().pending, b"not json")
+    elif state == "damaged_record":
+        put(wizard_paths().record, b"{}")
+    calls = fake_retry(monkeypatch)
+    run("maint", op="finish_setup")
+    assert calls == [] and messages() == [NOTHING_TO_FINISH]
+    assert fakes.opener.requests == [] and messages("notification") == []
+    assert (10000, "vagval.firstrun") not in fakes.window_props
+
+
+@pytest.mark.parametrize("state", ["pending", "gave_up", "incomplete_record", "complete_record"])
+def test_finish_setup_runs_for_any_marker_or_record(fakes, monkeypatch, state):
+    pending = Pending(build_id="main", name="Main", version="2.0.0", mode="fresh", skin="skin.estuary",
+                      binary_addons=[], enable=[])  # fmt: skip
+    if state == "pending":
+        write_pending(LocalFS(), wizard_paths(), pending)
+    elif state == "gave_up":
+        write_json(LocalFS(), os.path.join(wizard_paths().data, GAVE_UP_FILE), vars(pending))
+    else:
+        write_rec(complete=state == "complete_record")  # retry_setup rebuilds a marker from the record
+    calls = fake_retry(monkeypatch)
+    run("maint", op="finish_setup")
+    assert len(calls) == 1 and NOTHING_TO_FINISH not in messages()
 
 
 def test_finish_setup_end_to_end(fakes):

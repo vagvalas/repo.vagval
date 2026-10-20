@@ -9,6 +9,7 @@ What the core does not expect (a bug, a device that answers oddly) never reaches
 service_main log it with xbmc.LOGERROR and show one generic message.
 """
 
+import dataclasses
 import datetime
 import os
 import re
@@ -22,12 +23,12 @@ import xbmcplugin
 
 from vagval import ADDON_ID, VERSION
 from vagval.core.catalog import BuildEntry, builds_for_kodi, find_update, majors_with_builds
-from vagval.core.firstrun import UnfinishedApply, retry_setup, run_first_start, setup_unfinished
+from vagval.core.firstrun import GAVE_UP_FILE, UnfinishedApply, retry_setup, run_first_start, setup_unfinished
 from vagval.core.fs import FS
 from vagval.core.installer import INSTALL_MODES, install_build, make_backup, restore_backup
 from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails, should_check_updates
 from vagval.core.package import PackageError
-from vagval.core.record import InstallRecord, WizardPaths, read_json, read_record, write_json
+from vagval.core.record import InstallRecord, WizardPaths, read_json, read_pending, read_record, write_json
 from vagval.core.versions import compare_versions, kodi_major
 from vagval.kodi import env as kodi
 from vagval.kodi import ui
@@ -359,6 +360,13 @@ def _copy_log() -> None:
     ui.ok(text(S.LOG_COPIED, folder=folder))
 
 
+def _nothing_to_finish(fs: FS, paths: WizardPaths) -> bool:
+    """True when retry_setup would have nothing to run: no usable pending or given-up marker and no usable install
+    record (the files read as retry_setup reads them). Raises OSError when one cannot be read."""
+    gave_up = dataclasses.replace(paths, pending=os.path.join(paths.data, GAVE_UP_FILE))
+    return read_pending(fs, paths) is None and read_pending(fs, gave_up) is None and read_record(fs, paths) is None
+
+
 def _finish_setup() -> None:
     window = xbmcgui.Window(HOME_WINDOW)
     if window.getProperty(FIRSTRUN_PROPERTY):
@@ -366,15 +374,17 @@ def _finish_setup() -> None:
         return
     window.setProperty(FIRSTRUN_PROPERTY, "maintenance")
     try:
+        fs, paths = KodiFS(), ui.wizard_paths()
+        # Decided before the run: a ValueError from inside it is a failure of the run, for the route boundary.
+        if _nothing_to_finish(fs, paths):
+            ui.ok(text(S.NOTHING_TO_FINISH))
+            return
         km = ui.load_keepmap(kodi.make_kodi_opener())
         ui.notify(text(S.FINISHING))
         try:
-            retry_setup(KodiFS(), ui.wizard_paths(), KodiPlatformOps(), km)  # shows its own summary
+            retry_setup(fs, paths, KodiPlatformOps(), km)  # shows its own summary
         except UnfinishedApply:
             ui.ok(text(S.UNFINISHED_INSTALL))
-            return
-        except ValueError:  # no marker and no install record
-            ui.ok(text(S.NOTHING_TO_FINISH))
             return
     finally:
         window.clearProperty(FIRSTRUN_PROPERTY)

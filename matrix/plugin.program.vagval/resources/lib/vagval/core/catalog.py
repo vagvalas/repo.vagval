@@ -149,8 +149,16 @@ def _entry_to_dict(e: BuildEntry) -> Dict[str, Any]:
 
 
 def upsert_entry(catalog: Optional[bytes], entry: BuildEntry) -> bytes:
-    """Return catalog bytes with entry added, replacing any entry with the same id and version."""
-    existing = parse_catalog(catalog)[0] if catalog is not None else []
+    """Return catalog bytes with entry added, replacing any entry with the same id and version.
+
+    Raises CatalogError instead of writing when the existing catalog has any invalid content,
+    so a publish can never silently drop entries.
+    """
+    existing = []  # type: List[BuildEntry]
+    if catalog is not None:
+        existing, errors = parse_catalog(catalog)
+        if errors:
+            raise CatalogError("existing catalog has invalid content, refusing to overwrite: " + "; ".join(errors))
     kept = [e for e in existing if (e.id, e.version) != (entry.id, entry.version)]
     kept.append(entry)
     kept.sort(key=lambda e: (e.id, parse_version(e.version)))

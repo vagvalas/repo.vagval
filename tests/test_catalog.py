@@ -153,6 +153,25 @@ def test_upsert_round_trips_optional_fields():
     assert parse_catalog(upsert_entry(None, full))[0] == [full]
 
 
+def test_upsert_refuses_catalog_with_invalid_entry():
+    existing = dumps([entry(id="good"), {"id": "broken"}])
+    with pytest.raises(CatalogError) as excinfo:
+        upsert_entry(existing, mk(id="new"))
+    assert "broken" in str(excinfo.value)
+
+
+def test_upsert_refuses_catalog_with_non_list_builds():
+    with pytest.raises(CatalogError):
+        upsert_entry(b'{"schema": 1, "builds": {}}', mk(id="new"))
+
+
+def test_upsert_adds_to_valid_catalog():
+    existing = dumps([entry(id="a", version="1.0.0")])
+    out = upsert_entry(existing, mk(id="b", version="1.0.0"))
+    entries, errors = parse_catalog(out)
+    assert errors == [] and [(e.id, e.version) for e in entries] == [("a", "1.0.0"), ("b", "1.0.0")]
+
+
 def test_shipped_catalog_is_valid_and_empty():
     with open(os.path.join(ROOT, "builds", "builds.json"), "rb") as f:
         assert parse_catalog(f.read()) == ([], [])

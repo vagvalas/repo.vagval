@@ -1,0 +1,564 @@
+"""The Kodi adapters (vagval/kodi/env.py) against the fake xbmc modules in tests/fakes."""
+
+import collections
+import os
+import shutil
+import sys
+import types
+
+import pytest
+
+from vagval.core.firstrun import WIZARD_TITLE, KodiOps
+from vagval.core.fs import FS
+from vagval.kodi import env
+from vagval.kodi.env import KodiFS, KodiPlatformOps, detect_platform
+
+CONFIRM = "SendClick(yesnodialog,11)"
+
+
+# ---- platform and environment ----------------------------------------------------------------------
+
+
+def test_platform_order(fake_conditions):
+    fake_conditions({"System.Platform.TVOS", "System.Platform.Darwin", "System.Platform.OSX"})
+    assert detect_platform() == "tvos"
+
+
+def test_android_beats_linux(fake_conditions):
+    fake_conditions({"System.Platform.Android", "System.Platform.Linux"})
+    assert detect_platform() == "android"
+
+
+@pytest.mark.parametrize(
+    "conditions, expected",
+    [
+        (["System.Platform.IOS", "System.Platform.Darwin"], "ios"),
+        (["System.Platform.IOS", "System.Platform.OSX"], "ios"),
+        (["System.Platform.OSX", "System.Platform.Darwin"], "osx"),
+        (["System.Platform.Linux"], "linux"),
+        (["System.Platform.Windows"], "windows"),
+        (["System.Platform.UWP", "System.Platform.Windows"], "windows"),
+        (["System.Platform.UWP"], "windows"),
+        ([], "linux"),
+    ],
+)
+def test_platform_table(fake_conditions, conditions, expected):
+    fake_conditions(set(conditions))
+    assert detect_platform() == expected
+
+
+def test_platform_is_asked_in_order_and_stops_at_the_first_hit(fake_conditions, fakes):
+    fake_conditions({"System.Platform.Android"})
+    detect_platform()
+    assert fakes.cond_log == [
+        "System.Platform.TVOS",
+        "System.Platform.IOS",
+        "System.Platform.OSX",
+        "System.Platform.Android",
+    ]
+
+
+def test_kodi_version(fakes):
+    fakes.addon_info["xbmc.addon"]["version"] = "21.0.1"
+    assert env.kodi_version() == "21.0.1"
+
+
+def test_paths_are_translated(fakes):
+    assert env.home_path() == fakes.home + os.sep
+    assert env.temp_path() == fakes.temp + os.sep
+    assert env.log_path() == os.path.join(fakes.logpath, "kodi.log")
+
+
+def test_free_bytes_is_disk_usage_free(monkeypatch, tmp_path):
+    usage = collections.namedtuple("usage", "total used free")
+    seen = []
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: seen.append(path) or usage(10, 4, 6))
+    assert env.free_bytes(str(tmp_path)) == 6
+    assert seen == [str(tmp_path)]
+
+
+def test_free_bytes_of_a_real_folder(tmp_path):
+    assert env.free_bytes(str(tmp_path)) > 0
+
+
+def test_certifi_path(monkeypatch):
+    monkeypatch.setitem(sys.modules, "certifi", types.SimpleNamespace(where=lambda: "/ca/cacert.pem"))
+    assert env.certifi_path() == "/ca/cacert.pem"
+
+
+def test_certifi_path_without_the_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "certifi", None)  # makes "import certifi" raise ImportError
+    assert env.certifi_path() is None
+
+
+def test_make_kodi_opener_passes_the_certifi_bundle(monkeypatch):
+    seen = []
+    monkeypatch.setattr(env, "certifi_path", lambda: "/ca/cacert.pem")
+    monkeypatch.setattr(env, "make_opener", lambda cafile: seen.append(cafile) or "the opener")
+    assert env.make_kodi_opener() == "the opener"
+    assert seen == ["/ca/cacert.pem"]
+
+
+def test_force_close_is_exit_1(monkeypatch):
+    codes = []
+    monkeypatch.setattr(os, "_exit", codes.append)
+    env.force_close()
+    assert codes == [1]
+
+
+# ---- KodiFS ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path, as_folder, child, parent",
+    [
+        ("/home/u/.kodi/userdata", "/home/u/.kodi/userdata/", "/home/u/.kodi/userdata/x.xml", "/home/u/.kodi"),
+        ("/home/u/.kodi/userdata/", "/home/u/.kodi/userdata/", "/home/u/.kodi/userdata/x.xml", "/home/u/.kodi"),
+        ("C:\\Kodi\\userdata", "C:\\Kodi\\userdata\\", "C:\\Kodi\\userdata\\x.xml", "C:\\Kodi"),
+        ("special://home/userdata", "special://home/userdata/", "special://home/userdata/x.xml", "special://home"),
+        ("x.xml", "x.xml/", "x.xml/x.xml", ""),
+    ],
+)
+def test_path_helpers(path, as_folder, child, parent):
+    assert env._dir_form(path) == as_folder
+    assert env._child(path, "x.xml") == child
+    assert env._parent(path) == parent
+
+
+def test_kodifs_is_an_fs():
+    assert isinstance(KodiFS(), FS)
+
+
+def test_kodifs_round_trip(tmp_path, fakes):
+    fs = KodiFS()
+    p = str(tmp_path / "userdata" / "favourites.xml")
+    fs.write_bytes(p, b"<f/>")
+    assert fs.read_bytes(p) == b"<f/>" and fakes.vfs_writes == [p]
+
+
+def test_write_bytes_creates_the_parent_folders(tmp_path):
+    fs = KodiFS()
+    p = str(tmp_path / "a" / "b" / "c.bin")
+    fs.write_bytes(p, b"\x00\x01\xff")
+    assert (tmp_path / "a" / "b" / "c.bin").read_bytes() == b"\x00\x01\xff"
+
+
+def test_write_bytes_replaces_a_longer_file(tmp_path):
+    fs = KodiFS()
+    p = str(tmp_path / "x.txt")
+    fs.write_bytes(p, b"a long first version")
+    fs.write_bytes(p, b"short")
+    assert fs.read_bytes(p) == b"short"
+
+
+def test_write_bytes_empty_file(tmp_path):
+    fs = KodiFS()
+    p = str(tmp_path / "empty")
+    fs.write_bytes(p, b"")
+    assert fs.read_bytes(p) == b"" and fs.exists(p) and fs.size(p) == 0
+
+
+def test_write_bytes_raises_when_the_write_is_refused(tmp_path, fakes):
+    fakes.write_ok = False
+    with pytest.raises(OSError):
+        KodiFS().write_bytes(str(tmp_path / "x.xml"), b"<x/>")
+
+
+def test_write_bytes_raises_when_less_than_all_was_stored(tmp_path, fakes):
+    fakes.short_write = True
+    with pytest.raises(OSError):
+        KodiFS().write_bytes(str(tmp_path / "x.xml"), b"<settings></settings>")
+
+
+def test_write_bytes_raises_when_the_parent_cannot_be_created(tmp_path, fakes):
+    fakes.mkdirs_ok = False
+    with pytest.raises(OSError):
+        KodiFS().write_bytes(str(tmp_path / "missing" / "x.xml"), b"<x/>")
+    assert fakes.vfs_writes == []
+
+
+def test_write_bytes_raises_when_the_parent_is_a_file(tmp_path):
+    (tmp_path / "blocker").write_bytes(b"i am a file")
+    with pytest.raises(OSError):
+        KodiFS().write_bytes(str(tmp_path / "blocker" / "x.xml"), b"<x/>")
+
+
+def test_read_bytes_of_a_missing_file_raises(tmp_path):
+    with pytest.raises(OSError):
+        KodiFS().read_bytes(str(tmp_path / "nope.xml"))
+
+
+def test_read_bytes_of_a_folder_raises(tmp_path):
+    with pytest.raises(OSError):
+        KodiFS().read_bytes(str(tmp_path))
+
+
+def test_read_bytes_raises_on_a_short_read(tmp_path, fakes):
+    p = str(tmp_path / "x.xml")
+    KodiFS().write_bytes(p, b"<settings></settings>")
+    fakes.short_read = True
+    with pytest.raises(OSError):
+        KodiFS().read_bytes(p)
+
+
+def test_exists_and_isdir(tmp_path):
+    fs = KodiFS()
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "file.txt").write_bytes(b"x")
+    assert fs.exists(str(tmp_path / "folder")) and fs.isdir(str(tmp_path / "folder"))
+    assert fs.exists(str(tmp_path / "file.txt")) and not fs.isdir(str(tmp_path / "file.txt"))
+    assert not fs.exists(str(tmp_path / "nope")) and not fs.isdir(str(tmp_path / "nope"))
+    assert fs.isdir(str(tmp_path / "folder") + "/")  # already with a separator
+    assert not fs.exists("") and not fs.isdir("")
+
+
+def test_special_paths_go_through_xbmcvfs(fakes):
+    fs = KodiFS()
+    fs.write_bytes("special://home/userdata/favourites.xml", b"<f/>")
+    assert fs.read_bytes("special://home/userdata/favourites.xml") == b"<f/>"
+    assert fs.isdir("special://home/userdata") and fs.exists("special://home/userdata/favourites.xml")
+    assert os.path.isfile(os.path.join(fakes.home, "userdata", "favourites.xml"))
+
+
+def test_listdir_is_sorted_and_split(tmp_path):
+    fs = KodiFS()
+    for name in ("b", "a", "c"):
+        (tmp_path / name).mkdir()
+    for name in ("z.txt", "m.txt", "a.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    assert fs.listdir(str(tmp_path)) == (["a", "b", "c"], ["a.txt", "m.txt", "z.txt"])
+    assert fs.listdir(str(tmp_path) + "/") == (["a", "b", "c"], ["a.txt", "m.txt", "z.txt"])
+
+
+def test_listdir_of_a_missing_path_or_a_file_is_empty(tmp_path):
+    fs = KodiFS()
+    (tmp_path / "file.txt").write_bytes(b"x")
+    assert fs.listdir(str(tmp_path / "nope")) == ([], [])
+    assert fs.listdir(str(tmp_path / "file.txt")) == ([], [])
+
+
+def test_walk_files_is_sorted_relative_posix(tmp_path):
+    fs = KodiFS()
+    for rel in ("z.txt", "sub/b.txt", "sub/deeper/c.txt", "a.txt"):
+        fs.write_bytes(str(tmp_path / rel), b"x")
+    assert fs.walk_files(str(tmp_path)) == ["a.txt", "sub/b.txt", "sub/deeper/c.txt", "z.txt"]
+
+
+def test_copy_writes_through_xbmcvfs(tmp_path, fakes):
+    fs = KodiFS()
+    src, dst = str(tmp_path / "in.xml"), str(tmp_path / "out" / "copy.xml")
+    fs.write_bytes(src, b"<c/>")
+    fakes.vfs_writes.clear()
+    fs.copy(src, dst)
+    assert fs.read_bytes(dst) == b"<c/>" and fakes.vfs_writes == [dst]
+
+
+def test_size(tmp_path):
+    fs = KodiFS()
+    fs.write_bytes(str(tmp_path / "f.bin"), b"12345")
+    assert fs.size(str(tmp_path / "f.bin")) == 5
+    assert fs.size(str(tmp_path / "nope")) == 0
+    assert fs.size(str(tmp_path)) == 0  # a folder has no size
+
+
+def test_delete_a_file(tmp_path):
+    fs = KodiFS()
+    p = str(tmp_path / "f.txt")
+    fs.write_bytes(p, b"x")
+    assert fs.delete(p) is True
+    assert not fs.exists(p)
+
+
+def test_delete_a_missing_path_is_true(tmp_path):
+    assert KodiFS().delete(str(tmp_path / "never-there")) is True
+
+
+def test_delete_a_folder_is_false_and_leaves_it(tmp_path):
+    (tmp_path / "folder").mkdir()
+    assert KodiFS().delete(str(tmp_path / "folder")) is False
+    assert (tmp_path / "folder").is_dir()
+
+
+def test_delete_that_fails_is_false(tmp_path, fakes):
+    p = tmp_path / "locked.txt"
+    p.write_bytes(b"x")
+    fakes.undeletable.add(str(p))
+    assert KodiFS().delete(str(p)) is False
+    assert p.exists()
+
+
+def test_makedirs_creates_nested_and_is_idempotent(tmp_path):
+    fs = KodiFS()
+    p = str(tmp_path / "a" / "b" / "c")
+    fs.makedirs(p)
+    fs.makedirs(p)
+    assert (tmp_path / "a" / "b" / "c").is_dir()
+
+
+def test_makedirs_raises_when_the_folder_is_not_there_afterwards(tmp_path, fakes):
+    fakes.mkdirs_ok = False
+    with pytest.raises(OSError):
+        KodiFS().makedirs(str(tmp_path / "new"))
+
+
+def test_makedirs_raises_on_a_file(tmp_path):
+    (tmp_path / "f").write_bytes(b"x")
+    with pytest.raises(OSError):
+        KodiFS().makedirs(str(tmp_path / "f"))
+
+
+def test_makedirs_of_an_existing_folder_needs_no_mkdirs(tmp_path, fakes):
+    fakes.mkdirs_ok = False
+    KodiFS().makedirs(str(tmp_path))  # already there: fine, even though mkdirs would refuse
+
+
+def _tree(root):
+    for rel in ("a.txt", "sub/b.txt", "sub/deeper/c.txt", "empty/.keep"):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    return root
+
+
+def test_rmtree_removes_everything_and_reports_nothing(tmp_path, fakes):
+    tree = _tree(tmp_path / "tree")
+    assert KodiFS().rmtree(str(tree)) == []
+    assert not tree.exists()
+    assert any(force for _, force in fakes.rmdirs)  # the folders themselves go with rmdir(force=True)
+
+
+def test_rmtree_of_a_missing_path_is_nothing_to_do(tmp_path):
+    assert KodiFS().rmtree(str(tmp_path / "never-there")) == []
+
+
+def test_rmtree_of_a_file_removes_it(tmp_path):
+    p = tmp_path / "f.txt"
+    p.write_bytes(b"x")
+    assert KodiFS().rmtree(str(p)) == []
+    assert not p.exists()
+
+
+def test_rmtree_returns_what_it_could_not_remove(tmp_path, fakes):
+    tree = _tree(tmp_path / "tree")
+    stuck = tree / "sub" / "deeper" / "c.txt"
+    fakes.undeletable.add(str(stuck))
+    assert KodiFS().rmtree(str(tree)) == [str(stuck)]
+    assert stuck.exists()  # its folders stay, the rest is gone
+    assert not (tree / "a.txt").exists() and not (tree / "sub" / "b.txt").exists() and not (tree / "empty").exists()
+
+
+def test_rmtree_reports_a_folder_that_will_not_go(tmp_path, fakes):
+    tree = _tree(tmp_path / "tree")
+    fakes.rmdir_ok = False
+    assert KodiFS().rmtree(str(tree)) == [str(tree / "empty"), str(tree / "sub" / "deeper")]
+    assert tree.exists()
+
+
+def _symlink(target, link):
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks here")
+
+
+def test_rmtree_never_follows_a_symlinked_folder(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "precious.txt").write_bytes(b"keep me")
+    tree = _tree(tmp_path / "tree")
+    _symlink(outside, tree / "link")
+    assert KodiFS().rmtree(str(tree)) == []
+    assert not tree.exists()
+    assert (outside / "precious.txt").read_bytes() == b"keep me"
+
+
+def test_rmtree_of_a_symlink_removes_only_the_link(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "precious.txt").write_bytes(b"keep me")
+    link = tmp_path / "link"
+    _symlink(outside, link)
+    assert KodiFS().rmtree(str(link)) == []
+    assert not os.path.lexists(str(link))
+    assert (outside / "precious.txt").read_bytes() == b"keep me"
+
+
+# ---- KodiPlatformOps: installing addons --------------------------------------------------------------
+
+
+def test_ops_is_a_kodiops(fake_conditions):
+    assert isinstance(KodiPlatformOps(), KodiOps)
+
+
+def test_ops_platform_is_detected(fake_conditions):
+    fake_conditions({"System.Platform.Android", "System.Platform.Linux"})
+    assert KodiPlatformOps().platform == "android"
+
+
+def test_has_addon_asks_kodi(fakes):
+    ops = KodiPlatformOps()
+    assert not ops.has_addon("inputstream.adaptive")
+    fakes.installed["inputstream.adaptive"] = False  # installed, even though disabled
+    assert ops.has_addon("inputstream.adaptive")
+    assert "System.HasAddon(inputstream.adaptive)" in fakes.cond_log
+
+
+def test_install_addon_confirms_dialog(fakes):
+    fakes.after_builtin("InstallAddon(inputstream.adaptive)", show="yesnodialog", then_has_addon=True)
+    assert KodiPlatformOps().install_addon("inputstream.adaptive", 5)
+    assert "SendClick(yesnodialog,11)" in fakes.builtins
+    assert fakes.builtins[0] == "InstallAddon(inputstream.adaptive)"
+
+
+def test_install_addon_without_a_dialog(fakes):
+    fakes.after_builtin("InstallAddon(x.y)", then_has_addon=True, after=1.2)
+    assert KodiPlatformOps().install_addon("x.y", 30)
+    assert fakes.builtins == ["InstallAddon(x.y)"]
+    assert sum(fakes.waits) < 2  # returns as soon as it is there, not after the timeout
+
+
+def test_install_addon_confirms_a_dialog_that_comes_up_late(fakes):
+    fakes.after_builtin("InstallAddon(x.y)", show="yesnodialog", show_after=4.0, then_has_addon=True)
+    assert KodiPlatformOps().install_addon("x.y", 30)
+    assert fakes.builtins.count(CONFIRM) == 1
+
+
+def test_install_addon_leaves_a_dialog_that_comes_up_after_ten_seconds(fakes):
+    fakes.after_builtin("InstallAddon(x.y)", show="yesnodialog", show_after=12.0, then_has_addon=True)
+    assert not KodiPlatformOps().install_addon("x.y", 20)
+    assert CONFIRM not in fakes.builtins
+
+
+def test_install_addon_gives_up_at_the_timeout_without_really_sleeping(fakes):
+    assert not KodiPlatformOps().install_addon("x.y", 5)
+    assert fakes.builtins == ["InstallAddon(x.y)"]
+    assert set(fakes.waits) == {0.5} and sum(fakes.waits) == 5  # polls every 500 ms
+
+
+def test_install_addon_stops_when_kodi_shuts_down(fakes):
+    fakes.abort_after_waits = 3
+    assert not KodiPlatformOps().install_addon("x.y", 120)
+    assert len(fakes.waits) == 3
+
+
+def test_install_addon_does_not_start_when_kodi_is_shutting_down(fakes):
+    fakes.abort_requested = True
+    assert not KodiPlatformOps().install_addon("x.y", 120)
+    assert fakes.builtins == [] and fakes.waits == []
+
+
+def test_install_addon_already_installed_is_done(fakes):
+    fakes.installed["x.y"] = True
+    assert KodiPlatformOps().install_addon("x.y", 120)
+    assert fakes.builtins == []
+
+
+# ---- KodiPlatformOps: enabling, repositories, skin, dialogs -------------------------------------------
+
+
+def test_set_enabled_payload(fakes):
+    fakes.installed["plugin.video.seren"] = False
+    ops = KodiPlatformOps()
+    assert ops.set_enabled("plugin.video.seren", True) is True
+    assert fakes.jsonrpc[-1]["method"] == "Addons.SetAddonEnabled"
+    assert fakes.jsonrpc[-1]["params"] == {"addonid": "plugin.video.seren", "enabled": True}
+    assert fakes.installed["plugin.video.seren"] is True
+    assert ops.set_enabled("plugin.video.seren", False) is True
+    assert fakes.jsonrpc[-1]["params"] == {"addonid": "plugin.video.seren", "enabled": False}
+
+
+def test_set_enabled_is_false_when_kodi_refuses(fakes):
+    assert KodiPlatformOps().set_enabled("not.installed", True) is False  # the fake answers with an error
+
+
+def test_set_enabled_is_false_on_a_reply_that_is_not_json(fakes):
+    fakes.jsonrpc_replies["Addons.SetAddonEnabled"] = "<html>not json</html>"
+    assert KodiPlatformOps().set_enabled("x.y", True) is False
+
+
+def test_is_enabled_payload_and_answer(fakes):
+    fakes.installed["x.y"] = True
+    ops = KodiPlatformOps()
+    assert ops.is_enabled("x.y") is True
+    assert fakes.jsonrpc[-1]["method"] == "Addons.GetAddonDetails"
+    assert fakes.jsonrpc[-1]["params"] == {"addonid": "x.y", "properties": ["enabled"]}
+    fakes.installed["x.y"] = False
+    assert ops.is_enabled("x.y") is False
+
+
+def test_is_enabled_is_false_for_an_addon_that_is_not_installed(fakes):
+    assert KodiPlatformOps().is_enabled("not.installed") is False
+
+
+def test_refresh_repos(fakes):
+    KodiPlatformOps().refresh_repos()
+    assert fakes.builtins == ["UpdateAddonRepos", "UpdateLocalAddons"]
+
+
+def test_current_skin(fakes):
+    fakes.skin = "skin.arctic.horizon"
+    assert KodiPlatformOps().current_skin() == "skin.arctic.horizon"
+
+
+def test_set_skin_changes_the_setting_and_confirms_the_dialog(fakes):
+    assert KodiPlatformOps().set_skin("skin.arctic.horizon") is True
+    assert fakes.jsonrpc[-1]["method"] == "Settings.SetSettingValue"
+    assert fakes.jsonrpc[-1]["params"] == {"setting": "lookandfeel.skin", "value": "skin.arctic.horizon"}
+    assert CONFIRM in fakes.builtins
+    assert fakes.skin == "skin.arctic.horizon"
+
+
+def test_set_skin_already_in_use_changes_nothing(fakes):
+    fakes.skin = "skin.estuary"
+    assert KodiPlatformOps().set_skin("skin.estuary") is True
+    assert fakes.jsonrpc == [] and fakes.builtins == []
+
+
+def test_set_skin_is_false_when_the_setting_is_refused(fakes):
+    fakes.jsonrpc_replies["Settings.SetSettingValue"] = {"error": {"code": -32602, "message": "Invalid params."}}
+    assert KodiPlatformOps().set_skin("skin.nope") is False
+    assert CONFIRM not in fakes.builtins
+
+
+def test_set_skin_without_a_dialog_checks_the_skin_after_ten_seconds(fakes):
+    fakes.skin_confirm = False
+    assert KodiPlatformOps().set_skin("skin.arctic.horizon") is True
+    assert CONFIRM not in fakes.builtins
+    assert sum(fakes.waits) == 10
+
+
+def test_set_skin_is_false_when_the_skin_does_not_change(fakes):
+    fakes.skin_applies = False
+    assert KodiPlatformOps().set_skin("skin.arctic.horizon") is False
+
+
+def test_set_skin_is_false_when_kodi_goes_back_to_the_old_skin(fakes):
+    fakes.skin_keeps = False
+    assert KodiPlatformOps().set_skin("skin.arctic.horizon") is False
+
+
+def test_set_skin_stops_when_kodi_shuts_down(fakes):
+    fakes.skin_confirm = False
+    fakes.abort_after_waits = 2
+    assert KodiPlatformOps().set_skin("skin.arctic.horizon") is False
+    assert len(fakes.waits) == 2
+
+
+def test_ask_restore(fakes):
+    ops = KodiPlatformOps()
+    assert ops.ask_restore("Seren Lite") is True
+    fakes.yesno_answer = False
+    assert ops.ask_restore("Seren Lite") is False
+    ask = fakes.dialogs[0]
+    assert ask["kind"] == "yesno" and ask["heading"] == WIZARD_TITLE
+    assert "Seren Lite" in ask["message"]
+
+
+def test_show_summary_joins_lines_with_cr(fakes):
+    KodiPlatformOps().show_summary("Build X v1 ready", ["first", "second", "third"])
+    assert fakes.dialogs == [{"kind": "ok", "heading": "Build X v1 ready", "message": "first[CR]second[CR]third"}]
+
+
+def test_show_summary_without_lines(fakes):
+    KodiPlatformOps().show_summary("Done", [])
+    assert fakes.dialogs[-1]["message"] == ""

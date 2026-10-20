@@ -1,0 +1,316 @@
+"""Kodi adapters: KodiFS (the FS over xbmcvfs) and KodiPlatformOps (the KodiOps over builtins and JSON-RPC), plus
+the small questions the wizard asks Kodi (platform, version, folders, free space, a CA bundle).
+
+File access goes through xbmcvfs because on tvOS, for one, the files in userdata only work through it. The
+contract is the one in vagval.core.fs: a failed write raises OSError, delete says True for a path that is not there,
+rmtree returns what it could not remove.
+
+Waits go through xbmc.Monitor().waitForAbort and stop at once when Kodi is shutting down.
+"""
+
+import json
+import os
+import shutil
+from typing import Any, Dict, List, Optional, Tuple
+
+import xbmc
+import xbmcaddon
+import xbmcgui
+import xbmcvfs
+
+from vagval.core.download import Opener, make_opener
+from vagval.core.firstrun import WIZARD_TITLE, KodiOps
+from vagval.core.fs import FS
+
+# ---- paths and strings -------------------------------------------------------------------------------
+
+
+def _sep(p: str) -> str:
+    """The separator p is written with: "\\" for a Windows path, "/" for everything else (special:// included)."""
+    return "\\" if "\\" in p and "/" not in p else "/"
+
+
+def _dir_form(p: str) -> str:
+    """p as a folder: xbmcvfs.exists only sees a folder when the path ends in a separator."""
+    return p if p.endswith(("/", "\\")) else p + _sep(p)
+
+
+def _child(folder: str, name: str) -> str:
+    return folder.rstrip("/\\") + _sep(folder) + name
+
+
+def _parent(p: str) -> str:
+    """The folder p is in; "" when it has none."""
+    trimmed = p.rstrip("/\\")
+    cut = max(trimmed.rfind("/"), trimmed.rfind("\\"))
+    return trimmed[:cut] if cut > 0 else ""
+
+
+# ---- the file layer ----------------------------------------------------------------------------------
+
+
+class KodiFS(FS):
+    """core.fs.FS over xbmcvfs."""
+
+    def exists(self, p: str) -> bool:
+        if not p:
+            return False
+        return bool(xbmcvfs.exists(p)) or bool(xbmcvfs.exists(_dir_form(p)))
+
+    def isdir(self, p: str) -> bool:
+        return bool(p) and bool(xbmcvfs.exists(_dir_form(p)))
+
+    def listdir(self, p: str) -> Tuple[List[str], List[str]]:
+        if not self.isdir(p):
+            return [], []
+        dirs, files = xbmcvfs.listdir(_dir_form(p))
+        return sorted(dirs), sorted(files)
+
+    def read_bytes(self, p: str) -> bytes:
+        if self.isdir(p):
+            raise IsADirectoryError(p)
+        if not xbmcvfs.exists(p):  # a missing file would read as b"" below
+            raise FileNotFoundError(p)
+        handle = xbmcvfs.File(p, "rb")
+        try:
+            expected = handle.size()
+            data = bytes(handle.readBytes())
+        finally:
+            handle.close()
+        if len(data) < expected:  # (a file that grew meanwhile, like the log, is not a short read)
+            raise OSError("read %d of %d bytes of %s" % (len(data), expected, p))
+        return data
+
+    def write_bytes(self, p: str, data: bytes) -> None:
+        parent = _parent(p)
+        if parent:
+            self.makedirs(parent)
+        handle = xbmcvfs.File(p, "wb")
+        try:
+            accepted = handle.write(bytearray(data))
+        finally:
+            handle.close()
+        if not accepted:
+            raise OSError("could not write %s" % p)
+        stored = xbmcvfs.Stat(p).st_size()
+        if stored != len(data):
+            raise OSError("wrote %d of %d bytes to %s" % (stored, len(data), p))
+
+    def delete(self, p: str) -> bool:
+        if self.isdir(p):
+            return False
+        if not xbmcvfs.exists(p):
+            return True  # xbmcvfs.delete says False for a path that is not there
+        return self._remove_file(p)
+
+    def _remove_file(self, p: str) -> bool:
+        return bool(xbmcvfs.delete(p)) or not self.exists(p)
+
+    def rmtree(self, p: str) -> List[str]:
+        if self._is_link(p):  # the link goes, never what it points to
+            return [] if self._remove_file(p) else [p]
+        if not self.isdir(p):
+            return [] if self.delete(p) else [p]
+        failed = []  # type: List[str]
+        dirs, files = self.listdir(p)
+        for name in files:
+            child = _child(p, name)
+            if not self._remove_file(child):
+                failed.append(child)
+        for name in dirs:
+            failed.extend(self.rmtree(_child(p, name)))
+        if not failed:  # a folder that still holds a stuck file cannot go either, and is not worth listing
+            xbmcvfs.rmdir(_dir_form(p), force=True)
+            if self.isdir(p):
+                failed.append(p)
+        return failed
+
+    @staticmethod
+    def _is_link(p: str) -> bool:
+        """True for a symlink. xbmcvfs cannot tell, so this looks at the real path (only to tell, never to touch)."""
+        try:
+            return os.path.islink(xbmcvfs.translatePath(p).rstrip("/\\"))
+        except (OSError, ValueError):
+            return False
+
+    def makedirs(self, p: str) -> None:
+        if not p:
+            raise OSError("no folder to create")
+        if self.isdir(p):
+            return
+        xbmcvfs.mkdirs(p)
+        if not self.isdir(p):
+            raise OSError("could not create the folder %s" % p)
+
+    def size(self, p: str) -> int:
+        if not p or self.isdir(p) or not xbmcvfs.exists(p):
+            return 0
+        return int(xbmcvfs.Stat(p).st_size())
+
+
+# ---- questions about Kodi ----------------------------------------------------------------------------
+
+# (xbmc condition, platform name) in the order they are asked: tvOS and iOS also answer for the OSX family,
+# Android also for Linux.
+_PLATFORMS = (
+    ("TVOS", "tvos"),
+    ("IOS", "ios"),
+    ("OSX", "osx"),
+    ("Android", "android"),
+    ("Linux", "linux"),
+    ("Windows", "windows"),
+    ("UWP", "windows"),
+)
+
+
+def detect_platform() -> str:
+    """"tvos", "ios", "osx", "android", "linux" or "windows"; "linux" when Kodi answers none of them."""
+    for condition, platform in _PLATFORMS:
+        if xbmc.getCondVisibility("System.Platform." + condition):
+            return platform
+    return "linux"
+
+
+def kodi_version() -> str:
+    """Kodi's internal xbmc.addon version, e.g. "21.0.0" (Kodi 21 "Omega")."""
+    return xbmcaddon.Addon("xbmc.addon").getAddonInfo("version")
+
+
+def home_path() -> str:
+    return xbmcvfs.translatePath("special://home/")
+
+
+def temp_path() -> str:
+    return xbmcvfs.translatePath("special://temp/")
+
+
+def log_path() -> str:
+    return xbmcvfs.translatePath("special://logpath/kodi.log")
+
+
+def free_bytes(path: str) -> int:
+    return shutil.disk_usage(path).free
+
+
+def certifi_path() -> Optional[str]:
+    """The certifi CA bundle (script.module.certifi), or None when it is not there."""
+    try:
+        import certifi
+
+        return certifi.where()
+    except (ImportError, OSError):
+        return None
+
+
+def make_kodi_opener() -> Opener:
+    return make_opener(certifi_path())
+
+
+def force_close() -> None:
+    """End Kodi's process now, without its normal shutdown (which would rewrite settings over a fresh install)."""
+    os._exit(1)
+
+
+# ---- the platform ops --------------------------------------------------------------------------------
+
+_POLL_S = 0.5  # how often to look at Kodi while waiting
+_DIALOG_WINDOW_S = 10.0  # how long a "yes/no" question from Kodi is looked for (and answered with Yes)
+_DIALOG_CLOSE_S = 5.0  # how long a confirmed question gets to go away
+_DIALOG = "Window.IsActive(yesnodialog)"
+_CONFIRM = "SendClick(yesnodialog,11)"  # button 11 of the yes/no dialog is "Yes"
+_SKIN_SETTING = "lookandfeel.skin"
+
+
+def _rpc(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """One JSON-RPC call; the reply as a dict ({} when Kodi's answer is not JSON)."""
+    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    try:
+        reply = json.loads(xbmc.executeJSONRPC(json.dumps(request)))
+    except (TypeError, ValueError):
+        return {}
+    return reply if isinstance(reply, dict) else {}
+
+
+def _accepted(reply: Dict[str, Any]) -> bool:
+    return "result" in reply and "error" not in reply
+
+
+class KodiPlatformOps(KodiOps):
+    """core.firstrun.KodiOps over Kodi's builtins and JSON-RPC."""
+
+    def __init__(self) -> None:
+        self.platform = detect_platform()
+        self._monitor = xbmc.Monitor()
+
+    def has_addon(self, addon_id: str) -> bool:
+        return bool(xbmc.getCondVisibility("System.HasAddon(%s)" % addon_id))
+
+    def install_addon(self, addon_id: str, timeout_s: int) -> bool:
+        if self.has_addon(addon_id):
+            return True
+        if self._monitor.abortRequested():
+            return False
+        xbmc.executebuiltin("InstallAddon(%s)" % addon_id)
+        waited = 0.0
+        while True:
+            if self.has_addon(addon_id):
+                return True
+            if waited < _DIALOG_WINDOW_S and self._question_is_up():
+                xbmc.executebuiltin(_CONFIRM)  # Kodi asks before it installs the addon's dependencies
+            if waited >= timeout_s:
+                return False
+            if self._monitor.waitForAbort(_POLL_S):  # Kodi is shutting down
+                return False
+            waited += _POLL_S
+
+    def is_enabled(self, addon_id: str) -> bool:
+        reply = _rpc("Addons.GetAddonDetails", {"addonid": addon_id, "properties": ["enabled"]})
+        result = reply.get("result")
+        addon = result.get("addon") if isinstance(result, dict) else None
+        return isinstance(addon, dict) and addon.get("enabled") is True
+
+    def set_enabled(self, addon_id: str, enabled: bool) -> bool:
+        return _accepted(_rpc("Addons.SetAddonEnabled", {"addonid": addon_id, "enabled": enabled}))
+
+    def refresh_repos(self) -> None:
+        xbmc.executebuiltin("UpdateAddonRepos")
+        xbmc.executebuiltin("UpdateLocalAddons")
+
+    def current_skin(self) -> str:
+        return xbmc.getSkinDir()
+
+    def set_skin(self, skin: str) -> bool:
+        if self.current_skin() == skin:
+            return True
+        if not _accepted(_rpc("Settings.SetSettingValue", {"setting": _SKIN_SETTING, "value": skin})):
+            return False
+        # Kodi switches at once and then asks "keep this skin?"; unanswered for 10 s it goes back to the old one.
+        waited = 0.0
+        while waited < _DIALOG_WINDOW_S:
+            if self._question_is_up():
+                xbmc.executebuiltin(_CONFIRM)
+                self._wait_until_no_question()
+                break
+            if self._monitor.waitForAbort(_POLL_S):
+                return False
+            waited += _POLL_S
+        return self.current_skin() == skin
+
+    def ask_restore(self, build_name: str) -> bool:
+        message = "The install of %s didn't finish.[CR]Restore the backup made before it?" % build_name
+        return bool(xbmcgui.Dialog().yesno(WIZARD_TITLE, message))
+
+    def show_summary(self, title: str, lines: List[str]) -> None:
+        xbmcgui.Dialog().ok(title, "[CR]".join(lines))
+
+    # ---- waiting ----
+
+    def _question_is_up(self) -> bool:
+        return bool(xbmc.getCondVisibility(_DIALOG))
+
+    def _wait_until_no_question(self) -> None:
+        waited = 0.0
+        while waited < _DIALOG_CLOSE_S and self._question_is_up():
+            if self._monitor.waitForAbort(_POLL_S):
+                return
+            waited += _POLL_S

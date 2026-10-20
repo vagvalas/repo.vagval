@@ -618,6 +618,43 @@ def test_logins_retried_when_giving_up_setup(paths):
     assert no_credential_copies(paths)
 
 
+# ---- keep/files.json (R26) -------------------------------------------------------------------------
+
+
+def keep_files(paths):
+    path = os.path.join(paths.keep, "files.json")
+    write_json(fs, path, {"sources": "PHNvdXJjZXMvPg=="})
+    return path
+
+
+@pytest.mark.parametrize("installable, status", [({"inputstream.adaptive"}, "ready"), (set(), "partial")])
+def test_keep_files_removed_when_setup_finishes(paths, installable, status):
+    path = keep_files(paths)
+    assert run(paths, FakeOps(installable=installable)).status == status
+    assert not fs.exists(path)
+
+
+def test_keep_files_removed_when_setup_gives_up(paths):
+    path = keep_files(paths)
+    assert run(paths, FakeOps(), attempts=MAX_ATTEMPTS).status == "gave_up"
+    assert not fs.exists(path)
+
+
+def test_keep_files_removed_when_retry_setup_finishes(paths):
+    write_record(fs, paths, record(failed_binaries=["inputstream.adaptive"]))
+    path = keep_files(paths)
+    retry_setup(fs, paths, FakeOps(installable={"inputstream.adaptive"}), KM)
+    assert not fs.exists(path)
+
+
+@pytest.mark.parametrize("with_backup", [True, False])
+def test_interrupted_apply_leaves_keep_files(paths, with_backup):
+    path = keep_files(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths) if with_backup else "", NOW))
+    assert run_first_start(fs, paths, FakeOps(), KM, no_restore).status == "interrupted"
+    assert fs.exists(path)
+
+
 def test_interrupted_apply_leaves_logins_for_the_next_start(paths):
     """After an interrupted apply the saved logins may be the only copy: the next start deals with them."""
     waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})

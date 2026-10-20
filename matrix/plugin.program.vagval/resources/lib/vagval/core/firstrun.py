@@ -12,7 +12,9 @@ run_first_start goes:
 
 Waiting logins are retried once per start and given up after MAX_ATTEMPTS starts, since a store that never appears
 would keep them waiting for good. Once nothing waits, or they are given up, every copy of them in the wizard's
-folder is removed (pending_logins.json, keep/logins.json and the try count).
+folder is removed (pending_logins.json, keep/logins.json and the try count). keep/files.json (the favourites,
+sources and advancedsettings saved for the install; sources.xml can hold passwords) is removed whenever the setup
+finishes (ready, partial or gave up). An interrupted apply leaves keep/ alone: it may hold the only copy.
 
 Kodi itself is the injected KodiOps; files go through the FS passed in. Pure Python, no Kodi imports.
 """
@@ -23,7 +25,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, List, Optional
 
 from .fs import FS
-from .installer import KEEP_LOGINS
+from .installer import KEEP_FILES_JSON, KEEP_LOGINS
 from .keepmap import KeepMap, restore_logins
 from .record import (
     Applying,
@@ -179,6 +181,11 @@ def _retry_logins(fs: FS, paths: WizardPaths, km: KeepMap) -> None:
         _quietly(lambda: write_json(fs, paths.pending_logins, waiting))
 
 
+def _drop_keep_files(fs: FS, paths: WizardPaths) -> None:
+    """The setup is over: the copies of the keep files saved for the install are no longer needed."""
+    _quietly(lambda: fs.delete(os.path.join(paths.keep, KEEP_FILES_JSON)))
+
+
 # ---- the steps -------------------------------------------------------------------------------------
 
 
@@ -238,6 +245,7 @@ def _give_up(fs: FS, paths: WizardPaths, km: KeepMap, ops: KodiOps, pending: Pen
         write_record(fs, paths, replace(rec, complete=False, failed_binaries=failed))
     clear_pending(fs, paths)
     _retry_logins(fs, paths, km)
+    _drop_keep_files(fs, paths)
     line = GAVE_UP.format(n=MAX_ATTEMPTS)
     ops.show_summary(WIZARD_TITLE, [line])
     return FirstRunResult("gave_up", [line])
@@ -265,6 +273,7 @@ def _run(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap, pending: Pending
     if rec is not None:
         write_record(fs, paths, replace(rec, complete=True, failed_binaries=failed))
     clear_pending(fs, paths)
+    _drop_keep_files(fs, paths)
 
     if pending.mode == "restore":
         title = RESTORED_TITLE

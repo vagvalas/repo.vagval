@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from helpers import FEN_SETTINGS_SCHEMA, read
+from helpers import FEN_SETTINGS_SCHEMA, LockingFS, read
 
 from vagval.core import firstrun
 from vagval.core.firstrun import (
@@ -16,6 +16,7 @@ from vagval.core.firstrun import (
     linux_package_name,
     retry_setup,
     run_first_start,
+    setup_unfinished,
 )
 from vagval.core.fs import LocalFS
 from vagval.core.keepmap import load_keepmap
@@ -158,6 +159,19 @@ def run(paths, ops, pending_skin=None, **fields):
         pending = dataclasses.replace(pending, skin=pending_skin)
     write_pending(fs, paths, pending)
     return run_first_start(fs, paths, ops, KM, no_restore)
+
+
+def gave_up_path(paths):
+    return os.path.join(paths.data, "gave_up.json")
+
+
+def gave_up_paths(paths):
+    """paths with pending pointing at gave_up.json, to read and write it with the Pending helpers."""
+    return dataclasses.replace(paths, pending=gave_up_path(paths))
+
+
+def read_gave_up(paths):
+    return read_pending(fs, gave_up_paths(paths))
 
 
 def backup_zip(paths):
@@ -332,6 +346,8 @@ def test_gives_up_after_three_attempts(paths):
     # the binaries are kept in the record, so Finish build setup still installs them
     rec = read_record(fs, paths)
     assert not rec.complete and rec.failed_binaries == ["inputstream.adaptive"]
+    # and the marker moves to gave_up.json, which the service never runs (R27)
+    assert read_gave_up(paths) == dataclasses.replace(DEFAULT_PENDING, attempts=MAX_ATTEMPTS + 1)
 
 
 def test_never_loops_forever(paths):
@@ -439,6 +455,74 @@ def test_stale_pending_marker_of_an_older_install(paths):
     assert not fs.exists(paths.pending) and not fs.exists(paths.applying)
 
 
+def test_interrupted_reinstall_of_the_same_version(paths):
+    """R28: first start of main 2.0.0 was cut short, then a reinstall of main 2.0.0 died mid-apply."""
+    write_record(fs, paths, record(complete=False))
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=1))
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    ops = FakeOps(answer_restore=False, installable={"inputstream.adaptive"})
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "interrupted" and ops.asked_restore == ["main"] and ops.install_calls == []
+    assert not fs.exists(paths.pending) and not fs.exists(paths.applying)
+
+
+def test_damaged_applying_marker_with_a_started_pending_marker(paths):
+    fs.write_bytes(paths.applying, b"garbage")
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=1))
+    r = run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert r.status == "interrupted" and not fs.exists(paths.pending)
+
+
+def test_leftover_marker_of_a_completed_install(paths):
+    """R29a: setup finished, only applying.json stayed: it is removed and no restore is offered."""
+    write_record(fs, paths, record(complete=True))
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    ops = FakeOps(answer_restore=True)
+    assert run_first_start(fs, paths, ops, KM, no_restore) is None
+    assert ops.asked_restore == [] and not fs.exists(paths.applying)
+
+
+def test_same_version_reinstall_over_a_completed_install_is_interrupted(paths):
+    """The completed record predates the apply that applying.json names: that apply never wrote its record."""
+    write_record(fs, paths, record(complete=True, installed_at="2026-10-19 09:00:00"))
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    ops = FakeOps(answer_restore=False)
+    assert run_first_start(fs, paths, ops, KM, no_restore).status == "interrupted"
+    assert ops.asked_restore == ["main"]
+
+
+def test_applying_marker_that_cannot_be_removed(paths):
+    """R29b: setup does not finish while applying.json stays, and a later start never offers the old backup."""
+    locked = LockingFS({"applying.json"})
+    write_record(fs, paths, record(complete=False))
+    write_pending(fs, paths, DEFAULT_PENDING)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    ops = FakeOps(present={"inputstream.adaptive"}, answer_restore=True)
+    with pytest.raises(OSError):
+        run_first_start(locked, paths, ops, KM, no_restore)
+    assert read_pending(fs, paths).attempts == 1 and read_record(fs, paths).complete and ops.summaries == []
+    with pytest.raises(OSError):
+        run_first_start(locked, paths, ops, KM, no_restore)
+    assert ops.asked_restore == [] and read_pending(fs, paths).attempts == 2
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "ready" and not fs.exists(paths.applying) and not fs.exists(paths.pending)
+
+
+def test_giving_up_with_an_applying_marker_that_cannot_be_removed(paths):
+    locked = LockingFS({"applying.json"})
+    write_record(fs, paths, record(complete=True))
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=MAX_ATTEMPTS))
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    ops = FakeOps(answer_restore=True)
+    for _ in range(2):
+        with pytest.raises(OSError):
+            run_first_start(locked, paths, ops, KM, no_restore)
+        assert fs.exists(paths.pending) and ops.asked_restore == [] and ops.summaries == []
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "gave_up" and not fs.exists(paths.applying) and not fs.exists(paths.pending)
+
+
 # ---- retry_setup (R4) ------------------------------------------------------------------------------
 
 
@@ -482,10 +566,63 @@ def test_retry_setup_finishes_a_pending_marker(paths):
 
 def test_retry_setup_after_giving_up(paths):
     write_record(fs, paths, record())
-    run(paths, FakeOps(), attempts=MAX_ATTEMPTS)
-    ops = FakeOps(installable={"inputstream.adaptive"})
+    run(paths, FakeOps(), attempts=MAX_ATTEMPTS, pending_skin="skin.arctic.zephyr.2")
+    ops = FakeOps(installable={"inputstream.adaptive"}, skin="skin.estuary")
     assert retry_setup(fs, paths, ops, KM).status == "ready"
     assert ops.install_calls == [("inputstream.adaptive", 120)] and read_record(fs, paths).complete
+    assert ops.skin_set == ["skin.arctic.zephyr.2"]  # the build's skin, kept in gave_up.json (R27)
+    assert not fs.exists(gave_up_path(paths)) and not setup_unfinished(fs, paths)
+
+
+def test_service_never_runs_a_given_up_marker(paths):
+    write_record(fs, paths, record())
+    run(paths, FakeOps(), attempts=MAX_ATTEMPTS)
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    assert run_first_start(fs, paths, ops, KM, no_restore) is None
+    assert ops.log == [] and fs.exists(gave_up_path(paths))
+
+
+def test_retry_setup_prefers_pending_over_gave_up(paths):
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, skin="skin.from.pending"))
+    write_pending(fs, gave_up_paths(paths), dataclasses.replace(DEFAULT_PENDING, skin="skin.from.gave_up"))
+    ops = FakeOps(present={"inputstream.adaptive"})
+    retry_setup(fs, paths, ops, KM)
+    assert ops.skin_set == ["skin.from.pending"]
+    assert not fs.exists(gave_up_path(paths))
+
+
+def test_finished_run_removes_gave_up_marker(paths):
+    """A new install's first start finishes: the marker an older install gave up on goes."""
+    write_pending(fs, gave_up_paths(paths), dataclasses.replace(DEFAULT_PENDING, version="1.0.0", attempts=4))
+    assert run(paths, FakeOps(present={"inputstream.adaptive"})).status == "ready"
+    assert not fs.exists(gave_up_path(paths))
+
+
+@pytest.mark.parametrize(
+    "state, unfinished",
+    [
+        ("nothing", False),
+        ("complete", False),
+        ("incomplete", True),
+        ("failed_binaries", True),
+        ("pending", True),
+        ("gave_up", True),
+    ],
+)
+def test_setup_unfinished(paths, state, unfinished):
+    if state == "complete":
+        write_record(fs, paths, record(complete=True))
+    elif state == "incomplete":
+        write_record(fs, paths, record(complete=False))
+    elif state == "failed_binaries":
+        write_record(fs, paths, record(complete=True, failed_binaries=["inputstream.adaptive"]))
+    elif state == "pending":
+        write_record(fs, paths, record(complete=True))
+        write_pending(fs, paths, DEFAULT_PENDING)
+    elif state == "gave_up":
+        write_record(fs, paths, record(complete=True))
+        write_pending(fs, gave_up_paths(paths), DEFAULT_PENDING)
+    assert setup_unfinished(fs, paths) is unfinished
 
 
 def test_retry_setup_without_record(paths):

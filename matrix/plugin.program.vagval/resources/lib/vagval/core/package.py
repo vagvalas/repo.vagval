@@ -293,11 +293,17 @@ def _copy_database(fs: FS, source: str, folder: str) -> str:
 
 def _consolidated_copy(fs: FS, source: str, folder: str) -> str:
     """A copy of a settings database that holds everything in one file: changes from its -wal are merged in and
-    the file is left in rollback-journal mode, so it needs no sidecar to be read."""
+    the file is left in rollback-journal mode, so it needs no sidecar to be read.
+
+    The copy is also compacted with secure_delete on, whether or not a login is filled in it now: a login the owner
+    logged out of is only overwritten logically, and its old bytes would still sit on a freed page of the zipped file.
+    """
     path = _copy_database(fs, source, folder)
     with closing(sqlite3.connect(path)) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         conn.execute("PRAGMA journal_mode = DELETE").fetchall()
+        conn.execute("PRAGMA secure_delete = ON").fetchall()
+        conn.execute("VACUUM")
     return path
 
 
@@ -315,7 +321,8 @@ def _find_logins(staging: _Staging, km: KeepMap, workdir: str) -> List[str]:
     """Filled logins as "addon:setting". Anything that cannot be checked stops the build: it may hold a login."""
     try:
         return find_filled(staging.members(), staging.read, km, workdir)
-    except (KeepmapError, LookupError, OSError) as exc:  # LookupError: an XML declaration with an unknown encoding
+    except (KeepmapError, ValueError, LookupError, OSError) as exc:
+        # ValueError: a multi-byte XML encoding; LookupError: an unknown one
         raise PackageError(["cannot check for logins: %s" % exc])
 
 
@@ -340,7 +347,7 @@ def _scrub_logins(staging: _Staging, km: KeepMap, filled: List[str]) -> None:
             else:
                 for member in staging.matching(base % addon + entry.db):
                     scrub_settings_db(staging.local_path(member), entry)
-    except (KeepmapError, LookupError, OSError) as exc:
+    except (KeepmapError, ValueError, LookupError, OSError) as exc:
         raise PackageError(["cannot remove the logins: %s" % exc])
 
 
@@ -400,22 +407,37 @@ def _write_zip(path: str, staging: _Staging, manifest_bytes: bytes) -> None:
 
 
 def build_package(
-    fs: FS, home: str, out_zip: str, meta: PackageMeta, km: KeepMap, scrub: bool = False
+    fs: FS,
+    home: str,
+    out_zip: str,
+    meta: PackageMeta,
+    km: KeepMap,
+    scrub: bool = False,
+    tmp_dir: Optional[str] = None,
 ) -> PackageReport:
     """Package the Kodi profile at home as meta.kind says, and write it to out_zip.
 
     A build refuses to carry filled logins: PackageError with credentials=True and the "addon:setting" entries as
     problems, unless scrub is True, which writes scrubbed copies instead and lists what was removed in the
-    report's scrubbed. scrub does nothing for a backup, which keeps the user's logins. Any other failure,
-    including a problem the final validate_package check finds, is a PackageError with credentials=False and no
-    zip written. out_zip is only replaced by a zip that passed the check. home is never modified; it must be a real
-    path when the profile has SQLite files (they are opened as copies in the temp folder).
+    report's scrubbed. scrub does nothing for a backup, which keeps the user's logins. Any other failure (including
+    a file that cannot be read or written and a problem the final validate_package check finds) is a PackageError
+    with credentials=False and no zip written. out_zip is only replaced by a zip that passed the check.
+
+    Everything in the profile, SQLite files included, is read through fs and never modified; SQLite files are opened
+    as copies in a temporary folder made under tmp_dir (default: the system temp folder) and removed again, so home
+    need not be a real path. out_zip is a real path.
     """
-    plan = _plan(fs, home, meta.kind, km)  # also checks meta.kind
+    try:
+        plan = _plan(fs, home, meta.kind, km)  # also checks meta.kind
+    except OSError as exc:
+        raise PackageError(["cannot read the profile: %s" % exc])
     settings = _read_overlay(fs, home, meta.kind)
     staging = _Staging(fs, plan.files)
     filled = []  # type: List[str]
-    workdir = tempfile.mkdtemp(prefix="vagval-")
+    try:
+        workdir = tempfile.mkdtemp(prefix="vagval-", dir=tmp_dir)
+    except OSError as exc:
+        raise PackageError(["cannot write the package: %s" % exc])
     part = out_zip + ".part"
     try:
         if meta.kind == "build":
@@ -441,24 +463,31 @@ def build_package(
             name=meta.name,
         )
 
-        parent = os.path.dirname(out_zip)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        _write_zip(part, staging, dump_manifest(manifest))
-        problems = validate_package(part, km)[1]
-        if problems:
-            raise PackageError(problems)
-        os.replace(part, out_zip)
+        try:
+            parent = os.path.dirname(out_zip)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            _write_zip(part, staging, dump_manifest(manifest))
+            problems = validate_package(part, km)[1]
+            if problems:
+                raise PackageError(problems)
+            size, digest = os.path.getsize(part), sha256_file(part)
+            os.replace(part, out_zip)
+        except OSError as exc:  # disk full, a folder that cannot be made, a destination that cannot be replaced
+            raise PackageError(["cannot write the package: %s" % exc])
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
-        if os.path.exists(part):
-            os.remove(part)
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except OSError:
+            pass
 
     return PackageReport(
         manifest=manifest,
         zip_path=out_zip,
-        size=os.path.getsize(out_zip),
-        sha256=sha256_file(out_zip),
+        size=size,
+        sha256=digest,
         scrubbed=sorted(filled),  # a build with filled logins and no scrub never gets here
         overlay=dict(settings),
         skipped=plan.skipped,

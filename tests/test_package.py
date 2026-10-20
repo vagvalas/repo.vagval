@@ -410,6 +410,7 @@ def test_an_unreadable_login_store_stops_a_build(tmp_path, scrub):
     broken = (
         (SEREN_XML, "<settings"),
         (SEREN_XML, '<?xml version="1.0" encoding="bogus"?><settings/>'),
+        (SEREN_XML, '<?xml version="1.0" encoding="gbk"?><settings/>'),  # multi-byte: expat raises ValueError
         (FEN_DB, "not a database"),
     )
     for index, (rel, data) in enumerate(broken):
@@ -483,6 +484,26 @@ def test_settings_database_sidecars_are_not_shipped_even_without_a_wal(tmp_path)
     rep = build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
     assert [n for n in zip_names(rep.zip_path) if n.endswith(("-wal", "-shm", "-journal"))] == []
     assert validate_package(rep.zip_path, KM)[1] == []
+
+
+def test_a_logged_out_settings_database_keeps_no_token_bytes(tmp_path):
+    """Logging out only rewrites the value; the old bytes stay on the page unless the copy is compacted."""
+    home = make_profile(tmp_path / "h")
+    db = os.path.join(home, *FEN_DB.split("/"))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE settings SET setting_value = ? WHERE setting_id = 'rd.token'", ("RESIDUE" * 1000,))
+        conn.commit()
+        conn.execute("UPDATE settings SET setting_value = setting_default WHERE setting_id = 'rd.token'")
+        conn.commit()
+    assert b"RESIDUE" in read(db)  # the owner's own file still holds it
+    put(home, SEREN_XML, '<settings version="2" />')  # no other login is filled
+    before = read(db)
+
+    rep = build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM)  # nothing filled: no scrub needed
+    assert rep.scrubbed == []
+    assert b"RESIDUE" not in zip_read(rep.zip_path, FEN_DB)
+    assert fen_values(db_from_zip(tmp_path, rep.zip_path, FEN_DB))["rd.token"] == "empty_setting"
+    assert read(db) == before  # and the owner's file was not compacted
 
 
 # ---- folders the packager cannot ship ----------------------------------------------------------------
@@ -571,6 +592,65 @@ def test_sha256_file(tmp_path):
     path = tmp_path / "f.bin"
     path.write_bytes(b"x" * 3_000_000)
     assert package.sha256_file(str(path)) == hashlib.sha256(b"x" * 3_000_000).hexdigest()
+
+
+def test_an_unwritable_destination_is_a_package_error(tmp_path):
+    home = make_profile(tmp_path / "h")
+    (tmp_path / "file").write_bytes(b"not a folder")
+    with pytest.raises(PackageError) as e:  # the folder for the zip cannot be made
+        build_package(LocalFS(), home, str(tmp_path / "file" / "sub" / "b.zip"), META_BUILD, KM, scrub=True)
+    assert e.value.credentials is False and "cannot write the package" in str(e.value)
+
+    (tmp_path / "taken").mkdir()
+    with pytest.raises(PackageError) as e:  # a folder is where the zip should go
+        build_package(LocalFS(), home, str(tmp_path / "taken"), META_BACKUP, KM)
+    assert e.value.credentials is False and "cannot write the package" in str(e.value)
+    assert sorted(os.listdir(str(tmp_path))) == ["file", "h", "taken"]  # no .part left behind
+
+
+def test_a_full_disk_is_a_package_error(tmp_path, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(package, "_write_zip", full)
+    out = tmp_path / "b.zip"
+    with pytest.raises(PackageError) as e:
+        build_package(LocalFS(), make_profile(tmp_path / "h"), str(out), META_BACKUP, KM)
+    assert e.value.credentials is False and "No space left" in str(e.value) and not out.exists()
+
+
+def test_a_missing_temp_folder_is_a_package_error(tmp_path):
+    with pytest.raises(PackageError) as e:
+        home = make_profile(tmp_path / "h")
+        build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BACKUP, KM, tmp_dir=str(tmp_path / "none"))
+    assert e.value.credentials is False and "cannot write the package" in str(e.value)
+
+
+@pytest.mark.parametrize("case", ["backup", "build", "refused build"])
+def test_the_temp_workdir_goes_under_tmp_dir_and_is_removed(tmp_path, monkeypatch, case):
+    made = []
+    real = package.tempfile.mkdtemp
+
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(package.tempfile, "mkdtemp", spy)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    home = make_profile(tmp_path / "h")
+    out = str(tmp_path / "b.zip")
+    if case == "backup":
+        build_package(LocalFS(), home, out, META_BACKUP, KM, tmp_dir=str(tmp))
+        assert all(path.startswith(str(tmp) + os.sep) for path in made)  # every temp copy, none in the system temp
+    elif case == "build":
+        build_package(LocalFS(), home, out, META_BUILD, KM, scrub=True, tmp_dir=str(tmp))
+    else:
+        with pytest.raises(PackageError):
+            build_package(LocalFS(), home, out, META_BUILD, KM, tmp_dir=str(tmp))
+    # (validate_package opens its own copies of a build's settings databases in the system temp; a backup has none)
+    assert made and made[0].startswith(str(tmp) + os.sep)
+    assert os.listdir(str(tmp)) == []
 
 
 # ---- everything goes through the FS --------------------------------------------------------------------

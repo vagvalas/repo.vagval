@@ -172,6 +172,8 @@ def test_upsert_adds_to_valid_catalog():
     assert errors == [] and [(e.id, e.version) for e in entries] == [("a", "1.0.0"), ("b", "1.0.0")]
 
 
-def test_shipped_catalog_is_valid_and_empty():
+def test_shipped_catalog_is_valid():
+    """The repo's builds/builds.json parses with no errors (it lists real builds once they are published)."""
     with open(os.path.join(ROOT, "builds", "builds.json"), "rb") as f:
-        assert parse_catalog(f.read()) == ([], [])
+        _entries, errors = parse_catalog(f.read())
+    assert errors == []

@@ -683,11 +683,11 @@ def test_check_unusable_download_dir_fails(tmp_path, monkeypatch, capsys):
     assert "FAIL" in capsys.readouterr().out
 
 
-def test_published_catalog_is_valid(tmp_path):
-    """The catalog in the repo (nothing to download while it is empty, so the network guard stays armed)."""
-    published = os.path.join(ROOT, "builds", "builds.json")
-    argv = ["--catalog", published, "--keepmap", KEEPMAP_PATH, "--download-dir", str(tmp_path)]
-    assert check_build.main(argv) == 0
+def test_published_catalog_is_valid():
+    """The catalog in the repo parses with no errors. No emptiness check and no network: it lists real builds once published."""
+    with open(os.path.join(ROOT, "builds", "builds.json"), "rb") as f:
+        _entries, errors = parse_catalog(f.read())
+    assert errors == []
 
 
 # -- the keepmap and the command line ---

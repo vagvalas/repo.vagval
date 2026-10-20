@@ -13,6 +13,7 @@ from vagval.core.fs import LocalFS
 from vagval.core.keepmap import (
     KeepEntry,
     KeepmapError,
+    StoreUnreadableError,
     collect_logins,
     find_filled,
     load_keepmap,
@@ -410,6 +411,57 @@ def test_collect_logins_skips_a_store_it_cannot_read(tmp_path):
     LocalFS().write_bytes(fen_db_path(home), b"this is not sqlite" * 20)
     LocalFS().write_bytes(addon_path(home, "plugin.video.youtube", "api_keys.json"), b'{"k": 1}')
     assert collect_logins(LocalFS(), home, KM) == {"plugin.video.youtube": {"api_keys.json": b64(b'{"k": 1}')}}
+
+
+def test_collect_logins_skips_a_malformed_database(tmp_path):
+    home = str(tmp_path)
+    rows = {"rd.token": ("abc", PLACEHOLDER)}
+    rows.update({"filler.%d" % i: ("v" * 50, "d") for i in range(200)})
+    path = settings_db(fen_db_path(home), rows)
+    damaged = bytearray(read(path))
+    damaged[100:140] = b"\xff" * 40  # "database disk image is malformed"
+    LocalFS().write_bytes(path, bytes(damaged))
+    assert collect_logins(LocalFS(), home, KM) == {}
+
+
+def test_store_unreadable_error_is_a_keepmap_error():
+    assert issubclass(StoreUnreadableError, KeepmapError)
+
+
+def test_collect_logins_raises_when_a_database_is_locked(tmp_path, monkeypatch):
+    home = profile_with_logins(tmp_path)
+    locker = sqlite3.connect(fen_db_path(home), isolation_level=None)
+    locker.execute("BEGIN EXCLUSIVE")  # another process holds the database
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, *args, **kwargs: real_connect(path, timeout=0.05))
+    try:
+        with pytest.raises(StoreUnreadableError, match="plugin.video.fenlight.*locked"):
+            collect_logins(LocalFS(), home, KM)
+    finally:
+        locker.execute("ROLLBACK")
+        locker.close()
+
+
+def test_collect_logins_raises_when_a_database_cannot_be_opened(tmp_path, monkeypatch):
+    home = profile_with_logins(tmp_path)
+
+    def cannot_open(*args, **kwargs):
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(sqlite3, "connect", cannot_open)
+    with pytest.raises(StoreUnreadableError, match="plugin.video.fenlight.*unable to open"):
+        collect_logins(LocalFS(), home, KM)
+
+
+def test_collect_logins_propagates_io_errors_from_fs(tmp_path):
+    home = profile_with_logins(tmp_path)
+
+    class Denied(LocalFS):
+        def read_bytes(self, p):
+            raise PermissionError(13, "denied", p)
+
+    with pytest.raises(OSError):
+        collect_logins(Denied(), home, KM)
 
 
 # ---- restore ---------------------------------------------------------------------------------------

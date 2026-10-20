@@ -38,6 +38,13 @@ class KeepmapError(Exception):
     """keepmap.json is unusable, or a settings file/database a keepmap entry points at cannot be read."""
 
 
+class StoreUnreadableError(KeepmapError):
+    """A login store could not be read for a reason that is not its content (locked, cannot be opened, I/O).
+
+    The logins may well be there, so callers must not treat this as "nothing to save".
+    """
+
+
 @dataclass(frozen=True)
 class KeepEntry:
     addon_id: str
@@ -210,6 +217,14 @@ def _quote(name: str) -> str:
     return '"%s"' % name
 
 
+def _is_corrupt_database(exc: sqlite3.Error) -> bool:
+    """True when the file's own content is damaged ("file is not a database", "database disk image is malformed").
+
+    Locked, cannot-open, disk-full and I/O errors are OperationalError (or another subclass), never this.
+    """
+    return type(exc) is sqlite3.DatabaseError and any(text in str(exc) for text in ("not a database", "malformed"))
+
+
 def _has_table(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
@@ -227,7 +242,10 @@ def _db_filled(path: str, entry: KeepEntry) -> Dict[str, str]:
                 list(entry.settings),
             ).fetchall()
     except sqlite3.Error as exc:
-        raise KeepmapError("%s: cannot read the settings database: %s" % (entry.addon_id, exc))
+        message = "%s: cannot read the settings database: %s" % (entry.addon_id, exc)
+        if _is_corrupt_database(exc):
+            raise KeepmapError(message)
+        raise StoreUnreadableError(message)  # locked, cannot be opened, I/O: the logins may still be in there
     return {
         setting_id: val if isinstance(val, str) else str(val)
         for setting_id, val, dflt in rows
@@ -329,15 +347,19 @@ def _collect_entry(fs: FS, home: str, entry: KeepEntry) -> Dict[str, str]:
         if entry.store == "xml":
             return _xml_filled(_parse_xml(fs.read_bytes(path), "settings.xml"), entry.settings)
         return _db_filled(path, entry)
+    except StoreUnreadableError:
+        raise  # the logins may still be there; the caller must not carry on to wipe them
     except KeepmapError:
-        return {}  # unreadable, so there is nothing to save; unlike find_filled this must not stop an install
+        return {}  # corrupt content, so there is nothing to save; unlike find_filled this must not stop an install
 
 
 def collect_logins(fs: FS, home: str, km: KeepMap) -> SavedLogins:
     """The logins the device holds right now, to restore after an install; stores that hold none are left out.
 
-    A store whose content cannot be parsed (corrupt XML, a database that is not one) is skipped: nothing in it
-    can be saved. An I/O error from fs still propagates, so the caller does not wipe logins it failed to read.
+    A store whose content is corrupt (unparseable XML, a file that is not a database or is malformed) is skipped:
+    nothing in it can be saved. A store that cannot be read for any other reason raises, so the caller does not
+    wipe logins it failed to read: StoreUnreadableError for a database that is locked or cannot be opened, OSError
+    for an I/O error from fs.
     A db store is opened with sqlite3 at its real path, so home must be a real path when the keepmap has db entries.
     """
     saved = {}  # type: SavedLogins

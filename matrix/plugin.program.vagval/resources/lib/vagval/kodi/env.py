@@ -243,7 +243,9 @@ class KodiPlatformOps(KodiOps):
         self._monitor = xbmc.Monitor()
 
     def has_addon(self, addon_id: str) -> bool:
-        return bool(xbmc.getCondVisibility("System.HasAddon(%s)" % addon_id))
+        # Kodi knows the addon (enabled or not) when GetAddonDetails answers; System.HasAddon treats a disabled
+        # addon differently from one Kodi version to the next.
+        return _accepted(_rpc("Addons.GetAddonDetails", {"addonid": addon_id, "properties": ["enabled"]}))
 
     def install_addon(self, addon_id: str, timeout_s: int) -> bool:
         if self.has_addon(addon_id):

@@ -395,12 +395,26 @@ def test_ops_platform_is_detected(fake_conditions):
     assert KodiPlatformOps().platform == "android"
 
 
-def test_has_addon_asks_kodi(fakes):
-    ops = KodiPlatformOps()
-    assert not ops.has_addon("inputstream.adaptive")
-    fakes.installed["inputstream.adaptive"] = False  # installed, even though disabled
-    assert ops.has_addon("inputstream.adaptive")
-    assert "System.HasAddon(inputstream.adaptive)" in fakes.cond_log
+def test_has_addon_asks_json_rpc(fakes):
+    fakes.installed["inputstream.adaptive"] = True
+    assert KodiPlatformOps().has_addon("inputstream.adaptive") is True
+    assert fakes.jsonrpc[-1]["method"] == "Addons.GetAddonDetails"
+    assert fakes.jsonrpc[-1]["params"] == {"addonid": "inputstream.adaptive", "properties": ["enabled"]}
+    assert not any("HasAddon" in condition for condition in fakes.cond_log)
+
+
+def test_has_addon_counts_a_disabled_addon_as_present(fakes):
+    fakes.installed["inputstream.adaptive"] = False  # installed, switched off
+    assert KodiPlatformOps().has_addon("inputstream.adaptive") is True
+
+
+def test_has_addon_is_false_for_an_addon_kodi_does_not_know(fakes):
+    assert KodiPlatformOps().has_addon("not.installed") is False  # the fake answers with an error
+
+
+def test_has_addon_is_false_on_a_reply_that_is_not_json(fakes):
+    fakes.jsonrpc_replies["Addons.GetAddonDetails"] = "<html>not json</html>"
+    assert KodiPlatformOps().has_addon("x.y") is False
 
 
 def test_install_addon_confirms_dialog(fakes):
@@ -451,6 +465,21 @@ def test_install_addon_already_installed_is_done(fakes):
     fakes.installed["x.y"] = True
     assert KodiPlatformOps().install_addon("x.y", 120)
     assert fakes.builtins == []
+
+
+def test_install_addon_installed_but_disabled_is_present_and_sends_no_builtin(fakes):
+    fakes.installed["x.y"] = False
+    assert KodiPlatformOps().install_addon("x.y", 120)
+    assert fakes.builtins == [] and fakes.waits == []
+
+
+def test_install_addon_polls_with_json_rpc_until_kodi_reports_the_addon(fakes):
+    fakes.after_builtin("InstallAddon(x.y)", then_has_addon=True, after=1.2)
+    assert KodiPlatformOps().install_addon("x.y", 30)
+    polls = [call for call in fakes.jsonrpc if call["method"] == "Addons.GetAddonDetails"]
+    assert len(polls) == len(fakes.jsonrpc) >= 4  # the pre-check, then once per 500 ms until it shows up
+    assert all(call["params"]["addonid"] == "x.y" for call in polls)
+    assert not any("HasAddon" in condition for condition in fakes.cond_log)
 
 
 # ---- KodiPlatformOps: enabling, repositories, skin, dialogs -------------------------------------------

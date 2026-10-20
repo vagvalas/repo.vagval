@@ -175,8 +175,6 @@ class FakeKodi:
         text = expression.strip().lower()
         if text.startswith("window.isactive(") and text.endswith(")"):
             return text[len("window.isactive("):-1] in self.windows
-        if text.startswith("system.hasaddon(") and text.endswith(")"):
-            return text[len("system.hasaddon("):-1] in self.installed
         return text in self.conditions
 
     # ---- json-rpc --------------------------------------------------------------------------------

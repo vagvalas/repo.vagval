@@ -2,8 +2,11 @@
 
 Everything lives in userdata/addon_data/plugin.program.vagval/ (WizardPaths):
 - install.json (InstallRecord): the installed build. Apply writes it with complete=False; first start sets True.
-- pending.json (Pending): first start still has work to do (binary addons, enabling, skin, logins).
-- applying.json (Applying): an apply is running. Found at start without pending.json, the apply was interrupted.
+- pending.json (Pending): first start still has work to do (binary addons, enabling, skin, logins). An apply that
+  finished writes it with applied_at = the started_at of its applying.json, which tells first start that apply
+  finished even when applying.json could not be removed.
+- applying.json (Applying): an apply is running. Found at start without a pending marker carrying its started_at
+  (or a completed install record of that apply), the apply was interrupted.
 
 A file that is missing, is not valid JSON, or does not have the fields of its type reads as None: a damaged state
 file must not stop the wizard. A file that exists but cannot be read raises OSError. Pure Python, no Kodi imports;
@@ -78,6 +81,7 @@ class Pending:
     binary_addons: List[str]
     enable: List[str]
     attempts: int = 0
+    applied_at: str = ""  # the started_at of the apply that wrote it; "" when no apply did (a retry)
 
 
 @dataclass

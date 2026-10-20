@@ -14,6 +14,7 @@ from vagval.core.firstrun import (
     FirstRunResult,
     KodiOps,
     linux_package_name,
+    UnfinishedApply,
     retry_setup,
     run_first_start,
     setup_unfinished,
@@ -440,7 +441,7 @@ def test_leftover_marker_of_a_finished_apply(paths):
     """apply wrote pending.json but Kodi closed before applying.json was removed: the install finished."""
     write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
     ops = FakeOps(installable={"inputstream.adaptive"})
-    r = run(paths, ops)
+    r = run(paths, ops, applied_at=NOW)
     assert r.status == "ready" and ops.asked_restore == [] and not fs.exists(paths.applying)
 
 
@@ -456,9 +457,10 @@ def test_stale_pending_marker_of_an_older_install(paths):
 
 
 def test_interrupted_reinstall_of_the_same_version(paths):
-    """R28: first start of main 2.0.0 was cut short, then a reinstall of main 2.0.0 died mid-apply."""
+    """R28/R30: first start of main 2.0.0 was cut short, then a reinstall of main 2.0.0 died mid-apply: the marker
+    left carries the token of the earlier apply, not of the one applying.json names."""
     write_record(fs, paths, record(complete=False))
-    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=1))
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=1, applied_at="2026-10-19 09:00:00"))
     backup_path = backup_zip(paths)
     write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
     ops = FakeOps(answer_restore=False, installable={"inputstream.adaptive"})
@@ -496,7 +498,7 @@ def test_applying_marker_that_cannot_be_removed(paths):
     """R29b: setup does not finish while applying.json stays, and a later start never offers the old backup."""
     locked = LockingFS({"applying.json"})
     write_record(fs, paths, record(complete=False))
-    write_pending(fs, paths, DEFAULT_PENDING)
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, applied_at=NOW))
     write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
     ops = FakeOps(present={"inputstream.adaptive"}, answer_restore=True)
     with pytest.raises(OSError):
@@ -521,6 +523,94 @@ def test_giving_up_with_an_applying_marker_that_cannot_be_removed(paths):
         assert fs.exists(paths.pending) and ops.asked_restore == [] and ops.summaries == []
     r = run_first_start(fs, paths, ops, KM, no_restore)
     assert r.status == "gave_up" and not fs.exists(paths.applying) and not fs.exists(paths.pending)
+
+
+def finished_apply_left_its_marker(paths):
+    """Phase A applied main 2.0.0 and wrote its pending marker, but could not remove applying.json."""
+    write_record(fs, paths, record(complete=False))
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, applied_at=NOW))
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+
+
+def test_finished_apply_with_a_marker_locked_on_the_first_start(paths):
+    """R30, case A: start 1 cannot remove applying.json and dies after counting its attempt; start 2 finishes."""
+    finished_apply_left_its_marker(paths)
+    ops = FakeOps(kill_on_install=True, answer_restore=True)
+    with pytest.raises(KodiKilled):
+        run_first_start(LockingFS({"applying.json"}), paths, ops, KM, no_restore)
+    assert fs.exists(paths.applying) and read_pending(fs, paths).attempts == 1
+    ops = FakeOps(installable={"inputstream.adaptive"}, answer_restore=True)
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "ready" and ops.asked_restore == []
+    assert not fs.exists(paths.applying) and not fs.exists(paths.pending) and read_record(fs, paths).complete
+
+
+def test_finished_apply_with_a_marker_that_stays_locked(paths):
+    """R30, case A with a lock that never goes: setup never finishes, but the old backup is never offered."""
+    finished_apply_left_its_marker(paths)
+    locked = LockingFS({"applying.json"})
+    ops = FakeOps(installable={"inputstream.adaptive"}, answer_restore=True)
+    for _ in range(MAX_ATTEMPTS + 3):
+        with pytest.raises(OSError):
+            run_first_start(locked, paths, ops, KM, no_restore)
+    assert ops.asked_restore == [] and ops.summaries == [] and fs.exists(paths.pending)
+
+
+def test_setup_leaves_an_applying_marker_it_did_not_finish(paths):
+    """An install started in the wizard while first start ran: its applying.json is not first start's to remove."""
+    other = Applying("other", "3.0.0", backup_zip(paths), "2026-10-20 10:00:00")
+
+    class InstallStartsMeanwhile(FakeOps):
+        def install_addon(self, addon_id, timeout_s):
+            write_applying(fs, paths, other)
+            return super().install_addon(addon_id, timeout_s)
+
+    r = run(paths, InstallStartsMeanwhile(installable={"inputstream.adaptive"}), applied_at=NOW)
+    assert r.status == "ready" and read_applying(fs, paths) == other
+
+
+def test_giving_up_leaves_an_applying_marker_it_did_not_finish(paths):
+    other = Applying("other", "3.0.0", backup_zip(paths), "2026-10-20 10:00:00")
+
+    class InstallStartsMeanwhile(LocalFS):
+        def write_bytes(self, p, data):
+            super().write_bytes(p, data)
+            if os.path.basename(p) == "gave_up.json":
+                write_applying(fs, paths, other)
+
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, attempts=MAX_ATTEMPTS))
+    r = run_first_start(InstallStartsMeanwhile(), paths, FakeOps(), KM, no_restore)
+    assert r.status == "gave_up" and read_applying(fs, paths) == other
+
+
+def test_retry_setup_refuses_an_unfinished_apply(paths):
+    """R30, case B: apply_failed left applying.json on purpose; Finish build setup must not hide it."""
+    write_record(fs, paths, record(complete=False))
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    with pytest.raises(UnfinishedApply):
+        retry_setup(fs, paths, ops, KM)
+    assert ops.log == [] and fs.exists(paths.applying) and not fs.exists(paths.pending)
+    assert read_record(fs, paths) == record(complete=False)
+    ops = FakeOps(answer_restore=False)
+    assert run_first_start(fs, paths, ops, KM, no_restore).status == "interrupted"
+    assert ops.asked_restore == ["main"]
+
+
+def test_retry_setup_refuses_a_damaged_applying_marker(paths):
+    write_record(fs, paths, record(complete=True, failed_binaries=["inputstream.adaptive"]))
+    fs.write_bytes(paths.applying, b"garbage")
+    with pytest.raises(UnfinishedApply):
+        retry_setup(fs, paths, FakeOps(), KM)
+    assert fs.exists(paths.applying)
+
+
+def test_retry_setup_clears_a_leftover_applying_marker(paths):
+    write_record(fs, paths, record(complete=True, failed_binaries=["inputstream.adaptive"]))
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    r = retry_setup(fs, paths, FakeOps(installable={"inputstream.adaptive"}), KM)
+    assert r.status == "ready" and not fs.exists(paths.applying)
 
 
 # ---- retry_setup (R4) ------------------------------------------------------------------------------

@@ -668,6 +668,36 @@ def test_restore_backup_round_trip(tmp_path):
     assert backup_view(env.paths.home) == before and os.path.exists(b)
 
 
+def spy_applying(monkeypatch):
+    """The Applying markers the installer writes, in order (they are still written)."""
+    seen = []
+    real = installer.write_applying
+
+    def spy(fs, paths, applying):
+        seen.append(applying)
+        real(fs, paths, applying)
+
+    monkeypatch.setattr(installer, "write_applying", spy)
+    return seen
+
+
+def test_install_pending_carries_the_apply_token(tmp_path, monkeypatch):
+    env, entry = env_for(tmp_path)
+    seen = spy_applying(monkeypatch)
+    assert install_build(env, entry, "fresh", KeepOptions()).ok
+    assert [a.build_id for a in seen] == ["main"]
+    assert read_pending(env.fs, env.paths).applied_at == seen[0].started_at != ""
+
+
+def test_restore_pending_carries_the_apply_token(tmp_path, monkeypatch):
+    env, _entry = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    seen = spy_applying(monkeypatch)
+    assert restore_backup(env, b).ok
+    assert [a.backup for a in seen] == [b]
+    assert read_pending(env.fs, env.paths).applied_at == seen[0].started_at != ""
+
+
 def test_restore_writes_a_restore_pending_and_cleans_up(tmp_path):
     env, _entry = env_for(tmp_path)
     b = make_backup(env, "manual")

@@ -156,6 +156,21 @@ def test_record_with_missing_or_wrong_fields_reads_as_none(tmp_path, doc):
     assert read_record(LocalFS(), p) is None
 
 
+def test_pending_written_before_the_apply_token_reads_with_none(tmp_path):
+    p = paths_for(tmp_path)
+    doc = dict(vars(PENDING))
+    del doc["applied_at"]
+    write_json(LocalFS(), p.pending, doc)
+    assert read_pending(LocalFS(), p) == PENDING and PENDING.applied_at == ""
+
+
+def test_pending_round_trip_keeps_the_apply_token(tmp_path):
+    p, fs = paths_for(tmp_path), LocalFS()
+    pending = Pending("main", "VagVal Main", "2.0.0", "fresh", "skin.estuary", [], [], attempts=2, applied_at=NOW)
+    write_pending(fs, p, pending)
+    assert read_pending(fs, p) == pending
+
+
 @pytest.mark.parametrize("attempts", [True, "1", 1.5])
 def test_pending_with_a_wrong_attempts_value_reads_as_none(tmp_path, attempts):
     p = paths_for(tmp_path)

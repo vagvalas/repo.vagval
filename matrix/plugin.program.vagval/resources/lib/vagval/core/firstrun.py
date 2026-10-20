@@ -1,17 +1,18 @@
 """First start: Phase B of an install, run by the wizard's service on the Kodi start after the install closed Kodi.
 
 run_first_start goes:
-1. Interrupted apply: applying.json is there, and neither a completed install record written by that apply nor the
-   pending marker Phase A writes for it (attempts still 0, same build and version) says it finished. The home is
-   half-installed: offer its backup (restore is the caller's, it writes its own markers), or say there is none.
-   applying.json is removed either way, so installs are not blocked for good.
+1. Interrupted apply: applying.json is there, and neither the pending marker the apply writes once it is done
+   (applied_at = applying.json's started_at) nor a completed install record written by that apply says it
+   finished. The home is half-installed: offer its backup (restore is the caller's, it writes its own markers), or
+   say there is none. applying.json is removed either way, so installs are not blocked for good. One that names a
+   finished apply is only a leftover: it is removed, and setup goes on.
 2. Nothing pending: retry the logins still waiting (keep/pending_logins.json) and stop.
 3. Count the attempt in pending.json before any work, and give up after MAX_ATTEMPTS: Kodi killed mid-way (or a
    tvOS storage purge) runs it again on the next start, but never forever. Giving up moves the marker to
    gave_up.json, which only retry_setup (Maintenance -> Finish build setup) runs.
 4-8. Binary addons for this platform, enable addons, refresh repositories, switch the skin, retry waiting logins.
-9-10. Mark the install record complete, remove applying.json (setup is not finished while it stays) and the
-   marker, show one summary.
+9-10. Mark the install record complete, remove a leftover applying.json (setup is not finished while it stays)
+   and the marker, show one summary.
 
 Waiting logins are retried once per start and given up after MAX_ATTEMPTS starts, since a store that never appears
 would keep them waiting for good. Once nothing waits, or they are given up, every copy of them in the wizard's
@@ -108,6 +109,11 @@ class KodiOps(ABC):
         """Show the one summary of this start: title, then a line per thing that did not work."""
 
 
+class UnfinishedApply(Exception):
+    """retry_setup refused: applying.json names an apply that did not finish. Restarting Kodi lets first start offer
+    its backup."""
+
+
 @dataclass
 class FirstRunResult:
     status: str  # "ready", "partial" (lines say what did not work), "interrupted" or "gave_up"
@@ -130,10 +136,6 @@ def _quietly(action: Callable[[], object]) -> None:
         pass
 
 
-def _same_install(pending: Pending, applying: Applying) -> bool:
-    return (pending.build_id, pending.version) == (applying.build_id, applying.version)
-
-
 def _gave_up_paths(paths: WizardPaths) -> WizardPaths:
     """paths with pending pointing at gave_up.json, so the Pending helpers read and write it."""
     return replace(paths, pending=os.path.join(paths.data, GAVE_UP_FILE))
@@ -144,6 +146,24 @@ def _finished_by(rec: InstallRecord, applying: Applying) -> bool:
     by that apply (apply writes installed_at after applying.json's started_at, in the same format) and set up."""
     same = (rec.build_id, rec.version) == (applying.build_id, applying.version)
     return rec.complete and same and rec.installed_at >= applying.started_at
+
+
+def _apply_finished(fs: FS, paths: WizardPaths, applying: Optional[Applying]) -> bool:
+    """True when applying (what applying.json holds; None when damaged) names an apply that finished, so the file is
+    only a leftover: the pending marker carries that apply's token (applied_at == started_at), or the install record
+    is that apply's and complete. A damaged applying.json never counts as finished."""
+    if applying is None:
+        return False
+    pending = read_pending(fs, paths)
+    if pending is not None and pending.applied_at and pending.applied_at == applying.started_at:
+        return True
+    rec = read_record(fs, paths)
+    return rec is not None and _finished_by(rec, applying)
+
+
+def _finished_applying(fs: FS, paths: WizardPaths) -> bool:
+    """True when applying.json is there and is only the leftover of a finished apply."""
+    return fs.exists(paths.applying) and _apply_finished(fs, paths, read_applying(fs, paths))
 
 
 def _display_name(applying: Applying) -> str:
@@ -213,16 +233,9 @@ def _interrupted(
     if not fs.exists(paths.applying):
         return None
     applying = read_applying(fs, paths)  # None when damaged: which backup it named is lost
-    rec = read_record(fs, paths)
-    if applying is not None and rec is not None and _finished_by(rec, applying):
-        # Its setup even finished; only removing applying.json failed. Never offer the old backup over it.
-        _quietly(lambda: clear_applying(fs, paths))
-        return None
-    pending = read_pending(fs, paths)
-    fresh = pending is not None and pending.attempts == 0
-    if fresh and (applying is None or _same_install(pending, applying)):
-        # Phase A writes the marker with no attempts just before it removes applying.json: the apply finished.
-        # A marker with attempts is older than this apply, even for the same build and version.
+    if _apply_finished(fs, paths, applying):
+        # Only removing applying.json failed. Never offer the old backup over a finished apply; setup removes the
+        # file again once it is done (and does not finish while it stays).
         _quietly(lambda: clear_applying(fs, paths))
         return None
     # Any pending marker here is older than the unfinished apply (or damaged): it no longer fits the home.
@@ -265,9 +278,10 @@ def _give_up(fs: FS, paths: WizardPaths, km: KeepMap, ops: KodiOps, pending: Pen
     """Step 3 past MAX_ATTEMPTS. The marker moves to gave_up.json, so Finish build setup still has its skin and
     binary addons; the record keeps the binary addons too."""
     write_pending(fs, _gave_up_paths(paths), pending)
-    # Raises while applying.json stays, leaving the marker for the next start. That comes before the record is
-    # marked incomplete: a completed record is what tells the next start applying.json is a leftover.
-    clear_applying(fs, paths)
+    # A leftover applying.json must go first: raises while it stays, leaving the marker for the next start. That
+    # comes before the record is marked incomplete, which would stop the record from telling it is a leftover.
+    if _finished_applying(fs, paths):
+        clear_applying(fs, paths)
     rec = read_record(fs, paths)
     if rec is not None:
         failed = list(dict.fromkeys(rec.failed_binaries + pending.binary_addons))
@@ -298,10 +312,12 @@ def _run(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap, pending: Pending
         lines.append(SKIN_FAILED.format(skin=pending.skin))
     _retry_logins(fs, paths, km)
 
+    leftover = _finished_applying(fs, paths)  # decided before the record changes, which it may read
     rec = read_record(fs, paths)
     if rec is not None:
         write_record(fs, paths, replace(rec, complete=True, failed_binaries=failed))
-    clear_applying(fs, paths)  # raises while it stays: the marker then stays too, and the attempts bound the reruns
+    if leftover:  # raises while it stays: the marker then stays too, and the attempts bound the reruns
+        clear_applying(fs, paths)
     clear_pending(fs, paths)
     _quietly(lambda: fs.delete(_gave_up_paths(paths).pending))
     _drop_keep_files(fs, paths)
@@ -343,7 +359,14 @@ def retry_setup(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap) -> FirstR
     every binary addon); otherwise one rebuilt from the install record: mode "retry", the current skin (the record
     has none), the binary addons that failed, and the addons the build installed. It is written as pending.json
     before any work, so a Kodi that dies during it finishes on the next start. Raises ValueError when there is none.
+
+    Raises UnfinishedApply, changing nothing, when applying.json names an apply that did not finish (also when it is
+    damaged): first start, on the next Kodi start, offers its backup.
     """
+    if fs.exists(paths.applying) and not _apply_finished(fs, paths, read_applying(fs, paths)):
+        raise UnfinishedApply("%s names an install that did not finish: restart Kodi to restore its backup" % (
+            paths.applying,
+        ))  # fmt: skip
     pending = read_pending(fs, paths)
     if pending is None:
         pending = read_pending(fs, _gave_up_paths(paths))

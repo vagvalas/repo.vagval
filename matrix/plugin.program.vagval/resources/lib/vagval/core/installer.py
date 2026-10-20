@@ -298,8 +298,9 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
         return InstallOutcome(False, "invalid_backup", detail, backup=backup_zip)
     env.ui.progress("check", 100)
     record = _read_record_at(fs, paths, backup_zip + RECORD_SUFFIX)
+    started_at = env.now()
     try:
-        write_applying(fs, paths, Applying(manifest.id, manifest.version, backup_zip, env.now()))
+        write_applying(fs, paths, Applying(manifest.id, manifest.version, backup_zip, started_at))
     except OSError as exc:
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup_zip)
     env.ui.progress("install", 0)
@@ -309,7 +310,7 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
             write_record(fs, paths, dataclasses.replace(record, complete=False))
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name="Backup", version=manifest.version, mode="restore", skin=manifest.skin,
-            binary_addons=list(manifest.binary_addons), enable=_enable(manifest),
+            binary_addons=list(manifest.binary_addons), enable=_enable(manifest), applied_at=started_at,
         ))  # fmt: skip
     except Exception as exc:
         return InstallOutcome(False, "apply_failed", _describe(exc), backup=backup_zip)
@@ -438,7 +439,8 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
     try:
         previous = read_record(fs, paths)
         record_bytes = fs.read_bytes(paths.record) if fs.exists(paths.record) else None  # type: Optional[bytes]
-        write_applying(fs, paths, Applying(entry.id, entry.version, backup, env.now()))
+        started_at = env.now()
+        write_applying(fs, paths, Applying(entry.id, entry.version, backup, started_at))
     except OSError as exc:
         _drop_saved_logins(env)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
@@ -448,7 +450,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         # Without its pending marker first start cannot finish the build: that counts as a failed apply too.
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name=entry.name, version=manifest.version, mode=mode, skin=manifest.skin,
-            binary_addons=list(manifest.binary_addons), enable=_enable(manifest),
+            binary_addons=list(manifest.binary_addons), enable=_enable(manifest), applied_at=started_at,
         ))  # fmt: skip
     except Exception as exc:
         return _roll_back(env, backup, record_bytes, exc)

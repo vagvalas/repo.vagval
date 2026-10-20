@@ -192,6 +192,24 @@ def test_unsafe_names(check, name):
     assert has(errs, "unsafe")
 
 
+@pytest.mark.parametrize("name", [
+    "addons//evil/evil.dll", "addons//evil/addon.xml", "addons//packages/old.zip", "addons/./evil/evil.dll",
+    "./addons/evil/evil.dll", "userdata//Database/Addons33.db", "addons/evil//evil.dll",
+])
+def test_empty_or_dot_segments_are_unsafe_in_a_build(check, name):
+    manifest, errs = check({**good_build_members(), name: b"MZ"})
+    assert manifest is not None and has(errs, "unsafe", name)
+
+
+@pytest.mark.parametrize("name", [
+    "addons//evil/evil.dll", "addons//evil/addon.xml", "addons//packages/old.zip", "addons/./evil/evil.dll",
+    "./addons/evil/evil.dll", "userdata//Thumbnails/0/a.jpg",
+])
+def test_empty_or_dot_segments_are_unsafe_in_a_backup(check, name):
+    manifest, errs = check({**good_backup_members(), name: b"MZ"})
+    assert manifest is not None and has(errs, "unsafe", name)
+
+
 def test_unsafe_directory_entry(check):
     _, errs = check({**good_build_members(), "../evil/": b""})
     assert has(errs, "unsafe")
@@ -407,6 +425,47 @@ def test_addon_id_must_match_its_folder(check):
     members["addons/skin.estuary/addon.xml"] = fx("plugin.video.seren")
     _, errs = check(members)
     assert has(errs, "addons/skin.estuary/addon.xml", "plugin.video.seren")
+
+
+@pytest.mark.parametrize("root", ["Addons", "ADDONS", "aDDons"])
+def test_backup_addon_under_a_case_variant_of_addons_is_checked(check, root):
+    members = good_backup_members()
+    members[root + "/evil/addon.xml"] = fx("plugin.video.seren").replace(b"plugin.video.seren", b"evil")
+    members[root + "/evil/evil.dll"] = b"MZ"
+    _, errs = check(members)
+    assert has(errs, "evil", "binary")
+
+
+def test_backup_addon_xml_under_a_case_variant_of_addons_is_checked(check):
+    members = good_backup_members()
+    members["Addons/skin.estuary/addon.xml"] = b"<addon"
+    _, errs = check(members)
+    assert has(errs, "skin.estuary/addon.xml", "unusable")
+
+
+def test_backup_second_addon_xml_under_a_case_variant_is_checked_too(check):
+    members = good_backup_members()
+    members["Addons/skin.estuary/addon.xml"] = fx("inputstream.adaptive").replace(b"inputstream.adaptive", b"skin.estuary")
+    _, errs = check(members)
+    assert has(errs, "skin.estuary", "binary")
+
+
+def test_backup_case_variant_addons_folder_without_addon_xml(check):
+    members = good_backup_members()
+    members["Addons/evil/evil.dll"] = b"MZ"
+    _, errs = check(members)
+    assert has(errs, "evil", "no addon.xml")
+
+
+def test_backup_case_variant_packages_folder_is_not_an_addon(check):
+    _, errs = check({**good_backup_members(), "Addons/Packages/old.zip": b"PK"})
+    assert has(errs, "Packages") and not has(errs, "no addon.xml")
+
+
+def test_backup_with_a_clean_case_variant_addon_passes(check):
+    members = good_backup_members()
+    members["Addons/skin.estuary/addon.xml"] = members.pop("addons/skin.estuary/addon.xml")
+    assert check(members)[1] == []
 
 
 def test_packages_and_temp_folders_are_not_addons(check):

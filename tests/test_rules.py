@@ -148,12 +148,22 @@ def test_setting_pattern_constants():
     assert "videoscreen.*" in DEVICE_SETTING_PATTERNS and "*password*" in PRIVATE_SETTING_PATTERNS
 
 
-@pytest.mark.parametrize("name", ["../x", "/abs", "C:/x", "a\\b", "addons/../../x", "", "a/\x00b", "x/.."])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../x", "/abs", "C:/x", "a\\b", "addons/../../x", "", "a/\x00b", "x/..",
+        # an empty or "." segment: extractors normalise these away, so the checked name is not the written one
+        "a//b", "addons//x/y", "addons/./x/y", "./a", "a/.", ".", "a//", "//",
+    ],
+)
 def test_unsafe_members(name):
     assert not is_safe_member(name)
 
 
-@pytest.mark.parametrize("name", ["build.json", "addons/plugin.video.seren/seren.py", "userdata/addon_data/x/a..b", "addons/x/", "a/./b"])
+@pytest.mark.parametrize(
+    "name",
+    ["build.json", "addons/plugin.video.seren/seren.py", "userdata/addon_data/x/a..b", "addons/x/", "userdata/", "a/.b/c"],
+)
 def test_safe_members(name):
     assert is_safe_member(name)
 

@@ -78,7 +78,8 @@ def _addon_members(safe_names: List[str]) -> Dict[str, List[str]]:
     addons = {}  # type: Dict[str, List[str]]
     for name in safe_names:
         parts = name.split("/")
-        if parts[0] != "addons" or len(parts) < 3 or not parts[1] or parts[1].lower() in _NOT_ADDON_FOLDERS:
+        # The rules compare paths case-insensitively because Windows and macOS file systems do, so Addons/x/ is addons/x/.
+        if parts[0].lower() != "addons" or len(parts) < 3 or parts[1].lower() in _NOT_ADDON_FOLDERS:
             continue
         addons.setdefault(parts[1], []).append(name)
     return addons
@@ -87,24 +88,27 @@ def _addon_members(safe_names: List[str]) -> Dict[str, List[str]]:
 def _addon_problems(zf: zipfile.ZipFile, addons: Dict[str, List[str]]) -> List[str]:
     problems = []  # type: List[str]
     for folder, members in sorted(addons.items()):
-        xml_name = "addons/%s/addon.xml" % folder
-        if xml_name not in members:
+        # Normally one addon.xml; Addons/x/addon.xml and addons/x/addon.xml are the same file on Windows and macOS.
+        xml_names = [m for m in members if m.split("/")[2:] == ["addon.xml"]]
+        if not xml_names:
             problems.append("addons/%s/ has no addon.xml" % folder)
             continue
-        try:
-            xml = _read(zf, xml_name)
-        except _Unreadable as exc:
-            problems.append(str(exc))
-            continue
         files = [m for m in members if not m.endswith("/")]
-        try:
-            declared = addon_id(xml)
-            binary = is_binary_addon(xml, files)
-        except (ValueError, LookupError) as exc:  # LookupError: an XML declaration with an unknown encoding
-            problems.append("%s is unusable: %s" % (xml_name, exc))
-            continue
-        if declared != folder:
-            problems.append("%s declares the addon id %r, not %r" % (xml_name, declared, folder))
+        binary = False
+        for xml_name in xml_names:
+            try:
+                xml = _read(zf, xml_name)
+            except _Unreadable as exc:
+                problems.append(str(exc))
+                continue
+            try:
+                declared = addon_id(xml)
+                binary = is_binary_addon(xml, files) or binary
+            except (ValueError, LookupError) as exc:  # LookupError: an XML declaration with an unknown encoding
+                problems.append("%s is unusable: %s" % (xml_name, exc))
+                continue
+            if declared != folder:
+                problems.append("%s declares the addon id %r, not %r" % (xml_name, declared, folder))
         if binary:
             problems.append("%s is a binary addon (native code), which a package must not carry" % folder)
     return problems

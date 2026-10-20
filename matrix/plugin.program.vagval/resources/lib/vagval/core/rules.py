@@ -110,10 +110,17 @@ def is_excluded_setting(setting_id: str) -> bool:
 
 
 def is_safe_member(name: str) -> bool:
-    """True for a relative, POSIX-style zip member name that cannot escape its target folder."""
+    """True for a relative, POSIX-style zip member name that cannot escape its target folder.
+
+    No segment may be "..", "." or empty ("a//b"): extractors normalise those away, so the name that was checked
+    would not be the path that gets written. A directory entry may end in a single "/".
+    """
     if not name or "\\" in name or "\x00" in name or name.startswith("/") or _DRIVE_LETTER.match(name):
         return False
-    return ".." not in name.split("/")
+    parts = name.split("/")
+    if parts[-1] == "":  # directory entry
+        parts.pop()
+    return all(part not in ("", ".", "..") for part in parts)
 
 
 def _violation(name: str, forbidden_prefixes: Iterable[str], forbidden_files: Iterable[str]) -> Optional[str]:

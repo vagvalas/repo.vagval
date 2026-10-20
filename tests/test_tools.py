@@ -2,17 +2,23 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import shutil
+import ssl
 import subprocess
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
 import pytest
-from helpers import make_profile
+from helpers import good_build_members, make_profile, write_zip
 
 from vagval.core.catalog import parse_catalog
 from vagval.core.manifest import load_manifest
+from vagval.core.package import sha256_file
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
@@ -27,6 +33,8 @@ def load_tool(name):
 
 
 make_build = load_tool("make_build")
+check_build = load_tool("check_build")
+real_fetch_to = check_build.fetch_to  # the autouse guard below replaces check_build.fetch_to for every test
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +45,17 @@ def no_real_subprocess(monkeypatch):
         raise AssertionError("subprocess.run called unexpectedly: %r" % (args,))
 
     monkeypatch.setattr(subprocess, "run", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """No test may download anything: a test that wants fetch_to (or urlopen) replaces this guard."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("network used unexpectedly: %r" % (args,))
+
+    monkeypatch.setattr(check_build, "fetch_to", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
 
 # ---- the build maker ---------------------------------------------------------------------------------
@@ -399,3 +418,387 @@ def test_maker_publish_without_gh_installed_is_exit_3(tmp_path, monkeypatch, cap
     assert make_build.main(maker_args(tmp_path, "--scrub", "--publish")) == 3
     assert "gh" in capsys.readouterr().err
 
+
+# ---- the build checker --------------------------------------------------------------------------------
+
+
+def good_zip(tmp_path, name="good.zip", **manifest_over):
+    """A build zip that passes the validator (id main, version 2.0.0, Kodi 21)."""
+    return write_zip(tmp_path / name, good_build_members(**manifest_over))
+
+
+def zip_with_dll(tmp_path, name="dll.zip"):
+    members = good_build_members()
+    members["addons/plugin.video.seren/native.dll"] = b"MZ native code"
+    return write_zip(tmp_path / name, members)
+
+
+def entry_dict(zip_path, **override):
+    """The catalog entry (as JSON) that describes zip_path; override replaces fields."""
+    entry = {
+        "id": "main",
+        "builder": "vagvalas",
+        "name": "VagVal Main",
+        "version": "2.0.0",
+        "kodi": {"min": "21.0.0", "max": "21.89.99"},
+        "url": "https://example.invalid/main-2.0.0.zip",
+        "size": os.path.getsize(zip_path),
+        "sha256": sha256_file(zip_path),
+        "skin": "skin.estuary",
+    }
+    entry.update(override)
+    return entry
+
+
+def catalog_with(tmp_path, *entries, name="catalog.json"):
+    """Write a catalog holding entries (dicts); returns its path."""
+    path = tmp_path / name
+    path.write_text(json.dumps({"schema": 1, "builds": list(entries)}), encoding="utf-8")
+    return str(path)
+
+
+def serve(monkeypatch, zips):
+    """Replace check_build.fetch_to with a copy from a local zip (url -> path); returns the list of (url, dest)."""
+    calls = []
+
+    def fake(url, dest):
+        calls.append((url, dest))
+        if zips[url] is None:
+            raise OSError("connection refused")
+        shutil.copy(zips[url], dest)
+
+    monkeypatch.setattr(check_build, "fetch_to", fake)
+    return calls
+
+
+def check_args(tmp_path, *extra, **override):
+    options = {"--keepmap": KEEPMAP_PATH, "--download-dir": str(tmp_path / "dl")}
+    for key, value in override.items():
+        options["--" + key] = value
+    argv = []
+    for key, value in options.items():
+        if value is not None:
+            argv += [key, value]
+    return argv + list(extra)
+
+
+# -- a local zip, no catalog ---
+
+
+def test_check_local_good_zip(tmp_path, capsys):
+    assert check_build.main(["--zip", good_zip(tmp_path), "--keepmap", KEEPMAP_PATH]) == 0
+    out = capsys.readouterr().out
+    assert "FAIL" not in out and "OK" in out
+
+
+def test_check_local_bad_zip(tmp_path, capsys):
+    assert check_build.main(["--zip", zip_with_dll(tmp_path), "--keepmap", KEEPMAP_PATH]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL" in out and "binary addon" in out
+
+
+def test_check_local_failure_line_names_the_zip(tmp_path, capsys):
+    bad = zip_with_dll(tmp_path)
+    assert check_build.main(["--zip", bad, "--keepmap", KEEPMAP_PATH]) == 1
+    fail_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("FAIL")]
+    assert fail_lines and all(line.startswith("FAIL %s: " % bad) for line in fail_lines)
+
+
+def test_check_local_zips_are_all_checked(tmp_path, capsys):
+    good = good_zip(tmp_path)
+    bad = zip_with_dll(tmp_path)
+    assert check_build.main(["--zip", bad, "--zip", good, "--keepmap", KEEPMAP_PATH]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL %s: " % bad in out and "FAIL %s: " % good not in out
+    assert check_build.main(["--zip", good, "--zip", good_zip(tmp_path, "again.zip"), "--keepmap", KEEPMAP_PATH]) == 0
+
+
+def test_check_local_missing_or_damaged_zip(tmp_path, capsys):
+    broken = tmp_path / "broken.zip"
+    broken.write_bytes(b"not a zip")
+    assert check_build.main(["--zip", str(tmp_path / "nope.zip"), "--keepmap", KEEPMAP_PATH]) == 1
+    assert check_build.main(["--zip", str(broken), "--keepmap", KEEPMAP_PATH]) == 1
+    out = capsys.readouterr().out
+    assert "nope.zip: " in out and "broken.zip: " in out and "cannot open the zip" in out
+
+
+def test_check_local_zip_with_a_filled_login(tmp_path, capsys):
+    members = good_build_members()
+    members["userdata/addon_data/plugin.video.seren/settings.xml"] = (
+        b'<settings version="2"><setting id="trakt.auth">SECRET</setting></settings>'
+    )
+    bad = write_zip(tmp_path / "login.zip", members)
+    assert check_build.main(["--zip", bad, "--keepmap", KEEPMAP_PATH]) == 1
+    assert "trakt.auth" in capsys.readouterr().out
+
+
+# -- a catalog ---
+
+
+def test_check_catalog_good_build(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))
+    calls = serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 0
+    assert "FAIL" not in capsys.readouterr().out
+    (url, dest), = calls
+    assert url == "https://example.invalid/main-2.0.0.zip"
+    assert os.path.dirname(dest) == str(tmp_path / "dl")  # into --download-dir, which is created if need be
+
+
+def test_check_catalog_checksum_mismatch(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path, sha256="0" * 64))
+    monkeypatch.setattr(check_build, "fetch_to", lambda url, dest: shutil.copy(zip_path, dest))
+    assert check_build.main(["--catalog", cat, "--keepmap", KEEPMAP_PATH, "--download-dir", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL main: " in out and "sha256" in out
+
+
+def test_check_catalog_size_mismatch(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    size = os.path.getsize(zip_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path, size=size + 1))  # the checksum still matches
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL main: " in out and "size" in out and "sha256" not in out
+
+
+def test_check_catalog_build_that_fails_validation(tmp_path, monkeypatch, capsys):
+    zip_path = zip_with_dll(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))  # size and checksum are right; the content is not
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL main: " in out and "binary addon" in out
+
+
+def test_check_catalog_entry_must_match_the_manifest(tmp_path, monkeypatch, capsys):
+    """validate_package gets the entry, so a catalog that disagrees with build.json is a failure."""
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path, version="9.9.9"))
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL main: " in out and "version" in out
+
+
+def test_check_catalog_download_failure_is_reported_and_the_rest_still_checked(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    broken = entry_dict(zip_path, id="gone", url="https://example.invalid/gone.zip")
+    fine = entry_dict(zip_path)
+    cat = catalog_with(tmp_path, broken, fine)
+    calls = serve(monkeypatch, {"https://example.invalid/gone.zip": None, fine["url"]: zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL gone: " in out and "connection refused" in out
+    assert "FAIL main" not in out
+    assert [url for url, _ in calls] == ["https://example.invalid/gone.zip", fine["url"]]
+
+
+def test_check_catalog_download_error_of_any_kind_is_a_failure_not_a_crash(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))
+
+    def explode(url, dest):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(check_build, "fetch_to", explode)
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    assert "FAIL main: " in capsys.readouterr().out
+
+
+def test_check_catalog_parse_errors_fail_but_valid_entries_are_still_checked(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path), {"id": "half"})
+    calls = serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL catalog: half: " in out
+    assert len(calls) == 1 and "FAIL main" not in out
+
+
+def test_check_catalog_duplicate_entries_fail(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path), entry_dict(zip_path))
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "FAIL catalog: " in out and "duplicate" in out
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not json", b"[]", json.dumps({"schema": 2, "builds": []}).encode(), json.dumps({"builds": []}).encode()],
+)
+def test_check_catalog_unusable_document_fails_without_downloading(tmp_path, capsys, content):
+    cat = tmp_path / "catalog.json"
+    cat.write_bytes(content)
+    assert check_build.main(["--catalog", str(cat)] + check_args(tmp_path)) == 1
+    assert "FAIL catalog: " in capsys.readouterr().out
+
+
+def test_check_catalog_missing_file_fails(tmp_path, capsys):
+    assert check_build.main(["--catalog", str(tmp_path / "nope.json")] + check_args(tmp_path)) == 1
+    assert "FAIL catalog: " in capsys.readouterr().out
+
+
+def test_check_catalog_and_zip_together(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    argv = ["--catalog", cat, "--zip", zip_with_dll(tmp_path)] + check_args(tmp_path)
+    assert check_build.main(argv) == 1
+    out = capsys.readouterr().out
+    assert "dll.zip: " in out and "FAIL main" not in out  # the catalog build is fine, the local zip is not
+
+
+def test_check_download_names_cannot_escape_the_download_dir(tmp_path, monkeypatch):
+    zip_path = good_zip(tmp_path)
+    nasty = entry_dict(zip_path, id="../../evil", url="https://example.invalid/evil.zip")
+    cat = catalog_with(tmp_path, nasty)
+    calls = serve(monkeypatch, {nasty["url"]: zip_path})
+    check_build.main(["--catalog", cat] + check_args(tmp_path))
+    (_, dest), = calls
+    assert os.path.dirname(dest) == str(tmp_path / "dl")
+
+
+def test_check_without_download_dir_uses_and_removes_a_temporary_folder(tmp_path, monkeypatch):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))
+    calls = serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat, "--keepmap", KEEPMAP_PATH]) == 0
+    (_, dest), = calls
+    assert not os.path.exists(os.path.dirname(dest))
+
+
+def test_check_unusable_download_dir_fails(tmp_path, monkeypatch, capsys):
+    zip_path = good_zip(tmp_path)
+    cat = catalog_with(tmp_path, entry_dict(zip_path))
+    blocker = tmp_path / "file"
+    blocker.write_bytes(b"x")
+    serve(monkeypatch, {"https://example.invalid/main-2.0.0.zip": zip_path})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path, **{"download-dir": str(blocker / "dl")})) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_published_catalog_is_valid(tmp_path):
+    """The catalog in the repo (nothing to download while it is empty, so the network guard stays armed)."""
+    published = os.path.join(ROOT, "builds", "builds.json")
+    argv = ["--catalog", published, "--keepmap", KEEPMAP_PATH, "--download-dir", str(tmp_path)]
+    assert check_build.main(argv) == 0
+
+
+# -- the keepmap and the command line ---
+
+
+def test_check_bad_keepmap_fails(tmp_path, capsys):
+    bad = tmp_path / "keepmap.json"
+    bad.write_bytes(b"not json")
+    assert check_build.main(["--zip", good_zip(tmp_path), "--keepmap", str(bad)]) == 1
+    assert "FAIL keepmap: " in capsys.readouterr().out
+    assert check_build.main(["--zip", good_zip(tmp_path), "--keepmap", str(tmp_path / "nope.json")]) == 1
+    assert "FAIL keepmap: " in capsys.readouterr().out
+
+
+def test_check_keepmap_defaults_to_the_repo_path(tmp_path, monkeypatch):
+    (tmp_path / "builds").mkdir()
+    (tmp_path / "builds" / "keepmap.json").write_bytes(Path(KEEPMAP_PATH).read_bytes())
+    zip_path = good_zip(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert check_build.main(["--zip", zip_path]) == 0
+
+
+def test_check_needs_something_to_check(capsys):
+    assert check_build.main(["--keepmap", KEEPMAP_PATH]) == 1
+    assert "--catalog" in capsys.readouterr().err
+
+
+def test_check_usage_errors_are_exit_1(capsys):
+    assert check_build.main(["--nonsense"]) == 1
+    assert capsys.readouterr().err
+
+
+def test_check_output_is_one_line_per_problem_whatever_the_catalog_says(tmp_path, capsys):
+    """A catalog can hold any text; a line break in it must not let it start a line of its own in the CI log."""
+    cat = catalog_with(tmp_path, {"id": "bad\n::error::boom\r::warning::hi"})
+    assert check_build.main(["--catalog", cat] + check_args(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "::error::boom" in out  # still shown, but in the middle of a line
+    assert not any(line.startswith("::") for line in out.splitlines())
+    assert [line for line in out.splitlines() if "::error::boom" in line][0].startswith("FAIL catalog: ")
+
+
+# -- the real download ---
+
+
+class FakeResponse:
+    def __init__(self, data, fail_after=None):
+        self._stream = io.BytesIO(data)
+        self._fail_after = fail_after
+
+    def read(self, amt=-1):
+        if self._fail_after is not None and self._stream.tell() >= self._fail_after:
+            raise OSError("connection reset")
+        return self._stream.read(amt)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def fake_urlopen(monkeypatch, response):
+    seen = {}
+
+    def urlopen(request, *args, **kwargs):
+        seen["request"] = request
+        seen["args"] = args
+        seen["kwargs"] = kwargs
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return seen
+
+
+def test_fetch_to_writes_the_body_with_verified_tls_and_the_wizard_user_agent(tmp_path, monkeypatch):
+    seen = fake_urlopen(monkeypatch, FakeResponse(b"zip body" * 100000))
+    dest = str(tmp_path / "out.zip")
+    real_fetch_to("https://example.invalid/a.zip", dest)
+    assert Path(dest).read_bytes() == b"zip body" * 100000
+    assert seen["request"].full_url == "https://example.invalid/a.zip"
+    assert dict(seen["request"].header_items())["User-agent"] == "VAGVAL-Wizard/2.0.0"
+    context = seen["kwargs"]["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert seen["kwargs"]["timeout"] > 0
+    assert os.listdir(str(tmp_path)) == ["out.zip"]  # no .part left behind
+
+
+@pytest.mark.parametrize(
+    "url", ["http://example.invalid/a.zip", "file:///etc/passwd", "ftp://example.invalid/a.zip", "a.zip", ""]
+)
+def test_fetch_to_refuses_anything_but_https(tmp_path, url):
+    # The autouse guard makes urlopen raise AssertionError, so a call that got past the check would fail differently.
+    with pytest.raises(ValueError):
+        real_fetch_to(url, str(tmp_path / "out.zip"))
+    assert os.listdir(str(tmp_path)) == []
+
+
+def test_fetch_to_http_error_leaves_nothing_behind(tmp_path, monkeypatch):
+    fake_urlopen(monkeypatch, urllib.error.HTTPError("https://example.invalid/a.zip", 404, "Not Found", {}, None))
+    with pytest.raises(urllib.error.HTTPError):
+        real_fetch_to("https://example.invalid/a.zip", str(tmp_path / "out.zip"))
+    assert os.listdir(str(tmp_path)) == []
+
+
+def test_fetch_to_interrupted_download_leaves_no_file(tmp_path, monkeypatch):
+    dest = tmp_path / "out.zip"
+    dest.write_bytes(b"an older download")
+    fake_urlopen(monkeypatch, FakeResponse(b"x" * 100, fail_after=10))
+    with pytest.raises(OSError):
+        real_fetch_to("https://example.invalid/a.zip", str(dest))
+    assert dest.read_bytes() == b"an older download" and os.listdir(str(tmp_path)) == ["out.zip"]

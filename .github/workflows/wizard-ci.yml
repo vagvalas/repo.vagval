@@ -1,0 +1,29 @@
+name: Wizard CI
+on:
+  push: {paths: ["builds/**", "matrix/plugin.program.vagval/**", "tools/**", "tests/**", ".github/workflows/wizard-ci.yml"]}
+  pull_request:
+  schedule: [{cron: "0 6 * * 1"}]
+  workflow_dispatch:
+jobs:
+  tests:
+    strategy: {matrix: {include: [{os: ubuntu-22.04, py: "3.8"}, {os: ubuntu-latest, py: "3.13"}]}}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.py }}"}
+      - run: pip install -r requirements-dev.txt && python -m pytest -q
+  builds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: python tools/check_build.py --catalog builds/builds.json --keepmap builds/keepmap.json --download-dir "$RUNNER_TEMP"
+  addon-checker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install kodi-addon-checker && kodi-addon-checker --branch nexus matrix/plugin.program.vagval

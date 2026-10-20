@@ -1,13 +1,12 @@
 import dataclasses
 import itertools
-import json
 import os
 import sqlite3
 import zipfile
 from contextlib import closing
 
 import pytest
-from helpers import write_zip
+from helpers import SEREN_SETTINGS, fx, good_build_members, read, seren_xml, write_zip
 
 from vagval.core import validate
 from vagval.core.catalog import BuildEntry
@@ -15,31 +14,10 @@ from vagval.core.keepmap import load_keepmap
 from vagval.core.validate import validate_package
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIXTURES = os.path.join(ROOT, "tests", "fixtures", "addon_xml")
 
-SEREN_SETTINGS = "userdata/addon_data/plugin.video.seren/settings.xml"
 FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
 
-
-def read(path):
-    with open(path, "rb") as fh:
-        return fh.read()
-
-
 KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
-
-
-def fx(name):
-    return read(os.path.join(FIXTURES, name + ".xml"))
-
-
-def seren_xml(trakt_auth=None, **others):
-    """A Seren settings.xml; keyword names stand for setting ids with "_" read as ".", like trakt_auth."""
-    settings = dict(others)
-    if trakt_auth is not None:
-        settings["trakt.auth"] = trakt_auth
-    body = "".join('<setting id="%s">%s</setting>' % (k.replace("_", "."), v) for k, v in settings.items())
-    return ('<settings version="2">%s</settings>' % body).encode("utf-8")
 
 
 def fen_db(tmp_path, rows):
@@ -56,38 +34,6 @@ def fen_db(tmp_path, rows):
         )
         conn.commit()
     return read(path)
-
-
-def manifest_bytes(**over):
-    doc = {
-        "schema": 1,
-        "kind": "build",
-        "id": "main",
-        "name": "Main",
-        "version": "2.0.0",
-        "kodi": {"min": "21.0.0", "max": "21.89.99"},
-        "skin": "skin.estuary",
-        "binary_addons": [],
-        "enable": ["plugin.video.seren", "repository.vagval", "skin.estuary"],
-        "origins": {},
-        "settings": {"lookandfeel.skin": "skin.estuary"},
-        "repositories": ["repository.vagval"],
-    }
-    doc.update(over)
-    return json.dumps(doc).encode("utf-8")
-
-
-def good_build_members(**manifest_over):
-    return {
-        "build.json": manifest_bytes(**manifest_over),
-        "addons/plugin.video.seren/addon.xml": fx("plugin.video.seren"),
-        "addons/plugin.video.seren/seren.py": b"print('seren')\n",
-        "addons/repository.vagval/addon.xml": fx("repository.vagval"),
-        "addons/skin.estuary/addon.xml": fx("skin.estuary"),
-        SEREN_SETTINGS: seren_xml(**{"general_language": "en"}),
-        "userdata/favourites.xml": b"<favourites/>",
-        "userdata/keymaps/keyboard.xml": b"<keymap/>",
-    }
 
 
 def good_backup_members(**manifest_over):

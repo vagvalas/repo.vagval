@@ -1,5 +1,6 @@
 """Shared test builders. Later tasks add more here."""
 
+import json
 import os
 import sqlite3
 import zipfile
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Dict
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+SEREN_SETTINGS = "userdata/addon_data/plugin.video.seren/settings.xml"
 
 # Kodi's real Addons<N>.db table, and Fen Light's settings table.
 ADDONS_DB_SCHEMA = (
@@ -120,3 +123,58 @@ def make_profile(root: Path) -> str:
 
     put("kodi.log", b"log line\n")
     return str(root)
+
+
+# ---- a valid build package, as the validator and the build checker tests need it ------------------------------
+
+
+def read(path) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def fx(name) -> bytes:
+    """tests/fixtures/addon_xml/<name>.xml"""
+    return read(os.path.join(FIXTURES, "addon_xml", name + ".xml"))
+
+
+def seren_xml(trakt_auth=None, **others) -> bytes:
+    """A Seren settings.xml; keyword names stand for setting ids with "_" read as ".", like trakt_auth."""
+    settings = dict(others)
+    if trakt_auth is not None:
+        settings["trakt.auth"] = trakt_auth
+    body = "".join('<setting id="%s">%s</setting>' % (k.replace("_", "."), v) for k, v in settings.items())
+    return ('<settings version="2">%s</settings>' % body).encode("utf-8")
+
+
+def manifest_bytes(**over) -> bytes:
+    doc = {
+        "schema": 1,
+        "kind": "build",
+        "id": "main",
+        "name": "Main",
+        "version": "2.0.0",
+        "kodi": {"min": "21.0.0", "max": "21.89.99"},
+        "skin": "skin.estuary",
+        "binary_addons": [],
+        "enable": ["plugin.video.seren", "repository.vagval", "skin.estuary"],
+        "origins": {},
+        "settings": {"lookandfeel.skin": "skin.estuary"},
+        "repositories": ["repository.vagval"],
+    }
+    doc.update(over)
+    return json.dumps(doc).encode("utf-8")
+
+
+def good_build_members(**manifest_over) -> Dict[str, bytes]:
+    """The members of a build zip that passes the validator (id main, version 2.0.0, Kodi 21)."""
+    return {
+        "build.json": manifest_bytes(**manifest_over),
+        "addons/plugin.video.seren/addon.xml": fx("plugin.video.seren"),
+        "addons/plugin.video.seren/seren.py": b"print('seren')\n",
+        "addons/repository.vagval/addon.xml": fx("repository.vagval"),
+        "addons/skin.estuary/addon.xml": fx("skin.estuary"),
+        SEREN_SETTINGS: seren_xml(**{"general_language": "en"}),
+        "userdata/favourites.xml": b"<favourites/>",
+        "userdata/keymaps/keyboard.xml": b"<keymap/>",
+    }

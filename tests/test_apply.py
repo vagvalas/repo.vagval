@@ -183,17 +183,59 @@ def test_restore_wipes_like_fresh_but_restores_no_keep_data(tmp_path):
     assert rep.pending_logins == {} and rep.removed_addons == [] and rep.db_written
 
 
-def test_addons_with_a_missing_or_broken_addon_xml_are_removed(tmp_path):
+BROKEN_ADDON_XML = {
+    "plugin.video.badxml": b"<addon id=",
+    "plugin.video.badencoding": b'<?xml version="1.0" encoding="bogus"?><addon id="x"/>',
+    "plugin.video.notanaddon": b"<settings/>",
+}
+
+
+def test_only_an_addon_folder_without_addon_xml_is_removed(tmp_path):
     home = make_profile(tmp_path / "h")
     put(home, "addons/plugin.video.noxml/default.py", b"x")
-    add_addon(home, "plugin.video.badxml", xml=b"<addon id=")
-    add_addon(home, "plugin.video.badencoding", xml=b'<?xml version="1.0" encoding="bogus"?><addon id="x"/>')
-    add_addon(home, "plugin.video.notanaddon", xml=b"<settings/>")
+    for addon, xml in BROKEN_ADDON_XML.items():
+        add_addon(home, addon, xml=xml)
     add_addon(home, "script.module.certifi", xml=b"<addon id=")  # protected by its name
     rep = apply(home)
-    for addon in ("plugin.video.noxml", "plugin.video.badxml", "plugin.video.badencoding", "plugin.video.notanaddon"):
-        assert not exists(home, "addons/" + addon)
-    assert exists(home, "addons/script.module.certifi/addon.xml") and rep.locked == []
+    assert not exists(home, "addons/plugin.video.noxml")
+    for addon, xml in BROKEN_ADDON_XML.items():  # an addon.xml that is there but unusable: kept and reported
+        assert content(home, "addons/%s/addon.xml" % addon) == xml and exists(home, "addons/%s/default.py" % addon)
+    assert sorted(rep.locked) == sorted(at(home, "addons/" + addon) for addon in BROKEN_ADDON_XML)
+    assert exists(home, "addons/script.module.certifi/addon.xml")
+
+
+@pytest.mark.parametrize("native", ["inputstream.ffmpegdirect.so.21", "inputstream.ffmpegdirect.dll"])
+def test_binary_addon_with_a_corrupt_addon_xml_survives_a_fresh_wipe(tmp_path, native):
+    home = make_profile(tmp_path / "h")
+    put(home, "addons/inputstream.ffmpegdirect/addon.xml", b'<addon id="inputstream.ffmpegdirect" library_linux="inp')
+    put(home, "addons/inputstream.ffmpegdirect/" + native, b"native code")
+    rep = apply(home)
+    assert content(home, "addons/inputstream.ffmpegdirect/" + native) == b"native code"
+    assert exists(home, "addons/inputstream.ffmpegdirect/addon.xml")
+    assert rep.locked == [at(home, "addons/inputstream.ffmpegdirect")]
+
+
+def test_update_keeps_a_dropped_addon_whose_addon_xml_is_corrupt(tmp_path):
+    home = make_profile(tmp_path / "h")
+    add_addon(home, "plugin.video.fenlight", xml=b"<addon id=")
+    rep = apply(home, "update", previous=previous_record(addons=["plugin.video.fenlight"]))
+    assert rep.removed_addons == [] and rep.locked == [at(home, "addons/plugin.video.fenlight")]
+    assert exists(home, "addons/plugin.video.fenlight/default.py")
+
+
+@pytest.mark.parametrize("mode", ["fresh", "restore"])
+def test_wipe_keeps_the_other_profiles(tmp_path, mode):
+    home = make_profile(tmp_path / "h")
+    kept = {
+        "userdata/profiles.xml": b"<profiles/>",
+        "userdata/profiles/kid/guisettings.xml": b"<settings/>",
+        "userdata/profiles/kid/Database/MyVideos131.db": b"kid library",
+        "userdata/profiles/kid/addon_data/plugin.video.seren/settings.xml": b"<settings/>",
+    }
+    for rel, data in kept.items():
+        put(home, rel, data)
+    apply(home, mode)
+    assert {rel: content(home, rel) for rel in kept} == kept
 
 
 def test_broken_addon_that_cannot_be_removed_is_reported(tmp_path):

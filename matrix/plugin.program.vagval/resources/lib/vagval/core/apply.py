@@ -8,8 +8,8 @@ It runs after the package was downloaded, verified and staged (staging.stage) an
 
 What no mode ever removes:
 - addons/: the protected addons (rules.PROTECTED_ADDONS) and the binary addons installed on this device;
-- userdata/: the wizard's data folder, guisettings.xml (the overlay is merged into it), profiles.xml,
-  peripheral_data/ and Kodi's Database/Addons<N>.db (written, never deleted or replaced).
+- userdata/: the wizard's data folder, guisettings.xml (the overlay is merged into it), profiles.xml and the
+  profiles/ it lists, peripheral_data/ and Kodi's Database/Addons<N>.db (written, never deleted or replaced).
 
 A file that cannot be removed (Windows locks open databases and loaded DLLs) is reported in ApplyReport.locked and
 the apply carries on. A file that cannot be written raises: the installer then restores the automatic backup.
@@ -45,7 +45,7 @@ BROKEN_SUFFIX = ".vagval-broken"
 _PROTECTED = frozenset(addon.lower() for addon in PROTECTED_ADDONS)
 _WIZARD = ADDON_ID.lower()
 _KEPT_USERDATA_FILES = ("guisettings.xml", "profiles.xml")
-_KEPT_USERDATA_FOLDERS = ("peripheral_data",)
+_KEPT_USERDATA_FOLDERS = ("peripheral_data", "profiles")
 # Kodi's live addon database and the files SQLite keeps next to it: deleting a journal would corrupt the database.
 _ADDONS_DB_FILE = re.compile(r"Addons\d+\.db(-wal|-shm|-journal)?\Z", re.IGNORECASE)
 # An addon id from install.json becomes a folder name: one plain path segment, nothing that climbs out of addons/.
@@ -62,7 +62,7 @@ class KeepOptions:
 
 @dataclass
 class ApplyReport:
-    locked: List[str]  # paths that could not be removed (and addon folders kept because addon.xml could not be read)
+    locked: List[str]  # paths that could not be removed, and addon folders kept because addon.xml is unusable
     removed_addons: List[str]  # update: the addons removed because this version of the build dropped them
     pending_logins: SavedLogins  # logins whose store does not exist yet; first start retries them
     db_written: bool  # False when there is no usable Addons DB: first start enables the addons instead
@@ -78,8 +78,9 @@ def _path(root: str, rel: str) -> str:
 def _protected(fs: FS, addon_dir: str, name: str, locked: List[str]) -> bool:
     """True when the addon folder must stay: a protected addon, or a binary addon installed on this device.
 
-    A folder whose addon.xml is missing or unusable holds no loadable addon, so it is not protected (unless its name
-    is). One whose addon.xml exists but cannot be read may be a binary addon in use: it stays and is reported.
+    A folder without addon.xml holds no addon, so it is not protected (unless its name is). One whose addon.xml is
+    there but cannot be read or parsed may still be a binary addon (its native files are only looked at once the XML
+    parses): it stays and is reported.
     """
     if name.lower() in _PROTECTED:
         return True
@@ -87,14 +88,10 @@ def _protected(fs: FS, addon_dir: str, name: str, locked: List[str]) -> bool:
     if not fs.exists(xml_path):
         return False
     try:
-        addon_xml = fs.read_bytes(xml_path)
-    except OSError:
+        return is_binary_addon(fs.read_bytes(xml_path), fs.walk_files(addon_dir))
+    except (OSError, ValueError, LookupError):  # unreadable, unparseable, or an unknown encoding
         locked.append(addon_dir)
         return True
-    try:
-        return is_binary_addon(addon_xml, fs.walk_files(addon_dir))
-    except (ValueError, LookupError):  # unparseable, or an unknown encoding
-        return False
 
 
 def _staged_member_skipped(rel: str) -> bool:

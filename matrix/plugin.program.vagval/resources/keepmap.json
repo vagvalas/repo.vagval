@@ -1,0 +1,15 @@
+{"schema": 1, "addons": {
+ "plugin.video.seren": {"store": "xml", "settings": ["trakt.auth","trakt.refresh","trakt.expires","trakt.username","rd.auth","rd.refresh","rd.client_id","rd.secret","rd.expiry","rd.username","premiumize.token","premiumize.username","alldebrid.apikey","alldebrid.username"]},
+ "plugin.video.fenlight": {"store": "db", "db": "databases/settings.db", "table": "settings", "key": "setting_id", "value": "setting_value", "default": "setting_default",
+   "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password"]},
+ "plugin.video.fen": {"store": "db", "db": "databases/settings.db", "table": "settings", "key": "setting_id", "value": "setting_value", "default": "setting_default",
+   "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password"]},
+ "script.module.resolveurl": {"store": "xml", "settings": ["RealDebridResolver_token","RealDebridResolver_refresh","RealDebridResolver_client_id","RealDebridResolver_client_secret","PremiumizeMeResolver_token","AllDebridResolver_token","DebridLinkResolver_token","DebridLinkResolver_refresh","DebridLinkResolver_client_id","TorBoxResolver_apikey","LinkSnappyResolver_username","LinkSnappyResolver_password"]},
+ "plugin.video.a4kstreaming": {"store": "xml", "settings": ["realdebrid.apikey","premiumize.apikey","alldebrid.apikey","trakt.username"]},
+ "service.subtitles.a4ksubtitles": {"store": "xml", "settings": ["opensubtitles.username","opensubtitles.password","subdl.apikey"]},
+ "service.subtitles.opensubtitles-com": {"store": "xml", "settings": ["OSuser","OSpass","APIKey"]},
+ "service.subtitles.opensubtitles_by_opensubtitles_dualsub": {"store": "xml", "settings": ["OSuser","OSpass"]},
+ "service.subtitles.subtitles.gr": {"store": "xml", "settings": ["xsubstv.user","xsubstv.pass"]},
+ "script.trakt": {"store": "xml", "settings": ["authorization","user"]},
+ "plugin.video.youtube": {"store": "file", "files": ["access_manager.json","api_keys.json"]}
+}}

@@ -50,8 +50,9 @@ PRIVATE_SETTING_PATTERNS = (
     "services.upnp*",
 )
 
-# A backup may carry the user's own databases, so the Database folder is checked file by file instead.
-_BACKUP_FORBIDDEN_PREFIXES = tuple(p for p in FORBIDDEN_PREFIXES if p != "userdata/Database/")
+# A backup is a same-device rollback of userdata/ minus caches: it keeps the user's own databases,
+# guisettings.xml, profiles.xml and peripheral_data/, and checks the Database folder file by file.
+_BACKUP_FORBIDDEN_PREFIXES = ("userdata/Thumbnails/", "addons/packages/", "addons/temp/")
 _NATIVE_FILE = re.compile(r"\.(dll|dylib|pyd)$|\.so(\.\d+)*$", re.IGNORECASE)
 _NATIVE_LIBRARY_SUFFIXES = (".dll", ".so", ".dylib", ".pyd")
 _DRIVE_LETTER = re.compile(r"[A-Za-z]:")
@@ -115,8 +116,8 @@ def is_safe_member(name: str) -> bool:
     return ".." not in name.split("/")
 
 
-def _violation(name: str, forbidden_prefixes: Iterable[str]) -> Optional[str]:
-    """Reasons that apply to both builds and backups."""
+def _violation(name: str, forbidden_prefixes: Iterable[str], forbidden_files: Iterable[str]) -> Optional[str]:
+    """Reasons shared by builds and backups, given each one's forbidden prefixes and files."""
     if not is_safe_member(name):
         return "unsafe path"
     lower = name.lower()
@@ -125,7 +126,7 @@ def _violation(name: str, forbidden_prefixes: Iterable[str]) -> Optional[str]:
     for prefix in forbidden_prefixes:
         if lower.startswith(prefix.lower()):
             return "forbidden location %s" % prefix
-    if lower in (f.lower() for f in FORBIDDEN_FILES):
+    if lower in (f.lower() for f in forbidden_files):
         return "forbidden file"
     return None
 
@@ -136,7 +137,7 @@ def build_path_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
     settings_dbs holds the member names of the addon settings databases a build is allowed to carry;
     every other database under userdata/addon_data/ is a cache.
     """
-    reason = _violation(name, FORBIDDEN_PREFIXES)
+    reason = _violation(name, FORBIDDEN_PREFIXES, FORBIDDEN_FILES)
     if reason:
         return reason
     if name in ("build.json", "userdata/") or name.startswith("addons/"):
@@ -152,9 +153,10 @@ def build_path_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
 def backup_path_violation(name: str) -> Optional[str]:
     """Why a zip member may not be in a backup, or None when it may.
 
-    A backup keeps the user's own databases (MyVideos, MyMusic, ...) but never the ones Kodi rebuilds.
+    A backup keeps the user's own databases (MyVideos, MyMusic, ...) but never thumbnails, logs, package
+    caches or the databases Kodi rebuilds.
     """
-    reason = _violation(name, _BACKUP_FORBIDDEN_PREFIXES)
+    reason = _violation(name, _BACKUP_FORBIDDEN_PREFIXES, ())
     if reason:
         return reason
     if _KODI_REBUILT_DB.match(name):

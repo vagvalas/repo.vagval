@@ -230,6 +230,13 @@ def test_backup_paths():
     assert backup_path_violation("userdata/Database/Textures13.db") and backup_path_violation("userdata/Thumbnails/0/a.jpg")
 
 
+def test_backup_keeps_what_a_build_never_carries():
+    # R8: a backup is a same-device rollback, so guisettings/profiles/peripheral_data stay in it
+    for name in ("userdata/guisettings.xml", "userdata/profiles.xml", "userdata/peripheral_data/x.xml"):
+        assert backup_path_violation(name) is None
+        assert build_path_violation(name, set())
+
+
 def test_backup_never_carries_live_addons_db():
     assert backup_path_violation("userdata/Database/Addons33.db")
     assert backup_path_violation("userdata/database/ADDONS7.DB")
@@ -246,6 +253,9 @@ def test_backup_never_carries_live_addons_db():
         "userdata/addon_data/x/settings.xml",
         "userdata/RssFeeds.xml",
         "userdata/favourites.xml",
+        "userdata/guisettings.xml",
+        "userdata/profiles.xml",
+        "userdata/peripheral_data/x.xml",
         "addons/plugin.video.seren/seren.py",
     ],
 )
@@ -259,9 +269,6 @@ def test_backup_accepts(name):
         "userdata/Thumbnails/Video/0/a.tbn",
         "addons/packages/x.zip",
         "addons/temp/x",
-        "userdata/peripheral_data/x.xml",
-        "userdata/guisettings.xml",
-        "userdata/profiles.xml",
         "userdata/addon_data/x/debug.log",
         "../x",
         "/abs",

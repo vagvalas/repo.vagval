@@ -157,7 +157,8 @@ def _release(zip_path: str, build: str, version: str, name: str, changelog: str)
 
 def _commit(catalog_path: str, build: str, version: str) -> None:
     _run(["git", "add", catalog_path])
-    _run(["git", "commit", "-m", "build: %s %s" % (build, version)])
+    # "--" and the path commit only the catalog, whatever else is staged.
+    _run(["git", "commit", "-m", "build: %s %s" % (build, version), "--", catalog_path])
 
 
 def _report(report: PackageReport) -> None:

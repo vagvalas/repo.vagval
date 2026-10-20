@@ -337,7 +337,7 @@ def test_maker_publish_runs_gh_then_git_add_and_commit_and_never_push(tmp_path, 
             "--notes", "Fresh start",
         ],
         ["git", "add", cat],
-        ["git", "commit", "-m", "build: main 2.0.0"],
+        ["git", "commit", "-m", "build: main 2.0.0", "--", cat],
     ]
     for _, kwargs in rec.calls:
         assert kwargs.get("check") is True
@@ -364,7 +364,7 @@ def test_maker_publish_default_paths_are_the_documented_ones(tmp_path, monkeypat
         "--repo", "vagvalas/repo.vagval", "--title", "VagVal Main 2.0.0", "--notes", "",
     ]
     assert add == ["git", "add", "builds/builds.json"]
-    assert commit == ["git", "commit", "-m", "build: main 2.0.0"]
+    assert commit == ["git", "commit", "-m", "build: main 2.0.0", "--", "builds/builds.json"]
 
 
 def test_maker_without_publish_never_runs_a_command(tmp_path):

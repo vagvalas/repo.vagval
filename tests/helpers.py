@@ -1,7 +1,23 @@
 """Shared test builders. Later tasks add more here."""
 
+import os
+import sqlite3
 import zipfile
+from contextlib import closing
+from pathlib import Path
 from typing import Dict
+
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+# Kodi's real Addons<N>.db table, and Fen Light's settings table.
+ADDONS_DB_SCHEMA = (
+    "CREATE TABLE installed (id INTEGER PRIMARY KEY, addonID TEXT UNIQUE, enabled BOOLEAN, installDate TEXT, "
+    "lastUpdated TEXT, lastUsed TEXT, origin TEXT NOT NULL DEFAULT '', disabledReason INTEGER NOT NULL DEFAULT 0)"
+)
+FEN_SETTINGS_SCHEMA = (
+    "CREATE TABLE settings (setting_id text not null unique, setting_type text, "
+    "setting_default text, setting_value text)"
+)
 
 
 def write_zip(path, members: Dict[str, bytes]) -> str:
@@ -14,3 +30,93 @@ def write_zip(path, members: Dict[str, bytes]) -> str:
         for name, data in members.items():
             zf.writestr(name, data)
     return path
+
+
+def _put(root: Path, rel: str, data: bytes) -> None:
+    target = root.joinpath(*rel.split("/"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+
+
+def _fixture(name: str) -> bytes:
+    with open(os.path.join(FIXTURES, name), "rb") as fh:
+        return fh.read()
+
+
+def _sqlite(path: Path, statements, rows=()) -> None:
+    """A real SQLite file at path: run the statements, then insert (sql, params) rows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(str(path))) as conn:
+        for sql in statements:
+            conn.execute(sql)
+        for sql, params in rows:
+            conn.execute(sql, params)
+        conn.commit()
+
+
+def make_profile(root: Path) -> str:
+    """A small Kodi home (a profile with a Greek-named file, a binary addon, a login in Seren and Fen Light, caches).
+
+    Returns the home path as a string. Logins: Seren's trakt.auth is "T" and Fen Light's rd.token is "abc".
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    put = lambda rel, data: _put(root, rel, data)  # noqa: E731
+
+    put("addons/plugin.video.seren/addon.xml", _fixture("addon_xml/plugin.video.seren.xml"))
+    put("addons/plugin.video.seren/seren.py", b"print('seren')\n")
+    put("addons/skin.estuary/addon.xml", _fixture("addon_xml/skin.estuary.xml"))
+    put("addons/repository.vagval/addon.xml", _fixture("addon_xml/repository.vagval.xml"))
+    put("addons/inputstream.adaptive/addon.xml", _fixture("addon_xml/inputstream.adaptive.xml"))
+    put("addons/inputstream.adaptive/inputstream.adaptive.dll", b"MZ native")
+    put(
+        "addons/plugin.program.vagval/addon.xml",
+        b'<addon id="plugin.program.vagval" version="2.0.0" name="VagVal Wizard"/>',
+    )
+    put("addons/packages/old.zip", b"PK old package")
+
+    put("userdata/guisettings.xml", _fixture("guisettings.xml"))
+    put("userdata/favourites.xml", b"<favourites />\n")
+    put("userdata/sources.xml", b"<sources />\n")
+    put("userdata/RssFeeds.xml", b"<rssfeeds />\n")
+
+    _sqlite(
+        root / "userdata" / "Database" / "Addons33.db",
+        [ADDONS_DB_SCHEMA],
+        [
+            ("INSERT INTO installed (addonID, enabled, origin) VALUES (?, 1, ?)", (addon, origin))
+            for addon, origin in (
+                ("plugin.video.seren", "repository.vagval"),
+                ("skin.estuary", "repository.xbmc.org"),
+                ("inputstream.adaptive", "b6a50484-93a0-4afb-a01c-8d17e059feda"),
+            )
+        ],
+    )
+    put("userdata/Database/MyVideos131.db", b"my video library")
+    put("userdata/Database/Textures13.db", b"texture cache")
+    put("userdata/Thumbnails/0/a.jpg", b"jpeg")
+
+    put(
+        "userdata/addon_data/plugin.video.seren/settings.xml",
+        b'<settings version="2">\n'
+        b'    <setting id="trakt.auth">T</setting>\n'
+        b'    <setting id="general.playstyle">1</setting>\n'
+        b"</settings>\n",
+    )
+    put("userdata/addon_data/plugin.video.seren/λίστα.json", b'{"list": []}')
+    put("userdata/addon_data/plugin.video.seren/cache.db", b"seren cache")
+    _sqlite(
+        root / "userdata" / "addon_data" / "plugin.video.fenlight" / "databases" / "settings.db",
+        [FEN_SETTINGS_SCHEMA],
+        [
+            ("INSERT INTO settings VALUES (?, 'string', ?, ?)", ("rd.token", "empty_setting", "abc")),
+            ("INSERT INTO settings VALUES (?, 'string', ?, ?)", ("trakt.user", "empty_setting", "empty_setting")),
+            ("INSERT INTO settings VALUES (?, 'string', ?, ?)", ("results.sort_type", "0", "1")),
+        ],
+    )
+    put("userdata/addon_data/plugin.video.fenlight/databases/maincache.db", b"fen cache")
+    put("userdata/addon_data/skin.estuary/settings.xml", b'<settings version="2" />\n')
+    put("userdata/addon_data/plugin.program.vagval/install.json", b"{}")
+
+    put("kodi.log", b"log line\n")
+    return str(root)

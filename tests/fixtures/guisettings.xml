@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<settings version="2">
+    <setting id="lookandfeel.skin">skin.estuary</setting>
+    <setting id="locale.country">Australia (24h)</setting>
+    <setting id="locale.language" default="true">resource.language.en_gb</setting>
+    <setting id="subtitles.languages">English,Greek</setting>
+    <setting id="audiooutput.audiodevice" default="true">DIRECTSOUND:default</setting>
+    <setting id="audiooutput.passthroughdevice">DIRECTSOUND:{AC44}|HDMI - 3 - ARZOPA-27</setting>
+    <setting id="videoscreen.resolution">15</setting>
+    <setting id="videoscreen.screenmode">WINDOW</setting>
+    <setting id="videoscreen.whitelist" default="true" />
+    <setting id="services.webserver">true</setting>
+    <setting id="services.webserverpassword">secret</setting>
+    <setting id="services.esallinterfaces">true</setting>
+    <setting id="services.zeroconf">true</setting>
+</settings>

@@ -1,0 +1,180 @@
+"""The wizard's own folder and the small JSON files that carry an install across a Kodi restart.
+
+Everything lives in userdata/addon_data/plugin.program.vagval/ (WizardPaths):
+- install.json (InstallRecord): the installed build. Apply writes it with complete=False; first start sets True.
+- pending.json (Pending): first start still has work to do (binary addons, enabling, skin, logins).
+- applying.json (Applying): an apply is running. Found at start without pending.json, the apply was interrupted.
+
+A file that is missing, is not valid JSON, or does not have the fields of its type reads as None: a damaged state
+file must not stop the wizard. A file that exists but cannot be read raises OSError. Pure Python, no Kodi imports;
+the I/O goes through the FS passed in.
+"""
+
+import json
+import os
+from dataclasses import MISSING, asdict, dataclass, field, fields
+from typing import Any, List, Optional, Type, TypeVar
+
+from .. import ADDON_ID
+from .fs import FS
+
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class WizardPaths:
+    home: str
+    data: str
+    downloads: str
+    staging: str
+    keep: str
+    backups: str
+    record: str
+    pending: str
+    applying: str
+    pending_logins: str
+    settings_state: str
+
+    @classmethod
+    def from_home(cls, home: str) -> "WizardPaths":
+        """The wizard's paths under a Kodi home (a real path: the Addons and settings databases are opened by it)."""
+        data = os.path.join(home, "userdata", "addon_data", ADDON_ID)
+        keep = os.path.join(data, "keep")
+        return cls(
+            home=home,
+            data=data,
+            downloads=os.path.join(data, "downloads"),
+            staging=os.path.join(data, "staging"),
+            keep=keep,
+            backups=os.path.join(data, "backups"),
+            record=os.path.join(data, "install.json"),
+            pending=os.path.join(data, "pending.json"),
+            applying=os.path.join(data, "applying.json"),
+            pending_logins=os.path.join(keep, "pending_logins.json"),
+            settings_state=os.path.join(data, "state.json"),
+        )
+
+
+@dataclass
+class InstallRecord:
+    build_id: str
+    name: str
+    version: str
+    kodi_min: str
+    kodi_max: str
+    addons: List[str]  # the addon ids the build installed (its manifest's "enable")
+    installed_at: str
+    complete: bool = False  # True once first start has finished
+    failed_binaries: List[str] = field(default_factory=list)
+
+
+@dataclass
+class Pending:
+    build_id: str
+    name: str
+    version: str
+    mode: str
+    skin: str
+    binary_addons: List[str]
+    enable: List[str]
+    attempts: int = 0
+
+
+@dataclass
+class Applying:
+    build_id: str
+    version: str
+    backup: str  # the automatic backup to offer when the apply was interrupted; "" when there is none
+    started_at: str
+
+
+# ---- JSON ------------------------------------------------------------------------------------------
+
+
+def read_json(fs: FS, path: str) -> Optional[dict]:
+    """The JSON object stored at path; None when the file is missing or does not hold a JSON object."""
+    if not fs.exists(path):
+        return None
+    try:
+        doc = json.loads(fs.read_bytes(path).decode("utf-8-sig"))
+    except ValueError:  # includes UnicodeDecodeError and JSONDecodeError
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def write_json(fs: FS, path: str, obj: Any) -> None:
+    """Write obj as UTF-8 JSON (non-ASCII text as it is, not escaped), creating the parent folders."""
+    fs.write_bytes(path, (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def _is(value: Any, kind: Any) -> bool:
+    if kind is bool:
+        return isinstance(value, bool)
+    if kind is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind is str:
+        return isinstance(value, str)
+    if kind == List[str]:
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    raise TypeError("no check for field type %r" % (kind,))
+
+
+def _load(cls: Type[_T], doc: Optional[dict]) -> Optional[_T]:
+    """cls built from doc; None when a required field is missing or a field has the wrong type.
+
+    Unknown keys are ignored.
+    """
+    if doc is None:
+        return None
+    values = {}
+    for f in fields(cls):
+        if f.name in doc:
+            if not _is(doc[f.name], f.type):
+                return None
+            values[f.name] = doc[f.name]
+        elif f.default is MISSING and f.default_factory is MISSING:
+            return None
+    return cls(**values)
+
+
+def _remove(fs: FS, path: str) -> None:
+    if not fs.delete(path):
+        raise OSError("cannot remove %s" % path)
+
+
+# ---- typed accessors -------------------------------------------------------------------------------
+
+
+def read_record(fs: FS, paths: WizardPaths) -> Optional[InstallRecord]:
+    return _load(InstallRecord, read_json(fs, paths.record))
+
+
+def write_record(fs: FS, paths: WizardPaths, record: InstallRecord) -> None:
+    write_json(fs, paths.record, asdict(record))
+
+
+def read_pending(fs: FS, paths: WizardPaths) -> Optional[Pending]:
+    return _load(Pending, read_json(fs, paths.pending))
+
+
+def write_pending(fs: FS, paths: WizardPaths, pending: Pending) -> None:
+    write_json(fs, paths.pending, asdict(pending))
+
+
+def clear_pending(fs: FS, paths: WizardPaths) -> None:
+    """Remove pending.json (nothing there is fine); raises OSError when it stays."""
+    _remove(fs, paths.pending)
+
+
+def read_applying(fs: FS, paths: WizardPaths) -> Optional[Applying]:
+    return _load(Applying, read_json(fs, paths.applying))
+
+
+def write_applying(fs: FS, paths: WizardPaths, applying: Applying) -> None:
+    write_json(fs, paths.applying, asdict(applying))
+
+
+def clear_applying(fs: FS, paths: WizardPaths) -> None:
+    """Remove applying.json (nothing there is fine); raises OSError when it stays, since a stale one later reads as an
+    interrupted apply."""
+    _remove(fs, paths.applying)

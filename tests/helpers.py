@@ -220,3 +220,27 @@ class FailingFS(LocalFS):
 
     def copy(self, src, dst):
         self.write_bytes(dst, self.read_bytes(src))
+
+
+class LockingFS(LocalFS):
+    """A LocalFS where the files named in `locked` (base names) cannot be removed, the way Windows holds open databases
+    and loaded DLLs: delete returns False for them, and rmtree leaves them and the folders holding them in place and
+    reports them.
+    """
+
+    def __init__(self, locked):
+        self.locked = set(locked)
+
+    def _held(self, p):
+        return os.path.basename(p) in self.locked and os.path.lexists(p)
+
+    def delete(self, p):
+        return False if self._held(p) else super().delete(p)
+
+    def rmtree(self, p):
+        if os.path.islink(p) or not os.path.isdir(p):
+            return [p] if self._held(p) else super().rmtree(p)
+        stuck = []
+        for name in sorted(os.listdir(p)):
+            stuck.extend(self.rmtree(os.path.join(p, name)))
+        return stuck or super().rmtree(p)

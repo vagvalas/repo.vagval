@@ -1,8 +1,10 @@
 import hashlib
 import http.client
 import io
+import inspect
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -126,12 +128,30 @@ def never():
     return False
 
 
+def no_sleep(seconds):
+    pass
+
+
+class Sleeper:
+    """A sleep() that waits for nothing and remembers how long it was asked to."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, seconds):
+        self.calls.append(seconds)
+
+    @property
+    def total(self):
+        return sum(self.calls)
+
+
 def run(tmp_path, opener=None, **overrides):
     """download() into tmp_path/z with the usual good arguments; returns the destination path."""
     dest = str(tmp_path / "z")
     args = dict(
         url=URL, dest=dest, size=len(DATA), sha256=SHA, opener=opener or FakeOpener(DATA),
-        progress=noop, cancelled=never,
+        progress=noop, cancelled=never, sleep=no_sleep,
     )  # fmt: skip
     args.update(overrides)
     download(**args)
@@ -214,8 +234,8 @@ def test_a_body_cut_short_without_an_error_is_resumed(tmp_path):
     assert op.requests[1]["Range"] == "bytes=1000-" and read(dest) == DATA
 
 
-def test_a_cut_short_body_that_never_completes_gives_network(tmp_path):
-    op = FakeOpener(DATA, drop_after=1000, drops=99, ranges=True, drop_error=SILENT)
+def test_a_cut_short_body_that_gets_nowhere_gives_network(tmp_path):
+    op = FakeOpener(DATA, drop_after=0, drops=99, ranges=True, drop_error=SILENT)
     assert reason_of(tmp_path, op) == "network"
     assert len(op.requests) == 3 and not (tmp_path / "z").exists()
 
@@ -264,6 +284,117 @@ def test_retries_is_the_number_of_failed_requests_allowed(tmp_path):
     op = FakeOpener(DATA, fail_open=99)
     assert reason_of(tmp_path, op, retries=5) == "network"
     assert len(op.requests) == 5
+
+
+def test_many_drops_that_each_make_progress_still_complete(tmp_path):
+    op = FakeOpener(DATA, drop_after=500, drops=99, ranges=True)  # 10 drops, far more than retries=3
+    dest = run(tmp_path, op)
+    assert len(op.requests) == 11 and read(dest) == DATA
+
+
+def test_many_silent_cuts_that_each_make_progress_still_complete(tmp_path):
+    op = FakeOpener(DATA, drop_after=500, drops=99, ranges=True, drop_error=SILENT)
+    assert read(run(tmp_path, op)) == DATA and len(op.requests) == 11
+
+
+def test_progress_resets_the_failure_count_but_a_stall_afterwards_gives_up(tmp_path):
+    requests = []
+
+    def opener(url, headers):
+        requests.append(headers)
+        if len(requests) == 1:
+            return FakeResponse(200, DATA, drop_at=1000)  # gets 1000 bytes, then the link dies for good
+        raise ConnectionResetError("link is down")
+
+    assert reason_of(tmp_path, opener) == "network"
+    assert len(requests) == 1 + 3 and requests[1]["Range"] == "bytes=1000-"  # the 3 no-progress failures
+    assert not (tmp_path / "z").exists()
+
+
+def test_progress_clears_the_failures_before_it(tmp_path):
+    requests = []
+
+    def opener(url, headers):
+        requests.append(dict(headers))
+        step = len(requests)
+        if step in (1, 2, 4):
+            raise ConnectionResetError("link is down")  # 2 failures, progress, then 1 more: 3 in all, never 3 in a row
+        if step == 3:
+            return FakeResponse(200, DATA, {"Content-Length": str(len(DATA))}, drop_at=1000)
+        return FakeResponse(206, DATA[1000:], {"Content-Length": str(len(DATA) - 1000)})
+
+    assert read(run(tmp_path, opener)) == DATA
+    assert len(requests) == 5 and requests[4]["Range"] == "bytes=1000-"
+
+
+def test_failures_without_progress_in_a_row_give_up_after_retries(tmp_path):
+    op = FakeOpener(DATA, fail_open=99)
+    assert reason_of(tmp_path, op, retries=4) == "network"
+    assert len(op.requests) == 4
+
+
+def test_a_server_that_ignores_range_and_stalls_at_the_same_place_is_not_progress(tmp_path):
+    op = FakeOpener(DATA, drop_after=1000, drops=99, ranges=False)  # restarts every time, drops at 1000 every time
+    assert reason_of(tmp_path, op) == "network"
+    assert len(op.requests) == 1 + 3  # the first got 1000 new bytes; the three restarts got nothing new
+
+
+def test_a_server_that_ignores_range_but_gets_further_each_time_is_progress(tmp_path):
+    sizes = iter([1000, 2000, 3000, 4000])
+
+    def opener(url, headers):
+        try:
+            return FakeResponse(200, DATA, drop_at=next(sizes))
+        except StopIteration:
+            return FakeResponse(200, DATA)
+
+    assert read(run(tmp_path, opener)) == DATA  # 4 drops with retries=3, each one past the previous best
+
+
+def test_no_backoff_when_nothing_failed(tmp_path):
+    sleeper = Sleeper()
+    run(tmp_path, sleep=sleeper)
+    assert sleeper.calls == []
+
+
+def test_backoff_doubles_between_retries(tmp_path):
+    sleeper = Sleeper()
+    run(tmp_path, FakeOpener(DATA, fail_open=2), sleep=sleeper)
+    assert sleeper.total == 1 + 2 and max(sleeper.calls) <= 0.25  # 1 s, 2 s, in steps that a cancel can interrupt
+
+
+def test_backoff_has_a_ceiling(tmp_path):
+    sleeper = Sleeper()
+    run(tmp_path, FakeOpener(DATA, fail_open=6), retries=7, sleep=sleeper)
+    assert sleeper.total == 1 + 2 + 4 + 8 + 8 + 8
+
+
+def test_no_wait_after_the_last_failure(tmp_path):
+    sleeper = Sleeper()
+    assert reason_of(tmp_path, FakeOpener(DATA, fail_open=99), sleep=sleeper) == "network"
+    assert sleeper.total == 1 + 2  # three failures: a wait before each retry, none before giving up
+
+
+def test_a_drop_that_made_progress_still_waits_a_moment(tmp_path):
+    sleeper = Sleeper()
+    run(tmp_path, FakeOpener(DATA, drop_after=1000, ranges=True), sleep=sleeper)
+    assert sleeper.total == 1
+
+
+def test_cancel_during_the_backoff_gives_cancelled_and_leaves_nothing(tmp_path):
+    state = {"slept": 0.0}
+
+    def sleep(seconds):
+        state["slept"] += seconds
+
+    op = FakeOpener(DATA, fail_open=99)
+    assert reason_of(tmp_path, op, sleep=sleep, cancelled=lambda: state["slept"] >= 0.5) == "cancelled"
+    assert len(op.requests) == 1  # the one failed request; the wait was cut off, no second attempt
+    assert state["slept"] == 0.5 and not (tmp_path / "z").exists()  # noticed within one step of 0.25 s
+
+
+def test_sleep_defaults_to_time_sleep():
+    assert inspect.signature(download).parameters["sleep"].default is time.sleep
 
 
 def test_connection_errors_to_the_end_give_network_and_leave_nothing(tmp_path):
@@ -375,6 +506,72 @@ def test_a_disk_error_is_not_mistaken_for_a_network_error(tmp_path):
     assert op.requests == []
 
 
+# ---- download: what went wrong ---------------------------------------------------------------------
+
+
+def network_error_of(tmp_path, opener, **overrides):
+    with pytest.raises(DownloadError) as info:
+        run(tmp_path, opener, **overrides)
+    assert info.value.reason == "network"
+    return info.value
+
+
+def test_network_error_keeps_the_exception_of_the_opener(tmp_path):
+    lookup = urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+
+    def opener(url, headers):
+        raise lookup
+
+    err = network_error_of(tmp_path, opener)
+    assert err.__cause__ is lookup
+    assert err.detail.startswith("URLError: ") and "Name or service not known" in err.detail
+
+
+def test_network_error_after_a_certificate_failure_says_so(tmp_path):
+    cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed: certificate has expired"))
+
+    def opener(url, headers):
+        raise cert
+
+    err = network_error_of(tmp_path, opener)
+    assert err.__cause__ is cert
+    assert "certificate verify failed" in err.detail and "URLError" in err.detail
+
+
+def test_network_error_keeps_the_last_exception_not_the_first(tmp_path):
+    errors = iter([OSError("first"), OSError("second"), TimeoutError("third")])
+
+    def opener(url, headers):
+        raise next(errors)
+
+    err = network_error_of(tmp_path, opener)
+    assert isinstance(err.__cause__, TimeoutError) and err.detail == "TimeoutError: third"
+
+
+def test_network_error_after_a_drop_mid_stream_keeps_the_read_error(tmp_path):
+    reset = ConnectionResetError("reset by peer")
+    err = network_error_of(tmp_path, FakeOpener(DATA, drop_after=0, drops=99, drop_error=reset))
+    assert err.__cause__ is reset and err.detail == "ConnectionResetError: reset by peer"
+
+
+def test_network_error_after_a_cut_short_body_says_so(tmp_path):
+    err = network_error_of(tmp_path, FakeOpener(DATA, drop_after=0, drops=99, drop_error=SILENT))
+    assert isinstance(err.__cause__, ConnectionError) and "Content-Length" in err.detail
+
+
+def test_detail_is_kept_short(tmp_path):
+    def opener(url, headers):
+        raise OSError("x" * 5000)
+
+    assert len(network_error_of(tmp_path, opener).detail) <= 200
+
+
+def test_reasons_other_than_network_have_no_detail(tmp_path):
+    with pytest.raises(DownloadError) as info:
+        run(tmp_path, FakeOpener(status=404))
+    assert info.value.reason == "http_404" and info.value.detail == "" and info.value.__cause__ is None
+
+
 # ---- the request ------------------------------------------------------------------------------------
 
 
@@ -471,6 +668,43 @@ def test_fetch_bytes_without_a_length_takes_what_comes():
     assert fetch_bytes("https://x/y", FakeOpener(b"z" * 500, no_length=True)) == b"z" * 500
 
 
+def test_fetch_bytes_network_error_keeps_cause_and_detail():
+    refused = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+
+    def opener(url, headers):
+        raise refused
+
+    with pytest.raises(DownloadError) as info:
+        fetch_bytes("https://x/y", opener)
+    assert info.value.__cause__ is refused and info.value.detail.startswith("URLError: ")
+    assert "Connection refused" in info.value.detail
+
+
+def test_fetch_bytes_certificate_failure_says_so():
+    cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+
+    def opener(url, headers):
+        raise cert
+
+    with pytest.raises(DownloadError) as info:
+        fetch_bytes("https://x/y", opener)
+    assert info.value.reason == "network" and info.value.__cause__ is cert
+    assert "certificate verify failed" in info.value.detail
+
+
+def test_fetch_bytes_read_error_mid_body_keeps_cause_and_detail():
+    reset = ConnectionResetError("reset by peer")
+    with pytest.raises(DownloadError) as info:
+        fetch_bytes("https://x/y", FakeOpener(b"z" * 500, drop_after=100, drop_error=reset))
+    assert info.value.__cause__ is reset and info.value.detail == "ConnectionResetError: reset by peer"
+
+
+def test_fetch_bytes_cut_short_body_keeps_cause_and_detail():
+    with pytest.raises(DownloadError) as info:
+        fetch_bytes("https://x/y", FakeOpener(b"z" * 500, drop_after=100, drop_error=SILENT))
+    assert isinstance(info.value.__cause__, ConnectionError) and "Content-Length" in info.value.detail
+
+
 def test_fetch_bytes_network_error_mid_body():
     op = FakeOpener(b"z" * 500, drop_after=100)
     with pytest.raises(DownloadError) as info:
@@ -492,6 +726,12 @@ def test_fetch_bytes_rejects_a_url_that_is_not_https_before_any_request(url):
 def test_download_error_carries_its_reason():
     err = DownloadError("http_404")
     assert err.reason == "http_404" and str(err) == "http_404" and isinstance(err, Exception)
+    assert err.detail == ""
+
+
+def test_download_error_can_carry_a_detail():
+    err = DownloadError("network", "URLError: <urlopen error timed out>")
+    assert err.reason == "network" and str(err) == "network" and err.detail == "URLError: <urlopen error timed out>"
 
 
 def test_sha256_file_is_the_packagers():

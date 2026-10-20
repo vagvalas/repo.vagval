@@ -12,6 +12,7 @@ passes make_opener(...). A response has .status, .headers (.get), .read(n) and .
 import http.client
 import os
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,17 +28,32 @@ Opener = Callable[[str, Dict[str, str]], Any]
 
 _TIMEOUT = 30.0  # seconds without a byte before a request counts as failed
 _CHUNK = 65536
+_BACKOFF_FIRST = 1.0  # seconds to wait before the first retry; doubled for each failure in a row
+_BACKOFF_MAX = 8.0
+_BACKOFF_STEP = 0.25  # the wait is sliced so a cancel is noticed within this long
+_DETAIL_MAX = 200
 # What a dropped, refused, timed-out or cut-short connection raises (IncompleteRead is not an OSError).
 _NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
 class DownloadError(Exception):
     """A download failed. reason is "cancelled", "network", "size_mismatch", "checksum_mismatch", "insecure_url"
-    or "http_<status>"."""
+    or "http_<status>". detail is a short human-readable cause for logs ("URLError: <urlopen error ...>"), empty
+    when the reason says it all. For "network" the exception that caused it is also __cause__."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
         self.reason = reason
+        self.detail = detail
+
+
+def _detail(exc: BaseException) -> str:
+    return ("%s: %s" % (type(exc).__name__, exc))[:_DETAIL_MAX]
+
+
+def _network_error(exc: BaseException) -> DownloadError:
+    """The DownloadError("network") for exc; raise it with "from exc" so the cause is kept."""
+    return DownloadError("network", _detail(exc))
 
 
 def _require_https(url: str) -> None:
@@ -112,6 +128,10 @@ class _Dropped(Exception):
     """The connection failed while a response was being read (internal; counts as one failed request)."""
 
 
+def _truncated() -> ConnectionError:
+    return ConnectionError("the connection closed before the announced Content-Length was reached")
+
+
 def _cut_short(response: Any, received: int) -> bool:
     """True when the body ended before the Content-Length the server announced.
 
@@ -142,9 +162,9 @@ def _receive(
 ) -> int:
     """Write one response into dest and return the number of bytes dest then holds.
 
-    have is what dest holds before this response. Raises _Dropped when the connection fails mid-stream and
-    DownloadError for an HTTP status, a cancel or a body that is not size bytes long. Reads never go past
-    size + 1 bytes in total, so a server that does not stop cannot keep us reading.
+    have is what dest holds before this response. Raises _Dropped (with the cause as its __cause__) when the
+    connection fails mid-stream, and DownloadError for an HTTP status, a cancel or a body that is not size bytes
+    long. Reads never go past size + 1 bytes in total, so a server that does not stop cannot keep us reading.
     """
     status = response.status
     if status == 206 and have:
@@ -164,7 +184,7 @@ def _receive(
                 raise _Dropped() from exc
             if not data:
                 if _cut_short(response, received):
-                    raise _Dropped()
+                    raise _Dropped() from _truncated()
                 return have
             have += len(data)
             received += len(data)
@@ -172,6 +192,17 @@ def _receive(
                 raise DownloadError("size_mismatch")
             fh.write(data)
             progress(have, size)
+
+
+def _pause(seconds: float, sleep: Callable[[float], None], cancelled: Callable[[], bool]) -> None:
+    """Wait seconds in small steps, so that a cancel is noticed within _BACKOFF_STEP."""
+    remaining = seconds
+    while remaining > 0:
+        if cancelled():
+            raise DownloadError("cancelled")
+        step = min(_BACKOFF_STEP, remaining)
+        sleep(step)
+        remaining -= step
 
 
 def _download(
@@ -184,11 +215,14 @@ def _download(
     cancelled: Callable[[], bool],
     retries: int,
     chunk: int,
+    sleep: Callable[[float], None],
 ) -> None:
     _require_https(url)
     open(dest, "wb").close()  # start from an empty file, whatever was at dest before
     have = 0
-    failures = 0
+    best = 0  # the most dest has held so far; only getting past it counts as progress
+    failures = 0  # in a row, without progress
+    last_error = None  # type: Optional[BaseException]
     while True:
         if cancelled():
             raise DownloadError("cancelled")
@@ -197,21 +231,26 @@ def _download(
             headers["Range"] = "bytes=%d-" % have
         try:
             response = opener(url, headers)
-        except _NETWORK_ERRORS:
-            response = None
+        except _NETWORK_ERRORS as exc:
+            response, last_error = None, exc
         if response is not None:
             try:
                 have = _receive(response, dest, size, have, progress, cancelled, chunk)
                 break
-            except _Dropped:
+            except _Dropped as dropped:
+                last_error = dropped.__cause__
                 have = os.path.getsize(dest)  # keep what arrived and ask for the rest
                 if have == size:
                     break  # all of it came; only the closing read failed. The checksum below has the last word
             finally:
                 response.close()
-        failures += 1
-        if failures >= retries:
-            raise DownloadError("network")
+        if have > best:
+            best, failures = have, 0  # it got further than ever before: this drop is not a failed try
+        else:
+            failures += 1
+            if failures >= retries:
+                raise _network_error(last_error) from last_error
+        _pause(min(_BACKOFF_MAX, _BACKOFF_FIRST * 2 ** max(failures - 1, 0)), sleep, cancelled)
     if have != size:
         raise DownloadError("size_mismatch")
     if sha256_file(dest) != sha256.lower():
@@ -228,17 +267,21 @@ def download(
     cancelled: Callable[[], bool],
     retries: int = 3,
     chunk: int = _CHUNK,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Download url to dest, which must end up exactly size bytes with the given sha256.
 
     progress(done, total) is called after each chunk; cancelled() is polled before each request and each chunk.
     A connection that fails mid-stream is resumed with a Range request (a server that answers 200 instead is
-    read again from the start); after `retries` failed requests in all, this gives up. HTTP errors are not retried.
+    read again from the start). Before each retry it waits 1 s, then 2 s, 4 s, ... up to 8 s, through
+    sleep(seconds) in steps of 0.25 s, polling cancelled() in between. A request that got dest further than ever
+    before does not count as a failure; after `retries` failed requests in a row it gives up with "network"
+    (the last error is __cause__ and in .detail). HTTP errors are not retried.
     Raises DownloadError("insecure_url") for a URL that is not https, without any request. On any error at all,
     including ones that are not DownloadErrors, dest is deleted first.
     """
     try:
-        _download(url, dest, size, sha256, opener, progress, cancelled, retries, chunk)
+        _download(url, dest, size, sha256, opener, progress, cancelled, retries, chunk, sleep)
     except BaseException:
         _remove(dest)
         raise
@@ -252,8 +295,8 @@ def fetch_bytes(url: str, opener: Opener, limit: int = 5_000_000) -> bytes:
     _require_https(url)
     try:
         response = opener(url, {"User-Agent": USER_AGENT})
-    except _NETWORK_ERRORS:
-        raise DownloadError("network")
+    except _NETWORK_ERRORS as exc:
+        raise _network_error(exc) from exc
     try:
         if response.status != 200:
             raise DownloadError("http_%d" % response.status)
@@ -261,11 +304,12 @@ def fetch_bytes(url: str, opener: Opener, limit: int = 5_000_000) -> bytes:
         while True:
             try:
                 data = response.read(min(_CHUNK, limit - len(body) + 1))
-            except _NETWORK_ERRORS:
-                raise DownloadError("network")
+            except _NETWORK_ERRORS as exc:
+                raise _network_error(exc) from exc
             if not data:
                 if _cut_short(response, len(body)):
-                    raise DownloadError("network")
+                    cut = _truncated()
+                    raise _network_error(cut) from cut
                 return bytes(body)
             body += data
             if len(body) > limit:

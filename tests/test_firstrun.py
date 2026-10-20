@@ -1,0 +1,626 @@
+"""run_first_start / retry_setup: Phase B, run by the wizard's service on the Kodi start after an install."""
+
+import dataclasses
+import os
+import sqlite3
+from contextlib import closing
+
+import pytest
+from helpers import FEN_SETTINGS_SCHEMA, read
+
+from vagval.core import firstrun
+from vagval.core.firstrun import (
+    MAX_ATTEMPTS,
+    FirstRunResult,
+    KodiOps,
+    linux_package_name,
+    retry_setup,
+    run_first_start,
+)
+from vagval.core.fs import LocalFS
+from vagval.core.keepmap import load_keepmap
+from vagval.core.record import (
+    Applying,
+    InstallRecord,
+    Pending,
+    WizardPaths,
+    read_applying,
+    read_json,
+    read_pending,
+    read_record,
+    write_applying,
+    write_json,
+    write_pending,
+    write_record,
+)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
+NOW = "2026-10-20 09:00:00"
+SEREN = "userdata/addon_data/plugin.video.seren/settings.xml"
+FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
+NO_BACKUP = (
+    "The last install didn't finish and there's no backup to restore. Open the wizard to install again."
+)
+GAVE_UP = "Build setup didn't finish after 3 tries — open the wizard and choose Maintenance → Finish build setup"
+
+fs = LocalFS()
+
+
+# ---- fakes -----------------------------------------------------------------------------------------
+
+
+class KodiKilled(Exception):
+    """Stands for Kodi being killed mid-way: nothing after it runs."""
+
+
+class FakeOps(KodiOps):
+    """Kodi as Phase B sees it. present: installed addons; installable: what InstallAddon can get; disabled:
+    installed but disabled. Records every call that changes something."""
+
+    def __init__(
+        self, platform="windows", present=(), installable=(), disabled=(), skin="skin.estuary", skin_ok=True,
+        answer_restore=False, kill_on_install=False,
+    ):  # fmt: skip
+        self.platform = platform
+        self.present = set(present)
+        self.installable = set(installable)
+        self.disabled = set(disabled)
+        self.skin = skin
+        self.skin_ok = skin_ok
+        self.answer_restore = answer_restore
+        self.kill_on_install = kill_on_install
+        self.install_calls = []
+        self.enabled = []
+        self.skin_set = []
+        self.asked_restore = []
+        self.summaries = []
+        self.log = []
+
+    @property
+    def summary(self):
+        return self.summaries[-1] if self.summaries else None
+
+    def has_addon(self, addon_id):
+        return addon_id in self.present
+
+    def install_addon(self, addon_id, timeout_s):
+        self.log.append("install")
+        self.install_calls.append((addon_id, timeout_s))
+        if self.kill_on_install:
+            raise KodiKilled(addon_id)
+        if addon_id in self.installable:
+            self.present.add(addon_id)
+            return True
+        return False
+
+    def is_enabled(self, addon_id):
+        return addon_id not in self.disabled
+
+    def set_enabled(self, addon_id, enabled):
+        self.log.append("enable")
+        if enabled:
+            self.enabled.append(addon_id)
+            self.disabled.discard(addon_id)
+        return True
+
+    def refresh_repos(self):
+        self.log.append("refresh")
+
+    def current_skin(self):
+        return self.skin
+
+    def set_skin(self, skin):
+        self.log.append("skin")
+        self.skin_set.append(skin)
+        if self.skin_ok:
+            self.skin = skin
+        return self.skin_ok
+
+    def ask_restore(self, build_name):
+        self.asked_restore.append(build_name)
+        return self.answer_restore
+
+    def show_summary(self, title, lines):
+        self.log.append("summary")
+        self.summaries.append((title, list(lines)))
+
+
+def no_restore(path):
+    raise AssertionError("restore must not be called, got %s" % path)
+
+
+DEFAULT_PENDING = Pending(
+    "main", "VagVal Main", "2.0.0", "fresh", "skin.estuary", ["inputstream.adaptive"], ["plugin.video.seren"]
+)
+
+
+@pytest.fixture
+def paths(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    return WizardPaths.from_home(str(home))
+
+
+def record(**over):
+    doc = dict(
+        build_id="main", name="VagVal Main", version="2.0.0", kodi_min="21.0.0", kodi_max="21.89.99",
+        addons=["plugin.video.seren", "repository.vagval"], installed_at=NOW, complete=False, failed_binaries=[],
+    )  # fmt: skip
+    doc.update(over)
+    return InstallRecord(**doc)
+
+
+def run(paths, ops, pending_skin=None, **fields):
+    """Write the default pending marker (fields and pending_skin override it), then run first start."""
+    pending = dataclasses.replace(DEFAULT_PENDING, **fields)
+    if pending_skin is not None:
+        pending = dataclasses.replace(pending, skin=pending_skin)
+    write_pending(fs, paths, pending)
+    return run_first_start(fs, paths, ops, KM, no_restore)
+
+
+def backup_zip(paths):
+    path = os.path.join(paths.backups, "auto-20261020-090000.zip")
+    fs.write_bytes(path, b"PK backup")
+    return path
+
+
+# ---- nothing to do ---------------------------------------------------------------------------------
+
+
+def test_none_when_nothing_pending(paths):
+    ops = FakeOps()
+    assert run_first_start(fs, paths, ops, KM, no_restore) is None
+    assert ops.log == [] and ops.summaries == []
+
+
+def test_damaged_pending_marker_reads_as_nothing_pending(paths):
+    fs.write_bytes(paths.pending, b"{not json")
+    assert run_first_start(fs, paths, FakeOps(), KM, no_restore) is None
+
+
+# ---- a normal first start --------------------------------------------------------------------------
+
+
+def test_ready(paths):
+    write_record(fs, paths, record())
+    write_pending(fs, paths, Pending(
+        "main", "VagVal Main", "2.0.0", "fresh", "skin.estuary", ["inputstream.adaptive"], ["plugin.video.seren"]
+    ))  # fmt: skip
+    ops = FakeOps(platform="windows", installable={"inputstream.adaptive"}, disabled={"plugin.video.seren"})
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert isinstance(r, FirstRunResult)
+    assert r.status == "ready" and r.lines == []
+    assert ops.summary == ("Build VagVal Main v2.0.0 ready", []) and len(ops.summaries) == 1
+    assert ops.enabled == ["plugin.video.seren"]
+    assert ops.install_calls == [("inputstream.adaptive", 120)]
+    assert read_pending(fs, paths) is None
+    rec = read_record(fs, paths)
+    assert rec.complete and rec.failed_binaries == []
+
+
+def test_steps_run_in_order(paths):
+    ops = FakeOps(platform="windows", disabled={"plugin.video.seren"}, skin="skin.estuary")
+    run(paths, ops, pending_skin="skin.arctic.zephyr.2")
+    assert ops.log == ["install", "enable", "refresh", "skin", "summary"]
+
+
+def test_present_binary_is_enabled_not_installed(paths):
+    ops = FakeOps(present={"inputstream.adaptive"}, disabled={"inputstream.adaptive"})
+    r = run(paths, ops)
+    assert r.status == "ready" and ops.install_calls == [] and ops.enabled == ["inputstream.adaptive"]
+
+
+def test_enabled_addons_are_left_alone(paths):
+    ops = FakeOps(present={"inputstream.adaptive"})
+    run(paths, ops, enable=["plugin.video.seren", "repository.vagval"])
+    assert ops.enabled == []
+
+
+@pytest.mark.parametrize("platform", ["tvos", "ios"])
+def test_tvos_never_installs_binaries(paths, platform):
+    ops = FakeOps(platform=platform, present=set())
+    write_record(fs, paths, record())
+    r = run(paths, ops)
+    assert ops.install_calls == []
+    assert r.status == "partial" and r.lines == ["inputstream.adaptive isn't included in this Kodi app"]
+    # no retry can bring it into the app, so it is not offered as one
+    assert read_record(fs, paths).failed_binaries == [] and read_record(fs, paths).complete
+
+
+def test_tvos_checks_built_in_binaries(paths):
+    ops = FakeOps(platform="tvos", present={"inputstream.adaptive"})
+    r = run(paths, ops)
+    assert r.status == "ready" and ops.install_calls == []
+
+
+def test_linux_hint(paths):
+    r = run(paths, FakeOps(platform="linux"))
+    assert r.lines == [
+        "inputstream.adaptive isn't available for Linux from Kodi's repo — "
+        "install the kodi-inputstream-adaptive package"
+    ]
+
+
+@pytest.mark.parametrize(
+    "addon_id, package",
+    [
+        ("inputstream.adaptive", "kodi-inputstream-adaptive"),
+        ("inputstream.ffmpegdirect", "kodi-inputstream-ffmpegdirect"),
+        ("vfs.rar", "kodi-vfs-rar"),
+        ("peripheral.joystick", "kodi-peripheral-joystick"),
+    ],
+)
+def test_linux_package_name(addon_id, package):
+    assert linux_package_name(addon_id) == package
+
+
+def test_linux_install_that_works_needs_no_hint(paths):
+    r = run(paths, FakeOps(platform="linux", installable={"inputstream.adaptive"}))
+    assert r.status == "ready"
+
+
+@pytest.mark.parametrize("platform", ["windows", "osx", "android"])
+def test_windows_failure_line_and_record(paths, platform):
+    write_record(fs, paths, record())
+    r = run(paths, FakeOps(platform=platform))
+    assert r.status == "partial"
+    assert r.lines == ["inputstream.adaptive couldn't be installed — retry from Maintenance"]
+    rec = read_record(fs, paths)
+    assert rec.failed_binaries == ["inputstream.adaptive"] and rec.complete
+    assert read_pending(fs, paths) is None
+
+
+def test_partial_summary_lists_every_problem(paths):
+    ops = FakeOps(platform="windows", skin_ok=False)
+    r = run(paths, ops, binary_addons=["inputstream.adaptive", "vfs.rar"], pending_skin="skin.arctic.zephyr.2")
+    assert r.lines == [
+        "inputstream.adaptive couldn't be installed — retry from Maintenance",
+        "vfs.rar couldn't be installed — retry from Maintenance",
+        "Couldn't switch to skin skin.arctic.zephyr.2",
+    ]
+    assert ops.summary == ("Build VagVal Main v2.0.0 ready", r.lines)
+
+
+def test_skin_switch_when_kodi_fell_back(paths):
+    ops = FakeOps(skin="skin.estuary", present={"inputstream.adaptive"})
+    r = run(paths, ops, pending_skin="skin.arctic.zephyr.2")
+    assert ops.skin_set == ["skin.arctic.zephyr.2"] and r.status == "ready"
+
+
+def test_skin_left_alone_when_already_set(paths):
+    ops = FakeOps(skin="skin.arctic.zephyr.2", present={"inputstream.adaptive"})
+    run(paths, ops, pending_skin="skin.arctic.zephyr.2")
+    assert ops.skin_set == []
+
+
+def test_skin_switch_failure_line(paths):
+    ops = FakeOps(skin="skin.estuary", skin_ok=False, present={"inputstream.adaptive"})
+    r = run(paths, ops, pending_skin="skin.arctic.zephyr.2")
+    assert r.status == "partial" and r.lines == ["Couldn't switch to skin skin.arctic.zephyr.2"]
+
+
+def test_restore_mode_title(paths):
+    ops = FakeOps(present={"inputstream.adaptive"})
+    r = run(paths, ops, build_id="backup", name="Backup", version="20261020-090000", mode="restore")
+    assert r.status == "ready" and ops.summary == ("Backup restored", [])
+
+
+def test_no_record_still_finishes(paths):
+    r = run(paths, FakeOps(present={"inputstream.adaptive"}))
+    assert r.status == "ready" and read_pending(fs, paths) is None and read_record(fs, paths) is None
+
+
+# ---- attempts --------------------------------------------------------------------------------------
+
+
+def test_attempt_written_before_work(paths):
+    with pytest.raises(KodiKilled):
+        run(paths, FakeOps(kill_on_install=True))
+    assert read_pending(fs, paths).attempts == 1
+
+
+def test_gives_up_after_three_attempts(paths):
+    write_record(fs, paths, record())
+    ops = FakeOps()
+    r = run(paths, ops, attempts=3)
+    assert r.status == "gave_up" and r.lines == [GAVE_UP]
+    assert read_pending(fs, paths) is None
+    assert ops.install_calls == [] and ops.skin_set == []
+    assert ops.summary == ("VAGVAL Wizard", [GAVE_UP])
+    # the binaries are kept in the record, so Finish build setup still installs them
+    rec = read_record(fs, paths)
+    assert not rec.complete and rec.failed_binaries == ["inputstream.adaptive"]
+
+
+def test_never_loops_forever(paths):
+    """Kodi killed during every first start: the 4th start gives up and the 5th has nothing to do."""
+    write_pending(fs, paths, DEFAULT_PENDING)
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        with pytest.raises(KodiKilled):
+            run_first_start(fs, paths, FakeOps(kill_on_install=True), KM, no_restore)
+        assert read_pending(fs, paths).attempts == attempt
+    ops = FakeOps(kill_on_install=True)
+    assert run_first_start(fs, paths, ops, KM, no_restore).status == "gave_up"
+    assert run_first_start(fs, paths, FakeOps(kill_on_install=True), KM, no_restore) is None
+
+
+def test_rerun_after_interruption_finishes(paths):
+    write_pending(fs, paths, DEFAULT_PENDING)
+    with pytest.raises(KodiKilled):
+        run_first_start(fs, paths, FakeOps(kill_on_install=True), KM, no_restore)
+    r = run_first_start(fs, paths, FakeOps(installable={"inputstream.adaptive"}), KM, no_restore)
+    assert r.status == "ready" and read_pending(fs, paths) is None
+
+
+# ---- interrupted apply (R25) -----------------------------------------------------------------------
+
+
+def test_interrupted_apply_offers_restore(paths):
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    restored = []
+    ops = FakeOps(answer_restore=True)
+    r = run_first_start(fs, paths, ops, KM, restored.append)
+    assert r.status == "interrupted" and restored == [backup_path] and read_applying(fs, paths) is None
+    assert ops.asked_restore == ["main"] and ops.summaries == []
+    assert not fs.exists(paths.applying)
+
+
+def test_interrupted_restore_declined_clears_marker(paths):
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    ops = FakeOps(answer_restore=False)
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r == FirstRunResult("interrupted", [])
+    assert ops.asked_restore == ["main"] and not fs.exists(paths.applying)
+    assert fs.exists(backup_path)  # still listed in Backup / Restore
+    assert run_first_start(fs, paths, FakeOps(), KM, no_restore) is None  # asked once, not on every start
+
+
+def test_interrupted_restore_of_a_backup_names_it(paths):
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("backup", "20261020-090000", backup_path, NOW))
+    ops = FakeOps()
+    run_first_start(fs, paths, ops, KM, no_restore)
+    assert ops.asked_restore == ["Backup"]
+
+
+def test_restore_runs_after_the_marker_is_cleared(paths):
+    """restore writes its own markers: they are left for the next start (a failed restore is offered again)."""
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    seen = []
+
+    def restore(path):
+        seen.append(fs.exists(paths.applying))
+        write_applying(fs, paths, Applying("backup", "20261020-090000", path, NOW))
+
+    run_first_start(fs, paths, FakeOps(answer_restore=True), KM, restore)
+    assert seen == [False]
+    assert read_applying(fs, paths).build_id == "backup"
+
+
+@pytest.mark.parametrize("backup", ["", "missing"])
+def test_interrupted_without_backup(paths, backup):
+    backup_path = os.path.join(paths.backups, "auto-gone.zip") if backup else ""
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
+    ops = FakeOps(answer_restore=True)
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "interrupted" and r.lines == [NO_BACKUP]
+    assert ops.asked_restore == [] and ops.summary == ("VAGVAL Wizard", [NO_BACKUP])
+    assert not fs.exists(paths.applying)
+
+
+def test_damaged_applying_marker_is_an_interrupted_apply_without_backup(paths):
+    fs.write_bytes(paths.applying, b"garbage")
+    ops = FakeOps()
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "interrupted" and r.lines == [NO_BACKUP] and not fs.exists(paths.applying)
+
+
+def test_leftover_marker_of_a_finished_apply(paths):
+    """apply wrote pending.json but Kodi closed before applying.json was removed: the install finished."""
+    write_applying(fs, paths, Applying("main", "2.0.0", backup_zip(paths), NOW))
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    r = run(paths, ops)
+    assert r.status == "ready" and ops.asked_restore == [] and not fs.exists(paths.applying)
+
+
+def test_stale_pending_marker_of_an_older_install(paths):
+    """pending.json left by an older install that never finished setup, then a new install was interrupted."""
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, version="1.0.0", attempts=2))
+    backup_path = backup_zip(paths)
+    write_applying(fs, paths, Applying("other", "3.0.0", backup_path, NOW))
+    ops = FakeOps(answer_restore=False)
+    r = run_first_start(fs, paths, ops, KM, no_restore)
+    assert r.status == "interrupted" and ops.asked_restore == ["other"] and ops.install_calls == []
+    assert not fs.exists(paths.pending) and not fs.exists(paths.applying)
+
+
+# ---- retry_setup (R4) ------------------------------------------------------------------------------
+
+
+def test_retry_setup_uses_record(paths):
+    write_record(fs, paths, record(complete=True, failed_binaries=["inputstream.adaptive"]))
+    ops = FakeOps(installable={"inputstream.adaptive"}, disabled={"repository.vagval"}, skin="skin.custom")
+    r = retry_setup(fs, paths, ops, KM)
+    assert r.status == "ready"
+    assert ops.install_calls == [("inputstream.adaptive", 120)]
+    assert ops.enabled == ["repository.vagval"]
+    assert ops.skin_set == []  # the record has no skin: the current one is kept
+    assert ops.summary == ("Build VagVal Main v2.0.0 ready", [])
+    rec = read_record(fs, paths)
+    assert rec.complete and rec.failed_binaries == []
+    assert read_pending(fs, paths) is None
+
+
+def test_retry_setup_failure_keeps_it_offered(paths):
+    write_record(fs, paths, record(complete=True, failed_binaries=["inputstream.adaptive"]))
+    r = retry_setup(fs, paths, FakeOps(), KM)
+    assert r.status == "partial" and read_record(fs, paths).failed_binaries == ["inputstream.adaptive"]
+
+
+def test_retry_setup_survives_being_killed(paths):
+    write_record(fs, paths, record(failed_binaries=["inputstream.adaptive"]))
+    with pytest.raises(KodiKilled):
+        retry_setup(fs, paths, FakeOps(kill_on_install=True), KM)
+    pending = read_pending(fs, paths)
+    assert pending.mode == "retry" and pending.attempts == 1 and pending.binary_addons == ["inputstream.adaptive"]
+
+
+def test_retry_setup_finishes_a_pending_marker(paths):
+    """First start has not finished (or gave up mid-way): the marker knows the skin and every binary addon."""
+    write_record(fs, paths, record())
+    write_pending(fs, paths, dataclasses.replace(DEFAULT_PENDING, skin="skin.arctic.zephyr.2", attempts=3))
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    r = retry_setup(fs, paths, ops, KM)
+    assert r.status == "ready" and ops.install_calls == [("inputstream.adaptive", 120)]
+    assert ops.skin_set == ["skin.arctic.zephyr.2"] and read_record(fs, paths).complete
+
+
+def test_retry_setup_after_giving_up(paths):
+    write_record(fs, paths, record())
+    run(paths, FakeOps(), attempts=MAX_ATTEMPTS)
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    assert retry_setup(fs, paths, ops, KM).status == "ready"
+    assert ops.install_calls == [("inputstream.adaptive", 120)] and read_record(fs, paths).complete
+
+
+def test_retry_setup_without_record(paths):
+    with pytest.raises(ValueError):
+        retry_setup(fs, paths, FakeOps(), KM)
+
+
+# ---- pending logins (R23) --------------------------------------------------------------------------
+
+
+def saved_copy(paths):
+    return os.path.join(paths.keep, "logins.json")
+
+
+def counter(paths):
+    return os.path.join(paths.keep, firstrun.LOGIN_ATTEMPTS)
+
+
+def no_credential_copies(paths):
+    return not any(fs.exists(p) for p in (paths.pending_logins, saved_copy(paths), counter(paths)))
+
+
+def fen_db(paths, rows):
+    """Fen Light's settings DB in the home; rows maps setting_id -> value."""
+    path = os.path.join(paths.home, *FEN_DB.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(FEN_SETTINGS_SCHEMA)
+        conn.executemany(
+            "INSERT INTO settings VALUES (?, 'string', 'empty_setting', ?)", list(rows.items())
+        )
+        conn.commit()
+    return path
+
+
+def fen_value(paths, setting_id):
+    with closing(sqlite3.connect(os.path.join(paths.home, *FEN_DB.split("/")))) as conn:
+        return conn.execute("SELECT setting_value FROM settings WHERE setting_id = ?", (setting_id,)).fetchone()[0]
+
+
+def waiting_logins(paths, logins):
+    write_json(fs, paths.pending_logins, logins)
+    write_json(fs, saved_copy(paths), logins)
+
+
+def test_pending_logins_applied_then_removed(paths):
+    waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})
+    assert run_first_start(fs, paths, FakeOps(), KM, no_restore) is None
+    assert b"T</setting>" in read(os.path.join(paths.home, *SEREN.split("/")))
+    assert no_credential_copies(paths)
+
+
+def test_saved_logins_removed_when_nothing_waits(paths):
+    write_json(fs, saved_copy(paths), {"plugin.video.seren": {"trakt.auth": "T"}})
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert no_credential_copies(paths)
+
+
+def test_pending_logins_given_up_after_max_attempts(paths):
+    """Fen Light never creates its settings DB: the logins wait 3 starts, then every copy is removed."""
+    waiting_logins(paths, {"plugin.video.fenlight": {"rd.token": "abc"}})
+    for attempt in range(1, MAX_ATTEMPTS):
+        run_first_start(fs, paths, FakeOps(), KM, no_restore)
+        assert read_json(fs, paths.pending_logins) == {"plugin.video.fenlight": {"rd.token": "abc"}}
+        assert fs.exists(saved_copy(paths))
+        assert read_json(fs, counter(paths)) == {"attempts": attempt}
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert no_credential_copies(paths)
+
+
+def test_pending_logins_applied_once_the_addon_made_its_db(paths):
+    waiting_logins(paths, {"plugin.video.fenlight": {"rd.token": "abc"}})
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    fen_db(paths, {"rd.token": "empty_setting"})
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert fen_value(paths, "rd.token") == "abc"
+    assert no_credential_copies(paths)
+
+
+def test_only_what_still_waits_is_kept(paths):
+    fen_db(paths, {"rd.token": "empty_setting"})
+    waiting_logins(paths, {"plugin.video.fenlight": {"rd.token": "abc", "trakt.user": "me"}})
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert fen_value(paths, "rd.token") == "abc"
+    assert read_json(fs, paths.pending_logins) == {"plugin.video.fenlight": {"trakt.user": "me"}}
+
+
+def test_a_try_cut_short_counts(paths):
+    """Kodi killed during the last try: the next start removes the logins without trying again."""
+    waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})
+    write_json(fs, counter(paths), {"attempts": MAX_ATTEMPTS})
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert not fs.exists(os.path.join(paths.home, *SEREN.split("/")))
+    assert no_credential_copies(paths)
+
+
+def test_damaged_pending_logins_removed(paths):
+    fs.write_bytes(paths.pending_logins, b"[1, 2")
+    fs.write_bytes(saved_copy(paths), b"{}")
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert no_credential_copies(paths)
+
+
+def test_logins_retried_during_setup(paths):
+    waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})
+    r = run(paths, FakeOps(present={"inputstream.adaptive"}))
+    assert r.status == "ready" and no_credential_copies(paths)
+
+
+def test_new_install_restarts_the_login_count(paths):
+    waiting_logins(paths, {"plugin.video.fenlight": {"rd.token": "abc"}})
+    write_json(fs, counter(paths), {"attempts": MAX_ATTEMPTS - 1})
+    run(paths, FakeOps(present={"inputstream.adaptive"}))  # the first start of a new install's marker
+    assert read_json(fs, counter(paths)) == {"attempts": 1}
+    assert fs.exists(paths.pending_logins) and fs.exists(saved_copy(paths))
+
+
+def test_login_count_restarts_even_when_the_first_start_dies_early(paths):
+    waiting_logins(paths, {"plugin.video.fenlight": {"rd.token": "abc"}})
+    write_json(fs, counter(paths), {"attempts": MAX_ATTEMPTS - 1})
+    with pytest.raises(KodiKilled):
+        run(paths, FakeOps(kill_on_install=True))
+    run_first_start(fs, paths, FakeOps(present={"inputstream.adaptive"}), KM, no_restore)
+    assert read_json(fs, counter(paths)) == {"attempts": 1}
+
+
+def test_logins_retried_when_giving_up_setup(paths):
+    waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})
+    run(paths, FakeOps(), attempts=MAX_ATTEMPTS)
+    assert no_credential_copies(paths)
+
+
+def test_interrupted_apply_leaves_logins_for_the_next_start(paths):
+    """After an interrupted apply the saved logins may be the only copy: the next start deals with them."""
+    waiting_logins(paths, {"plugin.video.seren": {"trakt.auth": "T"}})
+    write_applying(fs, paths, Applying("main", "2.0.0", "", NOW))
+    run_first_start(fs, paths, FakeOps(), KM, no_restore)
+    assert fs.exists(paths.pending_logins) and fs.exists(saved_copy(paths))

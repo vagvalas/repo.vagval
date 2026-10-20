@@ -58,12 +58,14 @@ def _name_problems(names: List[str]) -> List[str]:
     return problems
 
 
-def _credential_problems(zf: zipfile.ZipFile, files: List[str], km: KeepMap) -> List[str]:
+def _credential_problems(
+    zf: zipfile.ZipFile, files: List[str], km: KeepMap, tmp_dir: Optional[str] = None
+) -> List[str]:
     """Filled logins in a build. A login store that cannot be checked is a problem too: it may hold one."""
     problems = []  # type: List[str]
     for addon, keep in sorted(km.items()):
         try:
-            found = find_filled(files, lambda name: _read(zf, name), {addon: keep})
+            found = find_filled(files, lambda name: _read(zf, name), {addon: keep}, tmp_dir=tmp_dir)
         except _Unreadable as exc:
             problems.append(str(exc))
         except (KeepmapError, LookupError, OSError) as exc:  # LookupError: an XML declaration with an unknown encoding
@@ -140,7 +142,7 @@ def _expected_problems(manifest: Manifest, expected: BuildEntry) -> List[str]:
 
 
 def _validate(
-    zf: zipfile.ZipFile, km: KeepMap, expected: Optional[BuildEntry]
+    zf: zipfile.ZipFile, km: KeepMap, expected: Optional[BuildEntry], tmp_dir: Optional[str]
 ) -> Tuple[Optional[Manifest], List[str]]:
     names = [info.filename for info in zf.infolist()]
     problems = _name_problems(names)
@@ -166,7 +168,7 @@ def _validate(
         if reason:
             problems.append("%s: %s" % (name, reason))
     if manifest.kind == "build":
-        problems.extend(_credential_problems(zf, files, km))
+        problems.extend(_credential_problems(zf, files, km, tmp_dir))
 
     addons = _addon_members(safe)
     problems.extend(_addon_problems(zf, addons))
@@ -184,7 +186,7 @@ def _validate(
 
 
 def validate_package(
-    zip_path: str, km: KeepMap, expected: Optional[BuildEntry] = None
+    zip_path: str, km: KeepMap, expected: Optional[BuildEntry] = None, tmp_dir: Optional[str] = None
 ) -> Tuple[Optional[Manifest], List[str]]:
     """Check a build or backup zip; returns (manifest, problems). An empty problem list means the package is valid.
 
@@ -194,13 +196,17 @@ def validate_package(
     (a build also carries no filled login from km); no addon is a binary addon; the manifest's settings carry no
     device or login setting; a build's addon folders are exactly its "enable" list; and, if expected is given, the
     manifest's id, version and Kodi range match that catalog entry.
+
+    A settings database in a build is opened from a temporary copy (sqlite needs a real file); tmp_dir is the
+    folder that copy is made in and removed from again. The default is the system temp folder, which is not
+    writable on every device (Android, tvOS), so the wizard passes a folder of its own.
     """
     try:
         zf = zipfile.ZipFile(zip_path)
     except Exception as exc:  # BadZipFile, a missing file, and whatever else zipfile raises for a damaged one
         return None, ["cannot open the zip: %s" % exc]
     try:
-        return _validate(zf, km, expected)
+        return _validate(zf, km, expected, tmp_dir)
     except Exception as exc:  # last resort: this gate must report a problem, never crash its caller
         return None, ["the package could not be checked: %s: %s" % (type(exc).__name__, exc)]
     finally:

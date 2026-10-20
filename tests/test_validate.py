@@ -1,14 +1,12 @@
 import dataclasses
 import itertools
 import os
-import sqlite3
 import zipfile
-from contextlib import closing
 
 import pytest
-from helpers import SEREN_SETTINGS, fx, good_build_members, read, seren_xml, write_zip
+from helpers import SEREN_SETTINGS, fen_db, fx, good_build_members, read, seren_xml, write_zip
 
-from vagval.core import validate
+from vagval.core import keepmap, validate
 from vagval.core.catalog import BuildEntry
 from vagval.core.keepmap import load_keepmap
 from vagval.core.validate import validate_package
@@ -18,22 +16,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
 
 KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
-
-
-def fen_db(tmp_path, rows):
-    """Bytes of a Fen Light settings DB; rows maps setting_id -> (value, default)."""
-    path = str(tmp_path / "fen-settings.db")
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute(
-            "CREATE TABLE settings (setting_id text not null unique, setting_type text, "
-            "setting_default text, setting_value text)"
-        )
-        conn.executemany(
-            "INSERT INTO settings VALUES (?, 'string', ?, ?)",
-            [(sid, default, value) for sid, (value, default) in rows.items()],
-        )
-        conn.commit()
-    return read(path)
 
 
 def good_backup_members(**manifest_over):
@@ -270,6 +252,25 @@ def test_manifest_is_returned_alongside_errors(check):
 def test_violations(tmp_path, extra, needle):
     _, errs = validate_package(write_zip(tmp_path / "b.zip", {**good_build_members(), **extra}), KM)
     assert any(needle in e for e in errs)
+
+
+def test_settings_db_copies_go_under_tmp_dir_and_are_removed(tmp_path, monkeypatch):
+    members = good_build_members()
+    members[FEN_DB] = fen_db(tmp_path, {"rd.token": ("secret", "empty_setting")})
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    opened = []
+    real = keepmap._db_filled
+
+    def spy(path, entry):
+        opened.append(path)
+        return real(path, entry)
+
+    monkeypatch.setattr(keepmap, "_db_filled", spy)
+    _, errs = validate_package(write_zip(tmp_path / "b.zip", members), KM, tmp_dir=str(scratch))
+    assert has(errs, "plugin.video.fenlight:rd.token")  # the copy was really opened and read
+    assert opened and all(path.startswith(str(scratch) + os.sep) for path in opened)
+    assert list(scratch.iterdir()) == []
 
 
 def test_filled_db_login_is_reported(tmp_path, check):

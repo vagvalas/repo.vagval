@@ -6,7 +6,9 @@ import sqlite3
 import zipfile
 from contextlib import closing
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
+
+from vagval.core.fs import LocalFS
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -147,6 +149,19 @@ def seren_xml(trakt_auth=None, **others) -> bytes:
     return ('<settings version="2">%s</settings>' % body).encode("utf-8")
 
 
+def fen_db(tmp_path, rows) -> bytes:
+    """Bytes of a Fen Light settings DB; rows maps setting_id -> (value, default)."""
+    path = str(tmp_path / "fen-settings.db")
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(FEN_SETTINGS_SCHEMA)
+        conn.executemany(
+            "INSERT INTO settings VALUES (?, 'string', ?, ?)",
+            [(sid, default, value) for sid, (value, default) in rows.items()],
+        )
+        conn.commit()
+    return read(path)
+
+
 def manifest_bytes(**over) -> bytes:
     doc = {
         "schema": 1,
@@ -178,3 +193,30 @@ def good_build_members(**manifest_over) -> Dict[str, bytes]:
         "userdata/favourites.xml": b"<favourites/>",
         "userdata/keymaps/keyboard.xml": b"<keymap/>",
     }
+
+
+class FailingFS(LocalFS):
+    """A LocalFS that runs out of space: write_bytes raises OSError("No space left on device") on the Nth write.
+
+    With after_path_suffix, only writes made after a write to a path ending with that suffix are counted (that
+    write itself is not), so a test can let one step finish and fail the next. A copy goes through write_bytes
+    (as the FS base class does it) so it counts too. `writes` is how many writes were counted so far.
+    """
+
+    def __init__(self, fail_on_write: int, after_path_suffix: Optional[str] = None):
+        self.fail_on_write = fail_on_write
+        self.after_path_suffix = after_path_suffix
+        self.writes = 0
+        self._counting = after_path_suffix is None
+
+    def write_bytes(self, p, data):
+        if self._counting:
+            self.writes += 1
+            if self.writes == self.fail_on_write:
+                raise OSError("No space left on device")
+        super().write_bytes(p, data)
+        if not self._counting and p.replace("\\", "/").endswith(self.after_path_suffix):
+            self._counting = True
+
+    def copy(self, src, dst):
+        self.write_bytes(dst, self.read_bytes(src))

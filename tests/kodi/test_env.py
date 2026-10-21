@@ -717,6 +717,13 @@ def test_set_skin_stops_when_kodi_shuts_down(fakes):
     assert len(fakes.waits) == 2
 
 
+def test_aborting_is_kodi_shutting_down(fakes):
+    ops = KodiPlatformOps()
+    assert ops.aborting() is False
+    fakes.abort_requested = True
+    assert ops.aborting() is True
+
+
 def test_ask_restore(fakes):
     ops = KodiPlatformOps()
     assert ops.ask_restore("Seren Lite") is True

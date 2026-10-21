@@ -13,6 +13,8 @@ run_first_start goes:
 4-8. Binary addons for this platform, enable addons, refresh repositories, switch the skin, retry waiting logins.
 9-10. Mark the install record complete, remove a leftover applying.json (setup is not finished while it stays)
    and the marker, show one summary.
+When Kodi starts shutting down (checked after the binary addons, and again before step 9), first start stops there:
+nothing is recorded, the marker stays and no summary is shown, so the next start runs it again.
 
 Waiting logins are retried once per start and given up after MAX_ATTEMPTS starts, since a store that never appears
 would keep them waiting for good. Once nothing waits, or they are given up, every copy of them in the wizard's
@@ -108,6 +110,10 @@ class KodiOps(ABC):
     def show_summary(self, title: str, lines: List[str]) -> None:
         """Show the one summary of this start: title, then a line per thing that did not work."""
 
+    def aborting(self) -> bool:
+        """True once Kodi is shutting down. This default never says so."""
+        return False
+
 
 class UnfinishedApply(Exception):
     """retry_setup refused: applying.json names an apply that did not finish. Restarting Kodi lets first start offer
@@ -116,7 +122,8 @@ class UnfinishedApply(Exception):
 
 @dataclass
 class FirstRunResult:
-    status: str  # "ready", "partial" (lines say what did not work), "interrupted" or "gave_up"
+    status: str  # "ready", "partial" (lines say what did not work), "interrupted", "gave_up" or "aborted" (Kodi
+    # shut down during it: nothing recorded, the marker kept for the next start)
     lines: List[str]
 
 
@@ -305,12 +312,16 @@ def _run(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap, pending: Pending
 
     lines = []  # type: List[str]
     failed = _binary_addons(ops, pending, lines)
+    if ops.aborting():  # an install that failed because Kodi is shutting down is no failure to record
+        return FirstRunResult("aborted", lines)
     for addon_id in pending.enable:
         _ensure_enabled(ops, addon_id)
     ops.refresh_repos()
     if pending.skin and ops.current_skin() != pending.skin and not ops.set_skin(pending.skin):
         lines.append(SKIN_FAILED.format(skin=pending.skin))
     _retry_logins(fs, paths, km)
+    if ops.aborting():  # neither the record nor the marker changes: the next start runs it again
+        return FirstRunResult("aborted", lines)
 
     leftover = _finished_applying(fs, paths)  # decided before the record changes, which it may read
     rec = read_record(fs, paths)

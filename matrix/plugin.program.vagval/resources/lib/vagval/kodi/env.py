@@ -357,6 +357,9 @@ class KodiPlatformOps(KodiOps):
     def show_summary(self, title: str, lines: List[str]) -> None:
         xbmcgui.Dialog().ok(title, "[CR]".join(lines))
 
+    def aborting(self) -> bool:
+        return bool(self._monitor.abortRequested())
+
     # ---- waiting ----
 
     def _question_is_up(self) -> bool:

@@ -221,6 +221,41 @@ def test_steps_run_in_order(paths):
     assert ops.log == ["install", "enable", "refresh", "skin", "summary"]
 
 
+class AbortingOps(FakeOps):
+    """FakeOps where Kodi starts shutting down: aborting() answers True from its abort_from-th call on (1-based)."""
+
+    def __init__(self, abort_from, **kwargs):
+        super().__init__(**kwargs)
+        self.abort_from = abort_from
+        self.abort_checks = 0
+
+    def aborting(self):
+        self.abort_checks += 1
+        return self.abort_checks >= self.abort_from
+
+
+@pytest.mark.parametrize("abort_from, steps", [
+    (1, ["install"]),  # shutting down during the binary addons: nothing after them runs
+    (2, ["install", "enable", "refresh", "skin"]),  # shutting down later: still nothing is recorded
+])  # fmt: skip
+def test_kodi_shutting_down_stops_phase_b_before_anything_is_recorded(paths, abort_from, steps):
+    write_record(fs, paths, record())
+    ops = AbortingOps(abort_from, disabled={"plugin.video.seren"})
+    r = run(paths, ops, pending_skin="skin.arctic.zephyr.2")
+    assert r.status == "aborted" and ops.log == steps and ops.summaries == []
+    assert read_pending(fs, paths).attempts == 1  # the marker stays: the next start runs Phase B again
+    assert read_record(fs, paths).complete is False
+
+    ops = FakeOps(installable={"inputstream.adaptive"})
+    again = run_first_start(fs, paths, ops, KM, no_restore)
+    assert again.status == "ready" and read_record(fs, paths).complete and read_pending(fs, paths) is None
+    assert ops.summary == ("Build VagVal Main v2.0.0 ready", [])
+
+
+def test_kodi_ops_are_not_aborting_unless_they_say_so(paths):
+    assert FakeOps().aborting() is False  # KodiOps' own answer
+
+
 def test_present_binary_is_enabled_not_installed(paths):
     ops = FakeOps(present={"inputstream.adaptive"}, disabled={"inputstream.adaptive"})
     r = run(paths, ops)

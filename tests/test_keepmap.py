@@ -424,6 +424,69 @@ def test_collect_logins_skips_a_malformed_database(tmp_path):
     assert collect_logins(LocalFS(), home, KM) == {}
 
 
+def other_layout_db(path):
+    """A Fen-style settings DB of another version of the addon: the table is there, the default column is not."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("CREATE TABLE settings (setting_id text not null unique, setting_value text)")
+        conn.execute("INSERT INTO settings VALUES ('rd.token', 'abc')")
+        conn.commit()
+    return path
+
+
+def test_collect_logins_skips_a_settings_database_of_another_layout_and_says_so(tmp_path):
+    home = profile_with_logins(tmp_path)
+    os.remove(fen_db_path(home))
+    other_layout_db(fen_db_path(home))
+    skipped = []
+    saved = collect_logins(LocalFS(), home, KM, skipped=skipped)
+    assert saved == {
+        "plugin.video.seren": {"trakt.auth": "T"},
+        "plugin.video.youtube": {"access_manager.json": b64(YOUTUBE_JSON)},
+    }
+    assert len(skipped) == 1 and skipped[0].startswith("plugin.video.fenlight: ")
+    assert "no such column" in skipped[0]
+    assert collect_logins(LocalFS(), home, KM) == saved  # skipped is optional
+
+
+@pytest.mark.parametrize("message", ["no such table: settings", "no such column: setting_default"])
+def test_a_layout_mismatch_is_content_not_an_unreadable_store(tmp_path, monkeypatch, message):
+    home = profile_with_logins(tmp_path)
+
+    def mismatch(*args, **kwargs):
+        raise sqlite3.OperationalError(message)
+
+    monkeypatch.setattr(sqlite3, "connect", mismatch)
+    skipped = []
+    saved = collect_logins(LocalFS(), home, KM, skipped=skipped)
+    assert "plugin.video.fenlight" not in saved and "plugin.video.seren" in saved
+    assert skipped == ["plugin.video.fenlight: cannot read the settings database: %s" % message]
+
+
+def test_collect_logins_reports_every_store_skipped_for_its_content(tmp_path):
+    home = str(tmp_path)
+    LocalFS().write_bytes(addon_path(home, "plugin.video.seren", "settings.xml"), b"<settings><setting")
+    LocalFS().write_bytes(fen_db_path(home), b"this is not sqlite" * 20)
+    skipped = []
+    assert collect_logins(LocalFS(), home, KM, skipped=skipped) == {}
+    assert [line.split(":")[0] for line in skipped] == ["plugin.video.seren", "plugin.video.fenlight"]
+
+
+def test_find_filled_still_stops_on_a_database_of_another_layout(tmp_path):
+    path = other_layout_db(str(tmp_path / "settings.db"))
+    with pytest.raises(KeepmapError) as e:
+        find_filled([FEN_DB_MEMBER], file_reader(path), KM)
+    assert not isinstance(e.value, StoreUnreadableError) and "no such column" in str(e.value)
+
+
+def test_scrub_db_of_another_layout_raises_and_writes_no_column_name_as_a_value(tmp_path):
+    # SQLite reads a double-quoted name it cannot find as a string: "setting_default" must never become a value.
+    path = other_layout_db(str(tmp_path / "settings.db"))
+    with pytest.raises(KeepmapError, match="no such column"):
+        scrub_settings_db(path, KM["plugin.video.fenlight"])
+    assert value(path, "rd.token") == "abc"
+
+
 def test_store_unreadable_error_is_a_keepmap_error():
     assert issubclass(StoreUnreadableError, KeepmapError)
 

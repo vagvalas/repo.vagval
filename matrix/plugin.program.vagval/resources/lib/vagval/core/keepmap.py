@@ -41,7 +41,9 @@ class KeepmapError(Exception):
 class StoreUnreadableError(KeepmapError):
     """A login store could not be read for a reason that is not its content (locked, cannot be opened, I/O).
 
-    The logins may well be there, so callers must not treat this as "nothing to save".
+    The logins may well be there, so callers must not treat this as "nothing to save". A database that opens but is
+    laid out differently from what the keepmap says (another version of the addon: "no such table", "no such column")
+    is a matter of content, so a plain KeepmapError.
     """
 
 
@@ -211,10 +213,14 @@ def scrub_settings_xml(data: bytes, setting_ids: Iterable[str]) -> bytes:
 
 
 def _quote(name: str) -> str:
-    """A table or column name for SQL. load_keepmap has already checked it; a hand-built KeepEntry is checked here."""
+    """A table or column name for SQL. load_keepmap has already checked it; a hand-built KeepEntry is checked here.
+
+    Square brackets, not double quotes: SQLite reads a double-quoted name that is not a column as a string, so a
+    database of another layout would give the column's name as a value instead of "no such column".
+    """
     if not _SQL_NAME.match(name):
         raise KeepmapError("invalid SQL name %r" % (name,))
-    return '"%s"' % name
+    return "[%s]" % name
 
 
 def _is_corrupt_database(exc: sqlite3.Error) -> bool:
@@ -223,6 +229,13 @@ def _is_corrupt_database(exc: sqlite3.Error) -> bool:
     Locked, cannot-open, disk-full and I/O errors are OperationalError (or another subclass), never this.
     """
     return type(exc) is sqlite3.DatabaseError and any(text in str(exc) for text in ("not a database", "malformed"))
+
+
+def _is_other_layout(exc: sqlite3.Error) -> bool:
+    """True when the database opened but has not the table or columns the keepmap names (another addon version)."""
+    return isinstance(exc, sqlite3.OperationalError) and any(
+        text in str(exc) for text in ("no such table", "no such column")
+    )
 
 
 def _has_table(conn: sqlite3.Connection, table: str) -> bool:
@@ -243,7 +256,7 @@ def _db_filled(path: str, entry: KeepEntry) -> Dict[str, str]:
             ).fetchall()
     except sqlite3.Error as exc:
         message = "%s: cannot read the settings database: %s" % (entry.addon_id, exc)
-        if _is_corrupt_database(exc):
+        if _is_corrupt_database(exc) or _is_other_layout(exc):
             raise KeepmapError(message)
         raise StoreUnreadableError(message)  # locked, cannot be opened, I/O: the logins may still be in there
     return {
@@ -330,7 +343,7 @@ def find_filled(
 # ---- collect ---------------------------------------------------------------------------------------
 
 
-def _collect_entry(fs: FS, home: str, entry: KeepEntry) -> Dict[str, str]:
+def _collect_entry(fs: FS, home: str, entry: KeepEntry, skipped: Optional[List[str]]) -> Dict[str, str]:
     if entry.store == "file":
         files = {}
         for name in entry.files:
@@ -349,22 +362,28 @@ def _collect_entry(fs: FS, home: str, entry: KeepEntry) -> Dict[str, str]:
         return _db_filled(path, entry)
     except StoreUnreadableError:
         raise  # the logins may still be there; the caller must not carry on to wipe them
-    except KeepmapError:
-        return {}  # corrupt content, so there is nothing to save; unlike find_filled this must not stop an install
+    except KeepmapError as exc:
+        # The content cannot be used, so there is nothing to save; unlike find_filled this must not stop an install.
+        if skipped is not None:
+            reason = str(exc)
+            prefix = entry.addon_id + ": "
+            skipped.append(prefix + (reason[len(prefix):] if reason.startswith(prefix) else reason))
+        return {}
 
 
-def collect_logins(fs: FS, home: str, km: KeepMap) -> SavedLogins:
+def collect_logins(fs: FS, home: str, km: KeepMap, skipped: Optional[List[str]] = None) -> SavedLogins:
     """The logins the device holds right now, to restore after an install; stores that hold none are left out.
 
-    A store whose content is corrupt (unparseable XML, a file that is not a database or is malformed) is skipped:
-    nothing in it can be saved. A store that cannot be read for any other reason raises, so the caller does not
-    wipe logins it failed to read: StoreUnreadableError for a database that is locked or cannot be opened, OSError
-    for an I/O error from fs.
+    A store whose content cannot be used is skipped, only that addon's: unparseable XML, a file that is not a
+    database or is malformed, or a database laid out differently from what the keepmap says (another version of
+    the addon). Each one is appended to skipped, when given, as "<addon id>: <reason>". A store that cannot be read
+    for any other reason raises, so the caller does not wipe logins it failed to read: StoreUnreadableError for a
+    database that is locked or cannot be opened, OSError for an I/O error from fs.
     A db store is opened with sqlite3 at its real path, so home must be a real path when the keepmap has db entries.
     """
     saved = {}  # type: SavedLogins
     for entry in km.values():
-        values = _collect_entry(fs, home, entry)
+        values = _collect_entry(fs, home, entry, skipped)
         if values:
             saved[entry.addon_id] = values
     return saved

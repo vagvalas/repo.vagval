@@ -465,7 +465,7 @@ def test_locked_login_store_stops_before_apply(tmp_path, monkeypatch):
 def test_login_store_io_error_stops_before_apply(tmp_path, monkeypatch):
     env, entry = env_for(tmp_path)
 
-    def io_error(fs, home, km):
+    def io_error(fs, home, km, skipped=None):
         raise PermissionError(13, "Permission denied", "settings.xml")
 
     monkeypatch.setattr(installer, "collect_logins", io_error)
@@ -478,12 +478,25 @@ def test_login_store_io_error_stops_before_apply(tmp_path, monkeypatch):
 def test_logins_are_not_read_when_not_kept(tmp_path, monkeypatch):
     env, entry = env_for(tmp_path)
 
-    def must_not_run(fs, home, km):
+    def must_not_run(fs, home, km, skipped=None):
         raise AssertionError("collect_logins ran")
 
     monkeypatch.setattr(installer, "collect_logins", must_not_run)
     out = install_build(env, entry, "fresh", KeepOptions(logins=False))
     assert out.ok and seren_setting(env.paths.home, "trakt.auth") is None
+
+
+def test_a_login_store_of_another_layout_is_a_warning_not_a_refusal(tmp_path):
+    env, entry = env_for(tmp_path)
+    fen = os.path.join(env.paths.home, *FEN_DB.split("/"))
+    os.remove(fen)
+    with sqlite3.connect(fen) as conn:  # another Fen Light version: no setting_default column
+        conn.execute("CREATE TABLE settings (setting_id text not null unique, setting_value text)")
+        conn.execute("INSERT INTO settings VALUES ('rd.token', 'abc')")
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.ok and seren_setting(env.paths.home, "trakt.auth") == "T"
+    (line,) = out.detail.splitlines()
+    assert line.startswith("Logins not saved for: plugin.video.fenlight: ") and "no such column" in line
 
 
 # ---- keep data -------------------------------------------------------------------------------------
@@ -721,7 +734,7 @@ def test_restore_does_not_collect_keep_data(tmp_path, monkeypatch):
     env, _entry = env_for(tmp_path)
     b = make_backup(env, "manual")
 
-    def must_not_run(fs, home, km):
+    def must_not_run(fs, home, km, skipped=None):
         raise AssertionError("collect_logins ran")
 
     monkeypatch.setattr(installer, "collect_logins", must_not_run)

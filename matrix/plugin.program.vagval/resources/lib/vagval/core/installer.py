@@ -17,7 +17,9 @@ Every outcome is an InstallOutcome. Its reason when ok is False:
   holds the problems, one per line.
 - "backup_failed": the automatic backup could not be made (also when the wizard's tmp folder cannot be made).
 - "logins_unreadable": a login store cannot be read (locked, cannot be opened, I/O); detail names it. Turning off
-  Keep logins gets past it. The automatic backup just made is kept (it is the newest copy of this setup).
+  Keep logins gets past it. The automatic backup just made is kept (it is the newest copy of this setup). A store
+  whose content cannot be used (damaged, or laid out for another version of the addon) does not stop the install:
+  the ok outcome's detail warns "Logins not saved for: ...".
 - "save_failed": the keep data or the applying marker could not be written to the wizard's folder.
 - "apply_failed_restored": apply failed and the automatic backup was restored.
 - "apply_failed": apply failed and there was no backup, or restoring it failed too. applying.json stays, so first
@@ -426,8 +428,9 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
             return InstallOutcome(False, "cancelled", backup=backup)
 
     # 6. Save the keep data
+    skipped = []  # type: List[str]  # login stores whose content cannot be used: a warning once installed
     try:
-        saved = collect_logins(fs, paths.home, env.km) if keep.logins else {}  # type: SavedLogins
+        saved = collect_logins(fs, paths.home, env.km, skipped=skipped) if keep.logins else {}  # type: SavedLogins
     except (StoreUnreadableError, OSError) as exc:
         return InstallOutcome(False, "logins_unreadable", str(exc), backup=backup)
     try:
@@ -461,6 +464,8 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
 
     # 8. Finish. From here on a problem is a warning in detail: the build is installed.
     warnings = []  # type: List[str]
+    if skipped:
+        warnings.append("Logins not saved for: %s" % "; ".join(skipped))
     try:
         _write_pending_logins(fs, paths, keep, saved, report.pending_logins)
     except OSError as exc:

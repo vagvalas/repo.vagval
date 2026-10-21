@@ -122,6 +122,13 @@ def _violation_check(kind: str, km: KeepMap) -> Callable[[str], Optional[str]]:
     return backup_path_violation
 
 
+def _compiled_python(member: str) -> bool:
+    """True for Python bytecode (a __pycache__ folder, *.pyc, *.pyo), which no package carries: each device's Python
+    writes its own."""
+    lower = member.lower()
+    return "__pycache__" in lower.split("/")[:-1] or lower.endswith((".pyc", ".pyo"))
+
+
 def _plan_addon(
     fs: FS, addons_dir: str, folder: str, violation: Callable[[str], Optional[str]]
 ) -> Tuple[str, List[Tuple[str, str]], bool, bool]:
@@ -149,7 +156,7 @@ def _plan_addon(
         member = "addons/%s/%s" % (folder, name)
         if not is_safe_member(member):
             return "unsafe file name %s" % name, [], False, False
-        if not violation(member):  # a log file inside the addon is the one thing that is left out
+        if not violation(member) and not _compiled_python(member):  # a log file and bytecode are left out
             pairs.append((_join(root, name), member))
     return "", pairs, False, repository
 
@@ -199,7 +206,7 @@ def _plan(fs: FS, home: str, kind: str, km: KeepMap) -> _Plan:
             continue
         if not is_safe_member(member):
             skipped.append("%s: unsafe path" % member)
-        elif not violation(member):
+        elif not violation(member) and not _compiled_python(member):
             files.append((_join(home, member), member))
 
     return _Plan(

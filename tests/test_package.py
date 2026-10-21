@@ -221,6 +221,25 @@ def test_both_kinds_skip_binaries_caches_the_wizard_and_the_rest_of_the_home(tmp
         assert "addons/plugin.video.seren/seren.py" in arcnames
 
 
+@pytest.mark.parametrize("meta", [META_BUILD, META_BACKUP], ids=["build", "backup"])
+def test_compiled_python_is_never_packaged(tmp_path, meta):
+    home = make_profile(tmp_path / "h")
+    for rel in (
+        "addons/plugin.video.seren/__pycache__/seren.cpython-311.pyc",
+        "addons/plugin.video.seren/resources/lib/__pycache__/x.cpython-38.pyc",
+        "addons/plugin.video.seren/resources/lib/__pycache__/notes.txt",
+        "addons/plugin.video.seren/resources/lib/old.pyc",
+        "addons/plugin.video.seren/resources/lib/old.PYO",
+        "userdata/addon_data/plugin.video.seren/__pycache__/x.cpython-311.pyc",
+    ):
+        put(home, rel, "bytecode")
+    rep = build_package(LocalFS(), home, str(tmp_path / "p.zip"), meta, KM, scrub=True)
+    names = zip_names(rep.zip_path)
+    assert [n for n in names if "__pycache__" in n or n.lower().endswith((".pyc", ".pyo"))] == []
+    assert "addons/plugin.video.seren/seren.py" in names and rep.skipped == []  # left out quietly, like a log
+    assert validate_package(rep.zip_path, KM)[1] == []
+
+
 def test_build_carries_only_the_userdata_allowlist(tmp_path):
     home = make_profile(tmp_path / "h")
     for rel in (

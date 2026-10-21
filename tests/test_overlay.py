@@ -37,6 +37,21 @@ def test_extract_skips_defaults_and_excluded_settings():
     assert extract_overlay(xml) == {"a.kept": "y"}
 
 
+def test_extract_drops_device_audio_decoders_scalers_and_local_folders():
+    xml = (
+        b'<settings version="2">'
+        b'<setting id="audiooutput.volumesteps">90</setting>'
+        b'<setting id="audiooutput.config">2</setting>'
+        b'<setting id="videoplayer.usevaapi">false</setting>'
+        b'<setting id="videoplayer.hqscalers">20</setting>'
+        b'<setting id="pictures.screenshotpath">C:\\Users\\vag\\Pictures\\</setting>'
+        b'<setting id="subtitles.custompath">/Users/vag/subs/</setting>'
+        b'<setting id="videoplayer.seekdelay">750</setting>'
+        b"</settings>"
+    )
+    assert extract_overlay(xml) == {"videoplayer.seekdelay": "750"}
+
+
 def test_extract_keeps_empty_value_as_empty_string():
     xml = b'<settings version="2"><setting id="a.cleared" /><setting id="b.cleared"></setting></settings>'
     assert extract_overlay(xml) == {"a.cleared": "", "b.cleared": ""}

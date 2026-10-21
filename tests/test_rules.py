@@ -133,19 +133,44 @@ def test_repository_detection():
         "services.upnpserver",
         "network.httpproxyusername",
         "network.httpproxyserver",
+        # every audio output setting is the device's own
+        "audiooutput.volumesteps",
+        "audiooutput.config",
+        "audiooutput.samplerate",
+        "audiooutput.dtshdpassthrough",
+        # the video player's hardware decoders and scalers
+        "videoplayer.usemediacodec",
+        "videoplayer.usemediacodecsurface",
+        "videoplayer.usevaapi",
+        "videoplayer.usedxva2",
+        "videoplayer.usevideotoolbox",
+        "videoplayer.usedisplayasclock",
+        "videoplayer.hqscalers",
+        # the owner's local folders
+        "pictures.screenshotpath",
+        "subtitles.custompath",
+        "audiocds.recordingpath",
+        "debug.screenshotpath",
     ],
 )
 def test_excluded_settings(sid):
     assert is_excluded_setting(sid)
 
 
-@pytest.mark.parametrize("sid", ["lookandfeel.skin", "locale.country", "subtitles.languages", "audiooutput.volumesteps", "videoplayer.usemediacodec"])
+@pytest.mark.parametrize("sid", [
+    "lookandfeel.skin", "locale.country", "subtitles.languages", "locale.language", "videoplayer.seekdelay",
+    "videoplayer.stretch43", "subtitles.height", "videolibrary.showunwatchedplots", "pictures.usetags",
+])  # fmt: skip
 def test_kept_settings(sid):
     assert not is_excluded_setting(sid)
 
 
 def test_setting_pattern_constants():
     assert "videoscreen.*" in DEVICE_SETTING_PATTERNS and "*password*" in PRIVATE_SETTING_PATTERNS
+    assert {"audiooutput.*", "videoplayer.use*", "videoplayer.hqscalers", "*path"} <= set(DEVICE_SETTING_PATTERNS)
+    assert {"audiooutput.audiodevice", "audiooutput.passthrough*", "videoplayer.adjustrefreshrate"} <= set(
+        DEVICE_SETTING_PATTERNS
+    )  # the older entries stay
 
 
 @pytest.mark.parametrize(

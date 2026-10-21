@@ -28,16 +28,20 @@ ALLOWED_USERDATA = (
     "userdata/advancedsettings.xml",
 )
 
-# Kodi settings the overlay never carries.
+# Kodi settings the overlay never carries (fnmatch patterns, matched case-sensitively as Kodi writes the ids).
 DEVICE_SETTING_PATTERNS = (
     "audiooutput.audiodevice",
     "audiooutput.passthrough*",
     "audiooutput.channels",
+    "audiooutput.*",  # all of the audio output setup is the device's own
     "videoscreen.*",
     "videoplayer.adjustrefreshrate",
+    "videoplayer.use*",  # hardware decoding and the display clock: what the device's hardware can do
+    "videoplayer.hqscalers",
     "input.*",
     "services.devicename",
     "powermanagement.*",
+    "*path",  # the owner's local folders: pictures.screenshotpath, subtitles.custompath, audiocds.recordingpath
 )
 PRIVATE_SETTING_PATTERNS = (
     "*password*",

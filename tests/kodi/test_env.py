@@ -171,6 +171,44 @@ def test_write_bytes_raises_when_less_than_all_was_stored(tmp_path, fakes):
         KodiFS().write_bytes(str(tmp_path / "x.xml"), b"<settings></settings>")
 
 
+class ZeroStat:
+    """xbmcvfs.Stat as tvOS answers it for an NSUserDefaults-backed userdata/*.xml: size 0 whatever is in it."""
+
+    def __init__(self, path):
+        pass
+
+    def st_size(self):
+        return 0
+
+    def st_mtime(self):
+        return 0
+
+
+def test_write_bytes_checks_the_content_when_stat_says_no_size(tmp_path, monkeypatch):
+    monkeypatch.setattr(env.xbmcvfs, "Stat", ZeroStat)
+    p = str(tmp_path / "guisettings.xml")
+    KodiFS().write_bytes(p, b"<settings version=\"2\" />")
+    assert (tmp_path / "guisettings.xml").read_bytes() == b"<settings version=\"2\" />"
+
+
+def test_write_bytes_raises_when_stat_and_the_content_both_disagree(tmp_path, fakes, monkeypatch):
+    monkeypatch.setattr(env.xbmcvfs, "Stat", ZeroStat)
+    fakes.short_write = True
+    with pytest.raises(OSError, match="wrote 0 of 21 bytes"):
+        KodiFS().write_bytes(str(tmp_path / "x.xml"), b"<settings></settings>")
+
+
+def test_write_bytes_raises_when_stat_disagrees_and_the_file_cannot_be_read_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(env.xbmcvfs, "Stat", ZeroStat)
+
+    def unreadable(self, p):
+        raise OSError("cannot read %s" % p)
+
+    monkeypatch.setattr(KodiFS, "read_bytes", unreadable)
+    with pytest.raises(OSError, match="wrote 0 of 4 bytes"):
+        KodiFS().write_bytes(str(tmp_path / "x.xml"), b"<x/>")
+
+
 def test_write_bytes_raises_when_the_parent_cannot_be_created(tmp_path, fakes):
     fakes.mkdirs_ok = False
     with pytest.raises(OSError):

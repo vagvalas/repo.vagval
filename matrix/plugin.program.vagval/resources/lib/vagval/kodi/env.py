@@ -118,8 +118,16 @@ class KodiFS(FS):
         if not data and not xbmcvfs.exists(p):
             raise OSError("could not create %s" % p)
         stored = xbmcvfs.Stat(p).st_size()
-        if stored != len(data):
+        if stored != len(data) and not self._reads_back(p, len(data)):
             raise OSError("wrote %d of %d bytes to %s" % (stored, len(data), p))
+
+    def _reads_back(self, p: str, size: int) -> bool:
+        """True when p reads back as size bytes. The second opinion when Stat disagrees: on tvOS a userdata/*.xml kept
+        in NSUserDefaults can report size 0 whatever it holds."""
+        try:
+            return len(self.read_bytes(p)) == size
+        except OSError:
+            return False
 
     def delete(self, p: str) -> bool:
         if self.isdir(p):

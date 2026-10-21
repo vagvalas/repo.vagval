@@ -43,9 +43,10 @@ BASE = "plugin://plugin.program.vagval/"
 ADDON_XML = os.path.join(ADDON_DIR, "addon.xml")
 UNREACHABLE = "Can't reach the build list \u2014 check your connection"
 GENERIC = "Something went wrong. The details are in the Kodi log."
-CLOSE = "Kodi will now close to finish installing."
+CLOSES = "[CR]Kodi will close by itself when the install finishes."  # what every install or restore question adds
 REOPEN = " Open Kodi again to finish."
-FRESH_QUESTION = "This replaces your current addons and settings. A backup is made first. Continue?"
+FRESH_QUESTION = "This replaces your current addons and settings. A backup is made first. Continue?" + CLOSES
+RESTORE_QUESTION = "Restore this backup? Your current setup is replaced." + CLOSES
 UNFINISHED = "The last install didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 KEEP_LOGINS_HINT = "Turn off Save data \u2192 Keep logins to install without saving them."
 
@@ -483,7 +484,7 @@ def test_update_asks_with_the_build_name(fakes):
     serve_catalog(entry(id="main", name="Main"))
     fakes.yesno_answers([False])
     run("install", id="main", version="2.0.0", mode="update")
-    assert messages("yesno") == ["Update Main to v2.0.0? Your logins, favourites and sources are kept."]
+    assert messages("yesno") == ["Update Main to v2.0.0? Your logins, favourites and sources are kept." + CLOSES]
 
 
 def test_install_offline_says_so_and_asks_nothing(fakes):
@@ -509,7 +510,8 @@ def test_fresh_install_end_to_end(fakes):
     build = serve_build()
     run("install", id="main", version="2.0.0", mode="fresh")
     assert fakes.downloads == [build["url"]]
-    assert messages() == [CLOSE] and fakes.force_closed is True
+    assert messages("yesno") == [FRESH_QUESTION]
+    assert messages() == [] and fakes.force_closed is True  # told before the install: no dialog after it
     paths = wizard_paths()
     assert read_json(LocalFS(), paths.pending)["build_id"] == "main"
     assert read_record(LocalFS(), paths).version == "2.0.0"
@@ -520,12 +522,23 @@ def test_fresh_install_end_to_end(fakes):
     assert fakes.waits == []  # no download retry, and no real sleep either (time.sleep fails the test)
 
 
-def test_install_on_tvos_tells_the_user_to_reopen_kodi(fakes, fake_conditions, monkeypatch):
-    fake_conditions({"System.Platform.TVOS", "System.Platform.OSX"})
+@pytest.mark.parametrize("platform", ["TVOS", "IOS"])
+def test_install_on_tvos_tells_the_user_to_reopen_kodi_and_waits_before_closing(fakes, fake_conditions,
+                                                                                monkeypatch, platform):  # fmt: skip
+    fake_conditions({"System.Platform." + platform, "System.Platform.OSX"})
     serve_catalog(entry(id="main"))
     monkeypatch.setattr(router, "install_build", lambda env_, entry_, mode, keep: InstallOutcome(True))
     run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == [CLOSE + REOPEN] and fakes.force_closed
+    assert messages("yesno") == [FRESH_QUESTION + REOPEN] and messages() == []
+    assert fakes.waits == [1] and fakes.force_closed  # a second for the NSUserDefaults-backed settings to land
+
+
+def test_install_elsewhere_closes_kodi_without_waiting(fakes, fake_conditions, monkeypatch):
+    fake_conditions({"System.Platform.Windows"})
+    serve_catalog(entry(id="main"))
+    monkeypatch.setattr(router, "install_build", lambda env_, entry_, mode, keep: InstallOutcome(True))
+    run("install", id="main", version="2.0.0", mode="fresh")
+    assert messages("yesno") == [FRESH_QUESTION] and fakes.waits == [] and fakes.force_closed
 
 
 def capture_install(monkeypatch, outcome=None):
@@ -670,18 +683,25 @@ def test_a_long_detail_is_cut_to_ten_lines(fakes, monkeypatch):
     assert shown[1:] == ["problem %d" % n for n in range(1, 11)] + ["\u2026and 5 more"]
 
 
-def test_success_shows_the_locked_files_and_warnings_first(fakes, monkeypatch):
+def warnings_logged():
+    return [message for level, message in STATE.log_records if level == 2]  # xbmc.LOGWARNING
+
+
+def test_success_logs_the_locked_files_and_warnings_and_shows_nothing(fakes, monkeypatch):
     serve_catalog(entry(id="main"))
     report = ApplyReport(locked=["C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"],
-                         removed_addons=[], pending_logins={}, db_written=True)  # fmt: skip
-    capture_install(monkeypatch, InstallOutcome(True, detail="cannot remove the saved logins k", report=report))
+                         removed_addons=[], pending_logins={}, db_written=True,
+                         emptied=["C:/k/userdata/Database/MyVideos131.db"])  # fmt: skip
+    detail = "cannot remove the saved logins k\nLogins not saved for: plugin.video.fen: no such column: x"
+    capture_install(monkeypatch, InstallOutcome(True, detail=detail, report=report))
     run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == [
-        "Done, with these warnings:[CR]cannot remove the saved logins k[CR]C:/k/addons/x/x.dll"
-        "[CR]C:/k/userdata/Database/Addons33.db-wal",
-        CLOSE,
-    ]
-    assert fakes.force_closed
+    assert messages() == [] and fakes.force_closed
+    logged = "\n".join(warnings_logged())
+    for line in ("cannot remove the saved logins k", "Logins not saved for: plugin.video.fen: no such column: x",
+                 "C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"):  # fmt: skip
+        assert line in logged
+    assert "MyVideos131.db" not in logged  # an emptied database is expected: logged, but not as a warning
+    assert any("C:/k/userdata/Database/MyVideos131.db" in line for level, line in fakes.log_records if level == 1)
 
 
 def test_success_without_warnings_only_closes(fakes, monkeypatch):
@@ -689,7 +709,7 @@ def test_success_without_warnings_only_closes(fakes, monkeypatch):
     report = ApplyReport(locked=[], removed_addons=[], pending_logins={}, db_written=True)
     capture_install(monkeypatch, InstallOutcome(True, report=report))
     run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == [CLOSE] and fakes.force_closed
+    assert messages() == [] and fakes.force_closed and warnings_logged() == []
 
 
 @pytest.mark.parametrize("outcome, sentence", [
@@ -808,7 +828,7 @@ def test_restore_asks_first(fakes, monkeypatch):
     monkeypatch.setattr(router, "restore_backup", lambda *args: pytest.fail("restored without asking"))
     fakes.yesno_answers([False])
     run("restore", path=path)
-    assert messages("yesno") == ["Restore this backup? Your current setup is replaced."]
+    assert messages("yesno") == [RESTORE_QUESTION]
     assert not fakes.force_closed
 
 
@@ -823,7 +843,16 @@ def test_restore_closes_kodi(fakes, monkeypatch):
     monkeypatch.setattr(router, "restore_backup", fake_restore)
     run("restore", path=path)
     assert seen == [(wizard_paths(), path)]
-    assert messages() == ["Kodi will now close to finish restoring the backup."] and fakes.force_closed
+    assert messages("yesno") == [RESTORE_QUESTION] and messages() == [] and fakes.force_closed
+
+
+def test_restore_on_ios_says_to_reopen_kodi_and_waits_before_closing(fakes, fake_conditions, monkeypatch):
+    fake_conditions({"System.Platform.IOS"})
+    path = make_backup_zip()
+    monkeypatch.setattr(router, "restore_backup", lambda install_env, zip_path: InstallOutcome(True, backup=zip_path))
+    run("restore", path=path)
+    assert messages("yesno") == [RESTORE_QUESTION + REOPEN] and messages() == []
+    assert fakes.waits == [1] and fakes.force_closed
 
 
 @pytest.mark.parametrize("outcome, closes, sentence", [
@@ -860,7 +889,7 @@ def test_backup_and_restore_end_to_end(fakes):
     run("backup_now")
     (name,) = os.listdir(wizard_paths().backups)
     run("restore", path=os.path.join(wizard_paths().backups, name))
-    assert messages()[-1] == "Kodi will now close to finish restoring the backup." and fakes.force_closed
+    assert messages() == ["Backup saved: " + name] and fakes.force_closed  # nothing shown after the restore
     assert read_json(LocalFS(), wizard_paths().pending)["mode"] == "restore"
 
 
@@ -1148,7 +1177,7 @@ def test_service_restore_closes_kodi(fakes, monkeypatch):
     service_main()
     calls[0]["restore"]("/backups/auto-20261020-100000.zip")
     assert restored == [(wizard_paths(), "/backups/auto-20261020-100000.zip")]
-    assert messages() == ["Kodi will now close to finish restoring the backup."] and fakes.force_closed
+    assert messages() == [] and fakes.force_closed
 
 
 def test_service_restore_that_fails_says_why(fakes, monkeypatch):

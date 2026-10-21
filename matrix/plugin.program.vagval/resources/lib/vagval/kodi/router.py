@@ -266,11 +266,11 @@ def _install(params: Params) -> None:
         question = text(S.CONFIRM_FRESH)
     else:
         question = text(S.CONFIRM_UPDATE, name=entry.name, version=entry.version)
-    if not ui.yesno(question):
+    if not ui.yesno(ui.with_closing_note(question)):
         return
     keep = ui.keep_options()
     outcome = ui.with_progress(lambda progress: install_build(ui.make_install_env(progress, opener), entry, mode, keep))
-    ui.show_outcome(outcome, S.CLOSE_INSTALL)
+    ui.show_outcome(outcome)
 
 
 def _changelog(params: Params) -> None:
@@ -303,9 +303,9 @@ def _backup_now(params: Params) -> None:
 
 
 def _restore_with(backup_zip: str, km: Any = None) -> None:
-    """Restore backup_zip in a progress dialog and tell how it went (Kodi closes when it went through)."""
+    """Restore backup_zip in a progress dialog and tell how it went (Kodi closes at once when it went through)."""
     outcome = ui.with_progress(lambda progress: restore_backup(ui.make_install_env(progress, km=km), backup_zip))
-    ui.show_outcome(outcome, S.CLOSE_RESTORE, restoring=True)
+    ui.show_outcome(outcome, restoring=True)
 
 
 def _restore(params: Params) -> None:
@@ -313,7 +313,7 @@ def _restore(params: Params) -> None:
     if not _is_listed_backup(KodiFS(), ui.wizard_paths(), path):
         ui.ok(text(S.BACKUP_GONE))
         return
-    if ui.yesno(text(S.CONFIRM_RESTORE)):
+    if ui.yesno(ui.with_closing_note(text(S.CONFIRM_RESTORE))):
         _restore_with(path)
 
 

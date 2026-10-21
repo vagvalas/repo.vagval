@@ -144,10 +144,6 @@ msgctxt "#30051"
 msgid "Update {name} to v{version}? Your logins, favourites and sources are kept."
 msgstr ""
 
-msgctxt "#30052"
-msgid "Kodi will now close to finish installing."
-msgstr ""
-
 msgctxt "#30053"
 msgid "Open Kodi again to finish."
 msgstr ""
@@ -172,12 +168,12 @@ msgctxt "#30058"
 msgid "Installing…"
 msgstr ""
 
-msgctxt "#30059"
-msgid "Done, with these warnings:"
-msgstr ""
-
 msgctxt "#30060"
 msgid "…and {count} more"
+msgstr ""
+
+msgctxt "#30061"
+msgid "Kodi will close by itself when the install finishes."
 msgstr ""
 
 msgctxt "#30070"
@@ -350,10 +346,6 @@ msgstr ""
 
 msgctxt "#30125"
 msgid "That backup isn't there any more."
-msgstr ""
-
-msgctxt "#30126"
-msgid "Kodi will now close to finish restoring the backup."
 msgstr ""
 
 msgctxt "#30140"

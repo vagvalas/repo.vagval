@@ -1,6 +1,9 @@
 """The wizard's UI layer: its strings, list items and dialogs, the catalog and keepmap as the screens load them, the
 install environment and the progress dialog the installer runs in, and how an install outcome is told to the user.
 
+An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
+write its settings over the new files) while the user reads one. The question before it says so (closing_note).
+
 Every text the user reads comes from resources/language/resource.language.en_gb/strings.po; S holds the ids. The
 fields in a string ({name}, {version}, ...) are filled with str.format.
 """
@@ -70,15 +73,14 @@ class S:
     # install
     CONFIRM_FRESH = 30050
     CONFIRM_UPDATE = 30051
-    CLOSE_INSTALL = 30052
     REOPEN = 30053
     NO_ROOM_FOR_BACKUP = 30054
     DOWNLOADING = 30055
     CHECKING = 30056
     BACKING_UP = 30057
     INSTALLING = 30058
-    WARNINGS = 30059
     AND_MORE = 30060
+    CLOSES_ITSELF = 30061
     # why an install or a restore failed
     UNFINISHED_INSTALL = 30070
     WRONG_KODI = 30071
@@ -125,7 +127,6 @@ class S:
     BACKUP_SAVED = 30123
     BACKUP_NOT_MADE = 30124
     BACKUP_GONE = 30125
-    CLOSE_RESTORE = 30126
     # about
     ABOUT_WIZARD = 30140
     ABOUT_KODI = 30141
@@ -202,6 +203,27 @@ def close_kodi(message: str, detail: str = "") -> None:
     if kodi.detect_platform() in _REOPEN_PLATFORMS:
         message += " " + text(S.REOPEN)
     ok(with_detail(message, detail))
+    kodi.force_close()
+
+
+def closing_note() -> str:
+    """What an install or restore question adds: Kodi closes by itself at the end (on tvOS and iOS: and the user
+    opens it again)."""
+    note = text(S.CLOSES_ITSELF)
+    if kodi.detect_platform() in _REOPEN_PLATFORMS:
+        note += " " + text(S.REOPEN)
+    return note
+
+
+def with_closing_note(question: str) -> str:
+    return question + CR + closing_note()
+
+
+def close_kodi_now() -> None:
+    """Close Kodi at once, with no dialog: the question before the install said it would. On tvOS and iOS it waits a
+    second first, so what Kodi keeps in NSUserDefaults is written out."""
+    if kodi.detect_platform() in _REOPEN_PLATFORMS:
+        xbmc.Monitor().waitForAbort(1)
     kodi.force_close()
 
 
@@ -418,21 +440,28 @@ def reason_sentence(outcome: InstallOutcome, restoring: bool = False) -> str:
     return text(S.FAILED_OTHER, reason=reason)
 
 
-def show_outcome(outcome: InstallOutcome, closing: int, restoring: bool = False) -> None:
+def log_outcome(outcome: InstallOutcome, what: str) -> None:
+    """Write a finished install's (or restore's) warnings to the Kodi log: outcome.detail and the files apply could
+    not remove at LOGWARNING, the databases it emptied in place (an expected Windows lock) at LOGINFO."""
+    for line in outcome.detail.splitlines():
+        if line.strip():
+            log("%s: %s" % (what, line), xbmc.LOGWARNING)
+    if outcome.report is not None:
+        for path in outcome.report.locked:
+            log("%s: could not remove %s" % (what, path), xbmc.LOGWARNING)
+        for path in outcome.report.emptied:
+            log("%s: emptied %s in place (Kodi holds it open)" % (what, path), xbmc.LOGINFO)
+
+
+def show_outcome(outcome: InstallOutcome, restoring: bool = False) -> None:
     """Tell the user how an install (or a restore, with restoring=True) ended.
 
-    Done: its warnings (outcome.detail and the files apply could not remove), then Kodi closes with the message
-    `closing` (an S id). Failed: the reason's sentence with the cause under it; Kodi closes too when apply ran, since
-    the home changed under it.
+    Done: its warnings go to the Kodi log and Kodi closes at once, with no dialog (see close_kodi_now). Failed: the
+    reason's sentence with the cause under it; Kodi closes too when apply ran, since the home changed under it.
     """
     if outcome.ok:
-        warnings = outcome.detail.splitlines()
-        if outcome.report is not None:
-            warnings += list(outcome.report.locked)
-        warnings = [line for line in warnings if line.strip()]
-        if warnings:
-            ok(with_detail(text(S.WARNINGS), warnings))
-        close_kodi(text(closing))
+        log_outcome(outcome, "restore" if restoring else "install")
+        close_kodi_now()
     elif outcome.reason in CLOSES_KODI:
         close_kodi(reason_sentence(outcome, restoring), outcome.detail)
     else:

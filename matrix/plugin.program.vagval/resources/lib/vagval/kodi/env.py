@@ -252,6 +252,10 @@ _DIALOG_CLOSE_S = 5.0  # how long a confirmed question gets to go away
 _DIALOG = "Window.IsActive(yesnodialog)"
 _CONFIRM = "SendClick(yesnodialog,11)"  # button 11 of the yes/no dialog is "Yes"
 _SKIN_SETTING = "lookandfeel.skin"
+# What ask_restore adds, as the wizard's own restore question says it (strings.po 30061 and 30053).
+_CLOSES_ITSELF = "Kodi will close by itself when the install finishes."
+_REOPEN = "Open Kodi again to finish."
+_REOPEN_PLATFORMS = ("tvos", "ios")
 
 
 _last_warning = [""]  # the last JSON-RPC warning logged, so a poll that gets the same answer logs it once
@@ -351,7 +355,11 @@ class KodiPlatformOps(KodiOps):
         return self.current_skin() == skin
 
     def ask_restore(self, build_name: str) -> bool:
-        message = "The install of %s didn't finish.[CR]Restore the backup made before it?" % build_name
+        message = "The install of %s didn't finish.[CR]Restore the backup made before it?[CR]%s" % (
+            build_name, _CLOSES_ITSELF,
+        )  # fmt: skip
+        if self.platform in _REOPEN_PLATFORMS:
+            message += " " + _REOPEN
         return bool(xbmcgui.Dialog().yesno(WIZARD_TITLE, message))
 
     def show_summary(self, title: str, lines: List[str]) -> None:

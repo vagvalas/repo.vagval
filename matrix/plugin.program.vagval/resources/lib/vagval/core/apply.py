@@ -12,7 +12,10 @@ What no mode ever removes:
   profiles/ it lists, peripheral_data/ and Kodi's Database/Addons<N>.db (written, never deleted or replaced).
 
 A file that cannot be removed (Windows locks open databases and loaded DLLs) is reported in ApplyReport.locked and
-the apply carries on. A file that cannot be written raises: the installer then restores the automatic backup.
+the apply carries on. The wipe empties a database in userdata/Database/ that cannot be deleted (Kodi keeps MyVideos,
+MyMusic, Textures, ... open on Windows, where SQLite shares them for writing): an empty file is an empty database,
+which Kodi fills again on its next start. Those are listed in ApplyReport.emptied; only one that cannot be emptied
+either is locked. A file that cannot be written raises: the installer then restores the automatic backup.
 
 Kodi-visible I/O goes through the FS passed in; only sqlite databases are opened by real path. Pure Python, no Kodi
 imports.
@@ -21,7 +24,7 @@ imports.
 import os
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from .. import ADDON_ID
@@ -48,6 +51,8 @@ _KEPT_USERDATA_FILES = ("guisettings.xml", "profiles.xml")
 _KEPT_USERDATA_FOLDERS = ("peripheral_data", "profiles")
 # Kodi's live addon database and the files SQLite keeps next to it: deleting a journal would corrupt the database.
 _ADDONS_DB_FILE = re.compile(r"Addons\d+\.db(-wal|-shm|-journal)?\Z", re.IGNORECASE)
+# Any other database in userdata/Database/, and its sidecars: what the wipe empties when it cannot delete it.
+_DATABASE_FILE = re.compile(r".+\.db(-wal|-shm|-journal)?\Z", re.IGNORECASE)
 # An addon id from install.json becomes a folder name: one plain path segment, nothing that climbs out of addons/.
 _PLAIN_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
 
@@ -66,6 +71,7 @@ class ApplyReport:
     removed_addons: List[str]  # update: the addons removed because this version of the build dropped them
     pending_logins: SavedLogins  # logins whose store does not exist yet; first start retries them
     db_written: bool  # False when there is no usable Addons DB: first start enables the addons instead
+    emptied: List[str] = field(default_factory=list)  # databases the wipe emptied because they could not be deleted
 
 
 def _path(root: str, rel: str) -> str:
@@ -118,7 +124,31 @@ def _clear(fs: FS, folder: str, keep: Callable[[str, bool], bool], locked: List[
             locked.extend(fs.rmtree(os.path.join(folder, name)))
 
 
-def _wipe(fs: FS, home: str, locked: List[str]) -> None:
+def _empty(fs: FS, path: str) -> bool:
+    """Truncate a file to zero bytes; True when that worked."""
+    try:
+        fs.write_bytes(path, b"")
+    except OSError:
+        return False
+    return True
+
+
+def _clear_databases(fs: FS, folder: str, locked: List[str], emptied: List[str]) -> None:
+    """Empty userdata/Database/ except Kodi's Addons DB. A database (or sidecar) that cannot be deleted is emptied."""
+    folders, files = fs.listdir(folder)
+    for name in files:
+        path = os.path.join(folder, name)
+        if _ADDONS_DB_FILE.match(name) or fs.delete(path):
+            continue
+        if _DATABASE_FILE.match(name) and _empty(fs, path):
+            emptied.append(path)
+        else:
+            locked.append(path)
+    for name in folders:
+        locked.extend(fs.rmtree(os.path.join(folder, name)))
+
+
+def _wipe(fs: FS, home: str, locked: List[str], emptied: List[str]) -> None:
     addons = os.path.join(home, "addons")
     _clear(
         fs,
@@ -138,7 +168,7 @@ def _wipe(fs: FS, home: str, locked: List[str]) -> None:
         if lower == "addon_data":
             _clear(fs, path, lambda entry, is_folder: entry.lower() == _WIZARD, locked)
         elif lower == "database":
-            _clear(fs, path, lambda entry, is_folder: not is_folder and bool(_ADDONS_DB_FILE.match(entry)), locked)
+            _clear_databases(fs, path, locked, emptied)
         elif lower not in _KEPT_USERDATA_FOLDERS:
             locked.extend(fs.rmtree(path))
 
@@ -240,7 +270,8 @@ def apply_install(
     """Install the package staged in paths.staging (described by manifest) into paths.home.
 
     In order:
-    1. fresh / restore: wipe addons/ and userdata/, keeping what the module docstring lists.
+    1. fresh / restore: wipe addons/ and userdata/, keeping what the module docstring lists (a database that cannot
+       be deleted is emptied instead).
     2. update: when previous is the same build, remove the addons it installed that this version dropped.
     3. Copy the staged files into the home, overwriting (never build.json, the wizard itself or an Addons DB).
     4. Merge manifest.settings into userdata/guisettings.xml; a corrupt one is kept as guisettings.xml.vagval-broken
@@ -259,10 +290,11 @@ def apply_install(
     home = paths.home
     locked = []  # type: List[str]
     removed = []  # type: List[str]
+    emptied = []  # type: List[str]
     if mode == "update":
         removed = _remove_dropped(fs, home, manifest, previous, locked)
     else:
-        _wipe(fs, home, locked)
+        _wipe(fs, home, locked, emptied)
     _copy_staged(fs, paths.staging, home)
     _merge_settings(fs, home, manifest.settings)
     pending = {}  # type: SavedLogins
@@ -283,4 +315,6 @@ def apply_install(
             complete=False,
         ),
     )
-    return ApplyReport(locked=locked, removed_addons=removed, pending_logins=pending, db_written=db_written)
+    return ApplyReport(
+        locked=locked, removed_addons=removed, pending_logins=pending, db_written=db_written, emptied=emptied
+    )

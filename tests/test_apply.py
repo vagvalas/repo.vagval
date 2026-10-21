@@ -271,12 +271,63 @@ def test_binary_addon_found_by_its_native_files_is_kept(tmp_path):
 
 def test_locked_file_is_reported_not_fatal(tmp_path):
     home = make_profile(tmp_path / "h")
-    rep = apply(home, fs=LockingFS(locked={"MyVideos131.db"}))
-    assert any("MyVideos131.db" in p for p in rep.locked)
-    assert rep.locked == [at(home, "userdata/Database/MyVideos131.db")]
-    assert exists(home, "userdata/Database/MyVideos131.db")
+    rep = apply(home, fs=LockingFS(locked={"RssFeeds.xml"}))
+    assert rep.locked == [at(home, "userdata/RssFeeds.xml")]
+    assert content(home, "userdata/RssFeeds.xml") == b"<rssfeeds />\n"
     assert not exists(home, "userdata/Database/Textures13.db") and exists(home, "addons/skin.estuary/addon.xml")
     assert rep.db_written and read_record(LocalFS(), WizardPaths.from_home(home)).build_id == "main"
+
+
+# The databases Kodi keeps open on Windows, with the sidecars SQLite leaves next to them.
+KODI_DATABASES = (
+    "MyVideos131.db", "MyVideos131.db-wal", "MyVideos131.db-shm", "MyMusic83.db", "MyMusic83.db-journal",
+    "Textures13.db", "ViewModes6.db", "TV46.db", "Epg16.db",
+)  # fmt: skip
+
+
+class NoTruncateFS(LockingFS):
+    """A LockingFS whose locked files cannot be written either (not even emptied)."""
+
+    def write_bytes(self, p, data):
+        if self._held(p):
+            raise PermissionError(13, "The process cannot access the file", p)
+        super().write_bytes(p, data)
+
+
+@pytest.mark.parametrize("mode", ["fresh", "restore"])
+def test_databases_kodi_holds_open_are_emptied_in_place(tmp_path, mode):
+    home = make_profile(tmp_path / "h")
+    for name in KODI_DATABASES:
+        put(home, "userdata/Database/" + name, b"old library data of " + name.encode("ascii"))
+    rep = apply(home, mode, fs=LockingFS(locked=set(KODI_DATABASES)))
+    assert {name: len(content(home, "userdata/Database/" + name)) for name in KODI_DATABASES} == {
+        name: 0 for name in KODI_DATABASES
+    }
+    assert rep.locked == []
+    assert sorted(rep.emptied) == sorted(at(home, "userdata/Database/" + name) for name in KODI_DATABASES)
+    assert rep.db_written and db_rows(home)["skin.estuary"] == (1, "repository.xbmc.org")  # Addons33.db as it was
+
+
+def test_a_database_that_cannot_be_emptied_either_is_reported(tmp_path):
+    home = make_profile(tmp_path / "h")
+    rep = apply(home, fs=NoTruncateFS(locked={"MyVideos131.db"}))
+    assert rep.locked == [at(home, "userdata/Database/MyVideos131.db")] and rep.emptied == []
+    assert content(home, "userdata/Database/MyVideos131.db") == b"my video library"
+
+
+def test_only_databases_are_emptied_in_place(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, "userdata/Database/MyVideos131.db.bak", b"an old copy")
+    rep = apply(home, fs=LockingFS(locked={"MyVideos131.db.bak", "MyVideos131.db"}))
+    assert rep.locked == [at(home, "userdata/Database/MyVideos131.db.bak")]
+    assert content(home, "userdata/Database/MyVideos131.db.bak") == b"an old copy"
+    assert rep.emptied == [at(home, "userdata/Database/MyVideos131.db")]
+
+
+def test_update_never_empties_a_database(tmp_path):
+    home = make_profile(tmp_path / "h")
+    rep = apply(home, "update", fs=LockingFS(locked=set(KODI_DATABASES)))
+    assert content(home, "userdata/Database/MyVideos131.db") == b"my video library" and rep.emptied == []
 
 
 # ---- update ----------------------------------------------------------------------------------------

@@ -49,9 +49,11 @@ python3 tools/make_build.py --profile "<path to the Kodi home>" --build main --v
 
 - `--profile` is the Kodi home folder (on macOS `~/Library/Application Support/Kodi`).
 - `--kodi` is the Kodi major release the build is for (20, 21 or 22). Make one build per Kodi version, with its own `--build` id (for example `main20`).
-- Without `--publish` it only builds `dist/<id>-<version>.zip` and prints the catalog entry plus the "Settings carried by this build" list. Read that list before publishing.
+- A run without `--publish` builds `dist/<id>-<version>.zip`, prints the "Settings carried by this build" list (read it before publishing) and updates `builds/builds.json` locally. It creates no GitHub Release and makes no commit.
+- Do not commit `builds/builds.json` from a run without `--publish`: its entry points at a release that does not exist yet. Re-run with `--publish`, or discard the change with `git checkout builds/builds.json`.
 - `--scrub` blanks any filled login instead of refusing to build.
-- When the list looks right, run the same command again with `--publish`. It creates the GitHub Release and commits `builds/builds.json`; it never pushes.
+- When the list looks right, run the same command again with `--publish`. It creates the GitHub Release first, then commits `builds/builds.json`; it never pushes.
+- Publish the builds and commit the catalog before merging to the branch Pages serves. Otherwise Kodi 20/21 users who auto-update to wizard 2.0.0 see an empty Builds list.
 
 Then check the catalog (this downloads every build):
 

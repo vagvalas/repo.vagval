@@ -136,6 +136,35 @@ def test_maker_credentials_listed_and_nothing_written(tmp_path, capsys):
     assert not out.exists() and not cat.exists()
 
 
+def suspect_args(tmp_path, *extra):
+    argv = maker_args(tmp_path, "--scrub", *extra)
+    home = str(tmp_path / "h")
+    settings = os.path.join(home, "userdata", "addon_data", "plugin.video.themoviedb.helper", "settings.xml")
+    os.makedirs(os.path.dirname(settings))
+    with open(settings, "wb") as fh:
+        fh.write(b'<settings version="2"><setting id="trakt_token">tk-123-secret</setting></settings>')
+    with open(os.path.join(home, "userdata", "sources.xml"), "wb") as fh:
+        fh.write(b"<sources><path>smb://vag:pa55word@nas/films/</path></sources>")
+    return argv
+
+
+def test_maker_refuses_suspect_logins_with_exit_2_and_never_prints_their_values(tmp_path, capsys):
+    assert make_build.main(suspect_args(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "  plugin.video.themoviedb.helper:trakt_token" in err
+    assert "  userdata/sources.xml: has an address with a user name and password in it" in err
+    assert "tk-123-secret" not in err and "pa55word" not in err
+    assert "--scrub only blanks" in err and "--allow-suspect" in err
+    assert not (tmp_path / "dist").exists() and not (tmp_path / "builds.json").exists()
+
+
+def test_maker_allow_suspect_ships_them_and_lists_them(tmp_path, capsys):
+    assert make_build.main(suspect_args(tmp_path, "--allow-suspect")) == 0
+    out = capsys.readouterr().out
+    assert "plugin.video.themoviedb.helper:trakt_token" in out and "tk-123-secret" not in out
+    assert (tmp_path / "dist" / "main-2.0.0.zip").exists() and read_catalog(tmp_path / "builds.json")
+
+
 def test_maker_scrub_removes_logins_and_says_so(tmp_path, capsys):
     assert make_build.main(maker_args(tmp_path, "--scrub")) == 0
     out = capsys.readouterr().out

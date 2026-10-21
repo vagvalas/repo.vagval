@@ -193,6 +193,11 @@ def test_load_keepmap_accepts_a_byte_order_mark_and_ignores_unknown_fields():
     assert km == {"x.y": KeepEntry("x.y", "xml", settings=("a",))}
 
 
+def test_keepmap_knows_real_debrids_own_addon():
+    rd = KM["plugin.video.realdebrid"]
+    assert rd.store == "xml" and rd.settings == ("access_token", "refresh_token", "client_secret", "client_id")
+
+
 def test_bundled_keepmap_matches_published():
     assert load_keepmap(read(PUBLISHED_KEEPMAP)) == load_keepmap(read(ADDON_KEEPMAP))
     assert read(PUBLISHED_KEEPMAP) == read(ADDON_KEEPMAP)

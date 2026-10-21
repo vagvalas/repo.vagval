@@ -5,6 +5,7 @@
  "plugin.video.fen": {"store": "db", "db": "databases/settings.db", "table": "settings", "key": "setting_id", "value": "setting_value", "default": "setting_default",
    "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password"]},
  "script.module.resolveurl": {"store": "xml", "settings": ["RealDebridResolver_token","RealDebridResolver_refresh","RealDebridResolver_client_id","RealDebridResolver_client_secret","PremiumizeMeResolver_token","AllDebridResolver_token","DebridLinkResolver_token","DebridLinkResolver_refresh","DebridLinkResolver_client_id","TorBoxResolver_apikey","LinkSnappyResolver_username","LinkSnappyResolver_password"]},
+ "plugin.video.realdebrid": {"store": "xml", "settings": ["access_token","refresh_token","client_secret","client_id"]},
  "plugin.video.a4kstreaming": {"store": "xml", "settings": ["realdebrid.apikey","premiumize.apikey","alldebrid.apikey","trakt.username"]},
  "service.subtitles.a4ksubtitles": {"store": "xml", "settings": ["opensubtitles.username","opensubtitles.password","subdl.apikey"]},
  "service.subtitles.opensubtitles-com": {"store": "xml", "settings": ["OSuser","OSpass","APIKey"]},

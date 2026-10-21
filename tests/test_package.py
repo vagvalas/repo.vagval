@@ -428,6 +428,124 @@ def test_scrub_leaves_the_owners_profile_alone(tmp_path):
     assert fen_values(os.path.join(home, *FEN_DB.split("/")))["rd.token"] == "abc"
 
 
+# ---- suspect logins: settings that look like logins the keepmap does not list ------------------------
+
+TMDB_HELPER = "userdata/addon_data/plugin.video.themoviedb.helper/settings.xml"
+SUSPECT_SETTINGS = (
+    '<settings version="2">'
+    '<setting id="Trakt_Token">tk-123-secret</setting>'  # the id matches whatever its case
+    '<setting id="tmdb_api_key" value="k-456-secret" />'  # an old-style value attribute
+    '<setting id="auth.enabled">true</setting>'  # a switch, not a login
+    '<setting id="session.timeout">30</setting>'  # a number
+    '<setting id="refresh.delay">2.5</setting>'
+    '<setting id="cookie.jar" default="true">jar-default</setting>'  # Kodi's own default
+    '<setting id="secret.question"></setting>'  # empty
+    '<setting id="general.name">not-a-login</setting>'  # an id that names no login
+    "</settings>"
+)
+SOURCES_WITH_A_LOGIN = "<sources><video><source><path>smb://vag:pa55word@nas/films/</path></source></video></sources>"
+MYSQL_ADVANCEDSETTINGS = (
+    "<advancedsettings><videodatabase><type>mysql</type><user>kodi</user><pass>db-pass</pass></videodatabase>"
+    "</advancedsettings>"
+)
+SUSPECTS = [
+    "plugin.video.themoviedb.helper:Trakt_Token",
+    "plugin.video.themoviedb.helper:tmdb_api_key",
+    "userdata/advancedsettings.xml: has a <videodatabase> or <musicdatabase> section (a database login)",
+    "userdata/sources.xml: has an address with a user name and password in it",
+]
+SUSPECT_VALUES = (b"tk-123-secret", b"k-456-secret", b"pa55word", b"db-pass")
+
+
+def suspect_profile(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, TMDB_HELPER, SUSPECT_SETTINGS)
+    put(home, "userdata/sources.xml", SOURCES_WITH_A_LOGIN)
+    put(home, "userdata/advancedsettings.xml", MYSQL_ADVANCEDSETTINGS)
+    return home
+
+
+def test_a_build_refuses_suspect_logins_and_names_them_without_their_values(tmp_path):
+    home = suspect_profile(tmp_path)
+    out = tmp_path / "b.zip"
+    with pytest.raises(PackageError) as e:
+        build_package(LocalFS(), home, str(out), META_BUILD, KM, scrub=True)
+    assert e.value.credentials is True and e.value.suspect is True
+    assert e.value.problems == SUSPECTS
+    assert not any(value.decode() in problem for value in SUSPECT_VALUES for problem in e.value.problems)
+    assert not out.exists()
+
+
+def test_allow_suspect_ships_them_as_they_are_and_says_which(tmp_path):
+    home = suspect_profile(tmp_path)
+    rep = build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True, allow_suspect=True)
+    assert rep.suspects == SUSPECTS
+    assert b"tk-123-secret" in zip_read(rep.zip_path, TMDB_HELPER)
+    assert b"pa55word" in zip_read(rep.zip_path, "userdata/sources.xml")
+    assert validate_package(rep.zip_path, KM)[1] == []  # devices and the CI check do not look for suspects
+
+
+def test_a_clean_build_has_no_suspects(tmp_path):
+    rep = build_package(LocalFS(), make_profile(tmp_path / "h"), str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
+    assert rep.suspects == []
+
+
+def test_keepmap_logins_are_never_suspects(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, "userdata/addon_data/plugin.video.realdebrid/settings.xml",
+        '<settings version="2"><setting id="access_token">rd-secret</setting>'
+        '<setting id="refresh_token">rd-refresh</setting></settings>')  # fmt: skip
+    with pytest.raises(PackageError) as e:  # filled logins of the keepmap, not suspects
+        build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM)
+    assert e.value.suspect is False
+    assert e.value.problems == [
+        "plugin.video.fenlight:rd.token", "plugin.video.realdebrid:access_token", "plugin.video.realdebrid:refresh_token",
+        "plugin.video.seren:trakt.auth",
+    ]  # fmt: skip
+    rep = build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
+    assert rep.suspects == [] and b"rd-secret" not in zip_read(rep.zip_path, "userdata/addon_data/plugin.video.realdebrid/settings.xml")
+
+
+def test_an_addon_settings_xml_that_cannot_be_checked_is_a_suspect(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, TMDB_HELPER, "<settings><setting id=")
+    with pytest.raises(PackageError) as e:
+        build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
+    (problem,) = e.value.problems
+    assert e.value.suspect and problem.startswith(TMDB_HELPER + ": cannot be checked for logins")
+
+
+@pytest.mark.parametrize("rel, data", [
+    ("userdata/addon_data/plugin.video.x/data/accounts.json", '{"proxy": "http://me:secret@proxy.example:8080/"}'),
+    ("userdata/favourites.xml", "<favourites><favourite>PlayMedia(ftp://u:p@host/a.mkv)</favourite></favourites>"),
+    ("userdata/addon_data/plugin.video.x/settings.xml",
+     '<settings version="2"><setting id="server">nfs://u:p@nas/</setting></settings>'),
+])  # fmt: skip
+def test_an_address_with_a_password_anywhere_in_userdata_is_a_suspect(tmp_path, rel, data):
+    home = make_profile(tmp_path / "h")
+    put(home, rel, data)
+    with pytest.raises(PackageError) as e:
+        build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
+    assert e.value.problems == ["%s: has an address with a user name and password in it" % rel]
+
+
+def test_a_musicdatabase_section_is_a_suspect_and_an_address_without_a_password_is_not(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, "userdata/advancedsettings.xml", "<advancedsettings><MusicDatabase><host>nas</host></MusicDatabase>"
+        "</advancedsettings>")  # fmt: skip
+    put(home, "userdata/sources.xml", "<sources><path>smb://nas/films/</path><path>https://user@host/</path></sources>")
+    with pytest.raises(PackageError) as e:
+        build_package(LocalFS(), home, str(tmp_path / "b.zip"), META_BUILD, KM, scrub=True)
+    assert e.value.problems == [
+        "userdata/advancedsettings.xml: has a <videodatabase> or <musicdatabase> section (a database login)"
+    ]
+
+
+def test_a_backup_never_looks_for_suspects(tmp_path):
+    rep = build_package(LocalFS(), suspect_profile(tmp_path), str(tmp_path / "k.zip"), META_BACKUP, KM)
+    assert rep.suspects == [] and b"tk-123-secret" in zip_read(rep.zip_path, TMDB_HELPER)
+
+
 def test_a_build_without_scrub_is_not_written_and_does_not_replace_an_older_zip(tmp_path):
     out = tmp_path / "b.zip"
     out.write_bytes(b"older build")

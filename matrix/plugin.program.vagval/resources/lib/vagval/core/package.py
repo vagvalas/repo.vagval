@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -84,14 +85,20 @@ class PackageReport:
     scrubbed: List[str]  # "addon:setting" entries (or "addon:file name") that were removed from a build
     overlay: Dict[str, str]
     skipped: List[str] = field(default_factory=list)  # "<path>: <why>" for addon folders and files left out as unusable
+    suspects: List[str] = field(default_factory=list)  # what allow_suspect let through as it is (see find_suspects)
 
 
 class PackageError(Exception):
-    """Packaging stopped. problems says why; credentials is True when a build holds filled logins and scrub was off."""
+    """Packaging stopped. problems says why.
 
-    def __init__(self, problems: List[str], credentials: bool = False):
+    credentials is True when a build holds filled logins and scrub was off, or what looks like logins the keepmap
+    does not list and allow_suspect was off; suspect is True for the second (problems are then find_suspects').
+    """
+
+    def __init__(self, problems: List[str], credentials: bool = False, suspect: bool = False):
         self.problems = list(problems)
         self.credentials = credentials
+        self.suspect = suspect
         super().__init__("; ".join(self.problems) or "packaging failed")
 
 
@@ -399,6 +406,66 @@ def _scrub_logins(staging: _Staging, km: KeepMap, filled: List[str]) -> None:
         raise PackageError(["cannot remove the logins: %s" % exc])
 
 
+# ---- suspect logins ----------------------------------------------------------------------------------
+
+# A setting id that names some kind of login, and a value that is a switch or a number rather than one.
+_SUSPECT_SETTING_ID = re.compile(r"token|secret|passw|apikey|api_key|auth|refresh|cookie|session", re.IGNORECASE)
+_NOT_A_LOGIN_VALUE = re.compile(r"(true|false|[+-]?\d+(\.\d+)?)\Z", re.IGNORECASE)
+_ADDON_SETTINGS = re.compile(r"userdata/addon_data/([^/]+)/settings\.xml\Z", re.IGNORECASE)
+# An address with a user name and password in it: smb://user:pass@nas/..., http://user:pass@proxy:8080/...
+_ADDRESS_LOGIN = re.compile(rb"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+# advancedsettings.xml pointing Kodi's library at a MySQL server, with its user name and password.
+_DATABASE_SECTION = re.compile(rb"<(videodatabase|musicdatabase)\b", re.IGNORECASE)
+
+
+def _suspect_settings(addon: str, data: bytes, km: KeepMap) -> List[str]:
+    """"addon:setting" for each setting of an addon's settings.xml that looks like a filled login and that the
+    keepmap does not list. Raises ET.ParseError, ValueError or LookupError for XML that cannot be read."""
+    entry = km.get(addon)
+    listed = set(entry.settings) if entry is not None and entry.store == "xml" else set()  # type: Set[str]
+    found = []  # type: List[str]
+    for setting in ET.fromstring(data).iter("setting"):
+        setting_id = setting.get("id") or ""
+        if setting_id in listed or setting.get("default") == "true" or not _SUSPECT_SETTING_ID.search(setting_id):
+            continue
+        value = setting.get("value")
+        value = (value if value is not None else setting.text or "").strip()
+        if value and not _NOT_A_LOGIN_VALUE.match(value):
+            found.append("%s:%s" % (addon, setting_id))
+    return found
+
+
+def find_suspects(members: List[str], read: Callable[[str], bytes], km: KeepMap) -> List[str]:
+    """What looks like a login in a build's files although the keepmap does not list it, sorted. Checked by the build
+    maker only (never by validate_package, so devices and the CI check do not start refusing older zips):
+
+    - a setting of an addon's userdata/addon_data/<id>/settings.xml whose id names a login (token, secret, passw,
+      apikey, api_key, auth, refresh, cookie, session; any case) and whose value is set (not marked default, not
+      blank, not true/false, not a number), as "addon:setting"; a settings.xml that cannot be read as XML is one too;
+    - an address with a user name and password (scheme://user:pass@) in a userdata XML or JSON file, as "path: why";
+    - a <videodatabase> or <musicdatabase> section in userdata/advancedsettings.xml, as "path: why".
+
+    No value is ever part of what is returned.
+    """
+    found = set()  # type: Set[str]
+    for member in members:
+        lower = member.lower()
+        if not lower.startswith("userdata/") or not lower.endswith((".xml", ".json")):
+            continue
+        data = read(member)
+        addon_settings = _ADDON_SETTINGS.match(member)
+        if addon_settings:
+            try:
+                found.update(_suspect_settings(addon_settings.group(1), data, km))
+            except (ET.ParseError, ValueError, LookupError) as exc:  # LookupError: an unknown encoding
+                found.add("%s: cannot be checked for logins (%s)" % (member, exc))
+        if _ADDRESS_LOGIN.search(data):
+            found.add("%s: has an address with a user name and password in it" % member)
+        if lower == "userdata/advancedsettings.xml" and _DATABASE_SECTION.search(data):
+            found.add("%s: has a <videodatabase> or <musicdatabase> section (a database login)" % member)
+    return sorted(found)
+
+
 # ---- manifest data -----------------------------------------------------------------------------------
 
 
@@ -472,14 +539,18 @@ def build_package(
     km: KeepMap,
     scrub: bool = False,
     tmp_dir: Optional[str] = None,
+    allow_suspect: bool = False,
 ) -> PackageReport:
     """Package the Kodi profile at home as meta.kind says, and write it to out_zip.
 
     A build refuses to carry filled logins: PackageError with credentials=True and the "addon:setting" entries as
     problems, unless scrub is True, which writes scrubbed copies instead and lists what was removed in the
-    report's scrubbed. scrub does nothing for a backup, which keeps the user's logins. Any other failure (including
-    a file that cannot be read or written and a problem the final validate_package check finds) is a PackageError
-    with credentials=False and no zip written. out_zip is only replaced by a zip that passed the check.
+    report's scrubbed. Then it refuses what only looks like a login the keepmap does not list (find_suspects):
+    PackageError with credentials=True, suspect=True and those entries as problems, unless allow_suspect is True,
+    which ships them as they are and lists them in the report's suspects. scrub and allow_suspect do nothing for a
+    backup, which keeps the user's logins. Any other failure (including a file that cannot be read or written and a
+    problem the final validate_package check finds) is a PackageError with credentials=False and no zip written.
+    out_zip is only replaced by a zip that passed the check.
 
     Everything in the profile, SQLite files included, is read through fs and never modified; SQLite files are opened
     as copies in a temporary folder made under tmp_dir (default: the system temp folder) and removed again, so home
@@ -492,6 +563,7 @@ def build_package(
     settings = _read_overlay(fs, home, meta.kind)
     staging = _Staging(fs, plan.files)
     filled = []  # type: List[str]
+    suspects = []  # type: List[str]
     try:
         workdir = tempfile.mkdtemp(prefix="vagval-", dir=tmp_dir)
     except OSError as exc:
@@ -505,6 +577,9 @@ def build_package(
                 raise PackageError(filled, credentials=True)
             if filled:
                 _scrub_logins(staging, km, filled)
+            suspects = find_suspects(staging.members(), staging.read, km)
+            if suspects and not allow_suspect:
+                raise PackageError(suspects, credentials=True, suspect=True)
 
         manifest = Manifest(
             kind=meta.kind,
@@ -549,4 +624,5 @@ def build_package(
         scrubbed=sorted(filled),  # a build with filled logins and no scrub never gets here
         overlay=dict(settings),
         skipped=plan.skipped,
+        suspects=suspects,
     )

@@ -52,6 +52,7 @@ python3 tools/make_build.py --profile "<path to the Kodi home>" --build main --v
 - A run without `--publish` builds `dist/<id>-<version>.zip`, prints the "Settings carried by this build" list (read it before publishing) and updates `builds/builds.json` locally. It creates no GitHub Release and makes no commit.
 - Do not commit `builds/builds.json` from a run without `--publish`: its entry points at a release that does not exist yet. Re-run with `--publish`, or discard the change with `git checkout builds/builds.json`.
 - `--scrub` blanks any filled login instead of refusing to build.
+- The maker also refuses what only looks like a login the keepmap does not list: a token-like setting in an addon's `settings.xml`, a `smb://user:pass@` style address in a userdata file, or a MySQL `<videodatabase>`/`<musicdatabase>` in `advancedsettings.xml`. It names each one (never its value) and exits with 2. `--scrub` does not touch these. Check them in the profile, then run again with `--allow-suspect` to ship the rest as they are.
 - When the list looks right, run the same command again with `--publish`. It creates the GitHub Release first, then commits `builds/builds.json`; it never pushes.
 - Publish the builds and commit the catalog before merging to the branch Pages serves. Otherwise Kodi 20/21 users who auto-update to wizard 2.0.0 see an empty Builds list.
 

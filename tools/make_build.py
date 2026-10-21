@@ -10,8 +10,10 @@ It writes <out>/<build>-<version>.zip, prints the settings the build carries, an
 two unpacked copies of it, plus 50 MB). With --publish it then creates the GitHub release that holds the
 zip and commits the catalog. It never pushes.
 
-Exit codes: 0 ok; 2 filled logins found and --scrub was not given; 3 anything else that went wrong (a bad option, an
-unusable profile, keepmap or catalog, a failed release).
+Exit codes: 0 ok; 2 filled logins found and --scrub was not given, or settings that look like logins the keepmap
+does not list (a token in an addon's settings.xml, an smb://user:pass@ address, a MySQL library in
+advancedsettings.xml) and --allow-suspect was not given; 3 anything else that went wrong (a bad option, an unusable
+profile, keepmap or catalog, a failed release).
 
 This is a thin command line over vagval.core, which holds the rules. Python 3.8 or newer.
 """
@@ -86,6 +88,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--catalog", default="builds/builds.json", help="catalog file (default: %(default)s)")
     p.add_argument("--keepmap", default="builds/keepmap.json", help="keepmap file (default: %(default)s)")
     p.add_argument("--scrub", action="store_true", help="strip filled logins instead of refusing to build")
+    p.add_argument(
+        "--allow-suspect",
+        action="store_true",
+        help="ship settings that only look like logins as they are (check them in the profile first)",
+    )
     p.add_argument("--publish", action="store_true", help="create the GitHub release and commit the catalog")
     return p
 
@@ -169,6 +176,10 @@ def _report(report: PackageReport) -> None:
         print("Logins removed from this build:")
         for item in report.scrubbed:
             print("  " + item)
+    if report.suspects:
+        print("Shipped as they are (--allow-suspect):")
+        for item in report.suspects:
+            print("  " + item)
     for item in report.skipped:
         print("Warning: left out %s" % item)
     print("Settings carried by this build:")
@@ -209,8 +220,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     zip_path = os.path.join(args.out, "%s-%s.zip" % (args.build, args.version))
     try:
-        report = build_package(fs, args.profile, zip_path, meta, km, scrub=args.scrub)
+        report = build_package(
+            fs, args.profile, zip_path, meta, km, scrub=args.scrub, allow_suspect=args.allow_suspect
+        )
     except PackageError as exc:
+        if exc.credentials and exc.suspect:
+            print("These look like logins that the keepmap does not list; a public build must not carry logins:",
+                  file=sys.stderr)  # fmt: skip
+            for item in exc.problems:  # "addon:setting" or "file: reason", never the value
+                print("  " + item, file=sys.stderr)
+            print(
+                "--scrub only blanks the logins the keepmap lists. Check each one above in the profile: clear the real\n"
+                "logins there (or add them to the keepmap), then run again; --allow-suspect ships the rest as they are.",
+                file=sys.stderr,
+            )
+            return EXIT_CREDENTIALS
         if exc.credentials:
             print("Filled logins found in the profile; a public build must not carry them:", file=sys.stderr)
             for item in exc.problems:

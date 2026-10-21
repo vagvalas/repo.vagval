@@ -352,6 +352,10 @@ msgctxt "#30114"
 msgid "Finishing build setup…"
 msgstr ""
 
+msgctxt "#30115"
+msgid "The wizard is busy — wait for it to finish."
+msgstr ""
+
 msgctxt "#30120"
 msgid "Make a backup now"
 msgstr ""

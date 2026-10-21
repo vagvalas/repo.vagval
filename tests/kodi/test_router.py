@@ -1017,7 +1017,7 @@ def test_finish_setup_runs_retry_setup_under_the_lock(fakes, monkeypatch):
     write_rec(complete=False)
     calls = fake_retry(monkeypatch)
     run("maint", op="finish_setup")
-    assert len(calls) == 1 and calls[0]["paths"] == wizard_paths() and calls[0]["lock"]
+    assert len(calls) == 1 and calls[0]["paths"] == wizard_paths() and calls[0]["lock"] == "firstrun"
     assert "plugin.video.seren" in calls[0]["km"]
     assert (10000, "vagval.firstrun") not in fakes.window_props
     assert "Container.Refresh" in fakes.builtins
@@ -1025,10 +1025,10 @@ def test_finish_setup_runs_retry_setup_under_the_lock(fakes, monkeypatch):
 
 def test_finish_setup_waits_for_the_service(fakes, monkeypatch):
     calls = fake_retry(monkeypatch)
-    fakes.window_props[(10000, "vagval.firstrun")] = "1"
+    fakes.window_props[(10000, "vagval.firstrun")] = "firstrun"
     run("maint", op="finish_setup")
-    assert calls == [] and messages() == ["Build setup is already running \u2014 wait for it to finish."]
-    assert fakes.window_props[(10000, "vagval.firstrun")] == "1"  # still the service's
+    assert calls == [] and messages() == [SETUP_RUNNING]
+    assert fakes.window_props[(10000, "vagval.firstrun")] == "firstrun"  # still the service's
 
 
 @pytest.mark.parametrize("effect, message", [
@@ -1110,6 +1110,95 @@ def test_an_unknown_maintenance_op_does_nothing(fakes):
     assert fakes.dialogs == []
 
 
+# ---- the busy lock ---------------------------------------------------------------------------------
+
+LOCK = (10000, "vagval.firstrun")
+SETUP_RUNNING = "Build setup is already running \u2014 wait for it to finish."
+BUSY = "The wizard is busy \u2014 wait for it to finish."
+
+
+def nothing_may_run(monkeypatch):
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("ran while the wizard was busy")
+
+    for name in ("install_build", "restore_backup", "make_backup", "retry_setup"):
+        monkeypatch.setattr(router, name, must_not_run)
+
+
+ACTIONS = {
+    "install": dict(action="install", id="main", version="2.0.0", mode="fresh"),
+    "restore": dict(action="restore"),  # path filled in by the test
+    "backup_now": dict(action="backup_now"),
+    "finish_setup": dict(action="maint", op="finish_setup"),
+}
+
+
+@pytest.mark.parametrize("holder, message", [("install", BUSY), ("firstrun", SETUP_RUNNING), ("other", BUSY)])
+@pytest.mark.parametrize("name", sorted(ACTIONS))
+def test_every_action_refuses_to_start_while_the_wizard_is_busy(fakes, monkeypatch, name, holder, message):
+    nothing_may_run(monkeypatch)
+    serve_catalog(entry(id="main"))
+    write_rec(complete=False)
+    params = dict(ACTIONS[name])
+    if name == "restore":
+        params["path"] = make_backup_zip()
+    fakes.window_props[LOCK] = holder
+    run(params.pop("action"), **params)
+    assert messages() == [message] and messages("yesno") == [] and fakes.progress == []
+    assert fakes.opener.requests == [] and not fakes.force_closed
+    assert fakes.window_props[LOCK] == holder  # still the other one's
+
+
+def lock_seen_by(monkeypatch, name, result):
+    seen = []
+
+    def work(*args, **kwargs):
+        seen.append(STATE.window_props.get(LOCK))
+        return result
+
+    monkeypatch.setattr(router, name, work)
+    return seen
+
+
+@pytest.mark.parametrize("name, func, result", [
+    ("install", "install_build", InstallOutcome(False, "cancelled")),
+    ("restore", "restore_backup", InstallOutcome(False, "invalid_backup")),
+    ("backup_now", "make_backup", "/b/manual-20261021-093000.zip"),
+])  # fmt: skip
+def test_install_restore_and_backup_hold_the_lock_while_they_run(fakes, monkeypatch, name, func, result):
+    serve_catalog(entry(id="main"))
+    seen = lock_seen_by(monkeypatch, func, result)
+    params = dict(ACTIONS[name])
+    if name == "restore":
+        params["path"] = make_backup_zip()
+    run(params.pop("action"), **params)
+    assert seen == ["install"] and LOCK not in fakes.window_props
+
+
+@pytest.mark.parametrize("name, func", [
+    ("install", "install_build"), ("restore", "restore_backup"), ("backup_now", "make_backup"),
+])  # fmt: skip
+def test_the_lock_is_released_when_an_action_fails(fakes, monkeypatch, name, func):
+    serve_catalog(entry(id="main"))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(router, func, broken)
+    params = dict(ACTIONS[name])
+    if name == "restore":
+        params["path"] = make_backup_zip()
+    run(params.pop("action"), **params)
+    assert messages() == [GENERIC] and LOCK not in fakes.window_props
+
+
+def test_a_declined_install_releases_the_lock(fakes):
+    serve_catalog(entry(id="main"))
+    fakes.yesno_answers([False])
+    run("install", id="main", version="2.0.0", mode="fresh")
+    assert LOCK not in fakes.window_props
+
+
 # ---- about -----------------------------------------------------------------------------------------
 
 
@@ -1142,17 +1231,21 @@ def fake_first_start(monkeypatch, effect=None):
 def test_service_runs_first_start_under_the_lock(fakes, monkeypatch):
     calls = fake_first_start(monkeypatch)
     service_main()
-    assert len(calls) == 1 and calls[0]["paths"] == wizard_paths() and calls[0]["lock"]
+    assert len(calls) == 1 and calls[0]["paths"] == wizard_paths() and calls[0]["lock"] == "firstrun"
     assert (10000, "vagval.firstrun") not in fakes.window_props
     assert "plugin.video.seren" in calls[0]["km"]
     assert fakes.waits == []  # it runs once and returns: no monitor loop
 
 
-def test_service_skips_first_start_while_finish_setup_runs(fakes, monkeypatch):
+@pytest.mark.parametrize("holder", ["firstrun", "install"])
+def test_service_skips_first_start_while_the_wizard_is_busy(fakes, monkeypatch, holder):
     calls = fake_first_start(monkeypatch)
-    fakes.window_props[(10000, "vagval.firstrun")] = "1"
+    put(wizard_paths().pending, b"{}")
+    fakes.window_props[(10000, "vagval.firstrun")] = holder
     service_main()
-    assert calls == [] and fakes.window_props[(10000, "vagval.firstrun")] == "1"
+    assert calls == [] and fakes.window_props[(10000, "vagval.firstrun")] == holder
+    assert fakes.dialogs == [] and fakes.opener.requests == []  # does nothing at all, not even fetch the keepmap
+    assert any("busy" in line for line in fakes.logs)
 
 
 def test_service_with_nothing_to_do_makes_no_network_call(fakes):

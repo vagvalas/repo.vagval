@@ -7,13 +7,17 @@ for an update once a day, and returns.
 
 What the core does not expect (a bug, a device that answers oddly) never reaches the user as a traceback: route and
 service_main log it with xbmc.LOGERROR and show one generic message.
+
+One thing changes the Kodi home at a time: a busy lock on the home window (FIRSTRUN_PROPERTY) says who holds it,
+first-start setup (the service, or Maintenance -> Finish build setup) or an install, restore or backup. Each of them
+refuses to start while it is set, holds it while it runs and clears it at the end; the service skips first start.
 """
 
 import dataclasses
 import datetime
 import os
 import re
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, TypeVar
 from urllib.parse import parse_qsl
 
 import xbmc
@@ -36,9 +40,10 @@ from vagval.kodi.env import KodiFS, KodiPlatformOps
 from vagval.kodi.ui import CR, MB, S, Listing, text
 
 HOME_WINDOW = 10000
-# Set on the home window while first-start setup runs (the service, or Maintenance -> Finish build setup), so the
-# two never run at once.
+# The busy lock: a home window property whose value says who holds it (see the module docstring).
 FIRSTRUN_PROPERTY = "vagval.firstrun"
+HOLDER_FIRSTRUN = "firstrun"  # first-start setup: the service's Phase B, or Finish build setup
+HOLDER_INSTALL = "install"  # an install, a restore or a backup
 LOG_LINES = 300  # the lines of the Kodi log View the Kodi log shows
 _BROWSE_WRITABLE_FOLDER = 3  # Dialog().browse type: ShowAndGetWriteableDirectory
 _BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what installer.make_backup names a backup
@@ -47,6 +52,7 @@ _PLATFORM_NAMES = {
 }  # fmt: skip
 
 Params = Dict[str, str]
+_T = TypeVar("_T")
 
 
 # ---- small helpers ---------------------------------------------------------------------------------
@@ -144,6 +150,21 @@ def _is_listed_backup(fs: FS, paths: WizardPaths, path: str) -> bool:
         bool(path) and _same_path(os.path.dirname(path), paths.backups)
         and bool(_BACKUP_NAME.match(os.path.basename(path))) and fs.exists(path) and not fs.isdir(path)
     )  # fmt: skip
+
+
+def _while_holding(holder: str, work: Callable[[], _T]) -> Optional[_T]:
+    """Run work holding the busy lock as holder, and return what it returns. When something else holds it, tell the
+    user to wait and return None without running work."""
+    window = xbmcgui.Window(HOME_WINDOW)
+    current = window.getProperty(FIRSTRUN_PROPERTY)
+    if current:
+        ui.ok(text(S.SETUP_RUNNING) if current == HOLDER_FIRSTRUN else text(S.BUSY))
+        return None
+    window.setProperty(FIRSTRUN_PROPERTY, holder)
+    try:
+        return work()
+    finally:
+        window.clearProperty(FIRSTRUN_PROPERTY)
 
 
 # ---- screens ---------------------------------------------------------------------------------------
@@ -253,6 +274,10 @@ def _install(params: Params) -> None:
     if mode not in INSTALL_MODES:
         ui.log("install: unknown mode %r" % mode, xbmc.LOGWARNING)
         return
+    _while_holding(HOLDER_INSTALL, lambda: _install_now(mode, params))
+
+
+def _install_now(mode: str, params: Params) -> None:
     opener = kodi.make_kodi_opener()
     entries, error = ui.load_catalog(opener)
     if error:
@@ -291,6 +316,10 @@ def _save_data(params: Params) -> None:
 
 
 def _backup_now(params: Params) -> None:
+    _while_holding(HOLDER_INSTALL, _make_backup_now)
+
+
+def _make_backup_now() -> None:
     try:
         zip_path = ui.with_progress(lambda progress: make_backup(ui.make_install_env(progress), "manual"))
     except (PackageError, OSError) as exc:
@@ -309,7 +338,10 @@ def _restore_with(backup_zip: str, km: Any = None) -> None:
 
 
 def _restore(params: Params) -> None:
-    path = params.get("path", "")
+    _while_holding(HOLDER_INSTALL, lambda: _restore_now(params.get("path", "")))
+
+
+def _restore_now(path: str) -> None:
     if not _is_listed_backup(KodiFS(), ui.wizard_paths(), path):
         ui.ok(text(S.BACKUP_GONE))
         return
@@ -368,27 +400,25 @@ def _nothing_to_finish(fs: FS, paths: WizardPaths) -> bool:
 
 
 def _finish_setup() -> None:
-    window = xbmcgui.Window(HOME_WINDOW)
-    if window.getProperty(FIRSTRUN_PROPERTY):
-        ui.ok(text(S.SETUP_RUNNING))
-        return
-    window.setProperty(FIRSTRUN_PROPERTY, "maintenance")
+    if _while_holding(HOLDER_FIRSTRUN, _finish_setup_now):
+        xbmc.executebuiltin("Container.Refresh")
+
+
+def _finish_setup_now() -> bool:
+    """Run Finish build setup; True when it ran (the screens may have changed)."""
+    fs, paths = KodiFS(), ui.wizard_paths()
+    # Decided before the run: a ValueError from inside it is a failure of the run, for the route boundary.
+    if _nothing_to_finish(fs, paths):
+        ui.ok(text(S.NOTHING_TO_FINISH))
+        return False
+    km = ui.load_keepmap(kodi.make_kodi_opener())
+    ui.notify(text(S.FINISHING))
     try:
-        fs, paths = KodiFS(), ui.wizard_paths()
-        # Decided before the run: a ValueError from inside it is a failure of the run, for the route boundary.
-        if _nothing_to_finish(fs, paths):
-            ui.ok(text(S.NOTHING_TO_FINISH))
-            return
-        km = ui.load_keepmap(kodi.make_kodi_opener())
-        ui.notify(text(S.FINISHING))
-        try:
-            retry_setup(fs, paths, KodiPlatformOps(), km)  # shows its own summary
-        except UnfinishedApply:
-            ui.ok(text(S.UNFINISHED_INSTALL))
-            return
-    finally:
-        window.clearProperty(FIRSTRUN_PROPERTY)
-    xbmc.executebuiltin("Container.Refresh")
+        retry_setup(fs, paths, KodiPlatformOps(), km)  # shows its own summary
+    except UnfinishedApply:
+        ui.ok(text(S.UNFINISHED_INSTALL))
+        return False
+    return True
 
 
 _MAINTENANCE = {
@@ -484,10 +514,11 @@ def _setup_work(fs: FS, paths: WizardPaths) -> bool:
 
 def _first_start() -> None:
     window = xbmcgui.Window(HOME_WINDOW)
-    if window.getProperty(FIRSTRUN_PROPERTY):
-        ui.log("build setup is already running; first start left to it")
+    holder = window.getProperty(FIRSTRUN_PROPERTY)
+    if holder:
+        ui.log("the wizard is busy (%s); first start does nothing this time" % holder)
         return
-    window.setProperty(FIRSTRUN_PROPERTY, "service")
+    window.setProperty(FIRSTRUN_PROPERTY, HOLDER_FIRSTRUN)
     try:
         fs, paths = KodiFS(), ui.wizard_paths()
         # The keepmap is fetched only when there is work: no network call on an ordinary Kodi start.

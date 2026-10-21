@@ -127,6 +127,7 @@ class S:
     SETUP_RUNNING = 30112
     NOTHING_TO_FINISH = 30113
     FINISHING = 30114
+    BUSY = 30115
     # backup / restore
     BACKUP_NOW = 30120
     BACKUP_ROW = 30121

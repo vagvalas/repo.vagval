@@ -276,7 +276,8 @@ def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     """Put the Kodi home back as backup_zip holds it: stage it, then apply it in "restore" mode.
 
     Writes Pending(mode="restore", name="Backup") for first start. The install record saved with the backup (if
-    any) becomes install.json again, with complete=False until first start finishes. No keep data is collected:
+    any) becomes install.json again, with complete=False until first start finishes; without one (the backup was
+    made with no build installed) install.json is removed, so Home shows no build. No keep data is collected:
     the backup holds the user's own files and logins. applying.json names backup_zip while the restore runs, so an
     interrupted or failed restore is offered again at first start. The backup zip itself is never deleted.
     """
@@ -306,8 +307,11 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     env.ui.progress("install", 0)
     try:
         report = apply_install(fs, paths, manifest, "restore", None, env.km, {}, {}, env.now())
-        if record is not None:  # instead of the record apply_install wrote for the "backup" package
+        # Either way, never the record apply_install wrote for the "backup" package.
+        if record is not None:
             write_record(fs, paths, dataclasses.replace(record, complete=False))
+        elif not fs.delete(paths.record):
+            raise OSError("cannot remove %s" % paths.record)
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name="Backup", version=manifest.version, mode="restore", skin=manifest.skin,
             binary_addons=list(manifest.binary_addons), enable=_enable(manifest), applied_at=started_at,

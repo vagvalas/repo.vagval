@@ -786,13 +786,27 @@ def test_pruning_removes_the_sidecar_with_its_zip(tmp_path):
     assert sorted(os.listdir(env.paths.backups)) == sorted(os.path.basename(p) for p in (second, sidecar(second)))
 
 
-def test_backup_without_an_install_record_restores_as_before(tmp_path):
-    env, _entry = env_for(tmp_path)  # make_profile's install.json is "{}": no usable record
+def test_backup_without_an_install_record_restores_to_no_build(tmp_path):
+    env, entry = env_for(tmp_path)  # make_profile's install.json is "{}": no usable record
     b = make_backup(env, "manual")
     assert not os.path.exists(sidecar(b))
+    assert install_build(env, entry, "fresh", KeepOptions()).ok  # a build is installed after the backup
     assert restore_backup(env, b).ok
-    record = read_record(env.fs, env.paths)
-    assert (record.build_id, record.version, record.complete) == ("backup", "20261020-100000", False)
+    assert read_record(env.fs, env.paths) is None and not os.path.exists(env.paths.record)  # Home: no build
+    assert read_pending(env.fs, env.paths).mode == "restore"
+
+
+def test_a_restore_whose_install_record_cannot_be_removed_fails(tmp_path):
+    class StuckRecordFS(LocalFS):
+        def delete(self, p):
+            return False if os.path.basename(p) == "install.json" else super().delete(p)
+
+    env, _entry = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    env.fs = StuckRecordFS()
+    out = restore_backup(env, b)
+    assert out.reason == "apply_failed" and "install.json" in out.detail
+    assert read_applying(env.fs, env.paths).backup == b  # first start offers the backup again
 
 
 # ---- R23: the plain-text logins saved for an install do not linger ---------------------------------

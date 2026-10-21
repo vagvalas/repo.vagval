@@ -487,6 +487,25 @@ def test_update_asks_with_the_build_name(fakes):
     assert messages("yesno") == ["Update Main to v2.0.0? Your logins, favourites and sources are kept." + CLOSES]
 
 
+@pytest.mark.parametrize("settings, sentence", [
+    ({}, "Your logins, favourites and sources are kept."),
+    ({"keep_sources": "false"}, "Your logins and favourites are kept."),
+    ({"keep_logins": "false", "keep_favourites": "false"}, "Your sources are kept."),
+    ({"keep_advancedsettings": "true"}, "Your logins, favourites, sources and advanced settings are kept."),
+    ({"keep_logins": "false", "keep_favourites": "false", "keep_sources": "false", "keep_advancedsettings": "true"},
+     "Your advanced settings are kept."),
+    ({"keep_logins": "false", "keep_favourites": "false", "keep_sources": "false"},
+     "Nothing from your current setup is kept."),
+])  # fmt: skip
+def test_the_update_question_says_only_what_save_data_keeps(fakes, monkeypatch, settings, sentence):
+    serve_catalog(entry(id="main", name="Main"))
+    seen = capture_install(monkeypatch)
+    fakes.settings.update(settings)
+    run("install", id="main", version="2.0.0", mode="update")
+    assert messages("yesno") == ["Update Main to v2.0.0? " + sentence + CLOSES]
+    assert seen["keep"] == ui.keep_options()  # the install keeps what the question said
+
+
 def test_install_offline_says_so_and_asks_nothing(fakes):
     serve_error()
     run("install", id="main", version="2.0.0", mode="fresh")

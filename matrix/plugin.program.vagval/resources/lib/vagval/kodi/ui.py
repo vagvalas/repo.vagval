@@ -81,6 +81,13 @@ class S:
     INSTALLING = 30058
     AND_MORE = 30060
     CLOSES_ITSELF = 30061
+    KEPT = 30062
+    KEPT_NOTHING = 30063
+    KEPT_LOGINS = 30064
+    KEPT_FAVOURITES = 30065
+    KEPT_SOURCES = 30066
+    KEPT_ADVANCEDSETTINGS = 30067
+    AND = 30068
     # why an install or a restore failed
     UNFINISHED_INSTALL = 30070
     WRONG_KODI = 30071
@@ -303,6 +310,25 @@ def keep_options() -> KeepOptions:
         sources=_flag("keep_sources", defaults.sources),
         advancedsettings=_flag("keep_advancedsettings", defaults.advancedsettings),
     )
+
+
+def kept_sentence(keep: KeepOptions) -> str:
+    """The sentence the Update question ends with: what Save data keeps of the user's setup ("Your logins and
+    favourites are kept."), or that nothing is kept."""
+    things = [
+        text(string_id)
+        for kept, string_id in (
+            (keep.logins, S.KEPT_LOGINS),
+            (keep.favourites, S.KEPT_FAVOURITES),
+            (keep.sources, S.KEPT_SOURCES),
+            (keep.advancedsettings, S.KEPT_ADVANCEDSETTINGS),
+        )
+        if kept
+    ]
+    if not things:
+        return text(S.KEPT_NOTHING)
+    listed = things[0] if len(things) == 1 else text(S.AND, first=", ".join(things[:-1]), last=things[-1])
+    return text(S.KEPT, things=listed)
 
 
 # ---- folders and the install environment -----------------------------------------------------------

@@ -262,13 +262,13 @@ def _install(params: Params) -> None:
     if entry is None:
         ui.ok(text(S.BUILD_GONE))
         return
+    keep = ui.keep_options()  # read once: the install keeps what the question says
     if mode == "fresh":
         question = text(S.CONFIRM_FRESH)
     else:
-        question = text(S.CONFIRM_UPDATE, name=entry.name, version=entry.version)
+        question = text(S.CONFIRM_UPDATE, name=entry.name, version=entry.version, kept=ui.kept_sentence(keep))
     if not ui.yesno(ui.with_closing_note(question)):
         return
-    keep = ui.keep_options()
     outcome = ui.with_progress(lambda progress: install_build(ui.make_install_env(progress, opener), entry, mode, keep))
     ui.show_outcome(outcome)
 

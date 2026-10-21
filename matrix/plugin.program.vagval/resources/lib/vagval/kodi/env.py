@@ -11,7 +11,7 @@ Waits go through xbmc.Monitor().waitForAbort and stop at once when Kodi is shutt
 import json
 import os
 import shutil
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import xbmc
 import xbmcaddon
@@ -21,7 +21,7 @@ import xbmcvfs
 from vagval import ADDON_ID
 from vagval.core.download import Opener, make_opener
 from vagval.core.firstrun import WIZARD_TITLE, KodiOps
-from vagval.core.fs import FS
+from vagval.core.fs import CHUNK, FS
 
 # ---- paths and strings -------------------------------------------------------------------------------
 
@@ -67,20 +67,40 @@ class KodiFS(FS):
         dirs, files = xbmcvfs.listdir(_dir_form(p))
         return sorted(dirs), sorted(files)
 
-    def read_bytes(self, p: str) -> bytes:
+    def _check_readable(self, p: str) -> None:
         if self.isdir(p):
             raise IsADirectoryError(p)
         if not xbmcvfs.exists(p):  # a missing file would read as b"" below
             raise FileNotFoundError(p)
+
+    def read_bytes(self, p: str) -> bytes:
+        self._check_readable(p)
         handle = xbmcvfs.File(p, "rb")
         try:
             expected = handle.size()
-            data = bytes(handle.readBytes())
+            data = handle.readBytes()  # a bytearray, returned as it is: a bytes() copy would double a large file
         finally:
             handle.close()
         if len(data) < expected:  # (a file that grew meanwhile, like the log, is not a short read)
             raise OSError("read %d of %d bytes of %s" % (len(data), expected, p))
         return data
+
+    def iter_chunks(self, p: str, size: int = CHUNK) -> Iterator[bytes]:
+        self._check_readable(p)
+        handle = xbmcvfs.File(p, "rb")
+        try:
+            expected = handle.size()
+            done = 0
+            while True:
+                chunk = handle.readBytes(size)
+                if not chunk:
+                    break
+                done += len(chunk)
+                yield chunk
+        finally:
+            handle.close()
+        if done < expected:
+            raise OSError("read %d of %d bytes of %s" % (done, expected, p))
 
     def write_bytes(self, p: str, data: bytes) -> None:
         parent = _parent(p)
@@ -90,7 +110,7 @@ class KodiFS(FS):
         try:
             # Nothing to write: opening for writing already made the file empty, and File.write may say False
             # for zero bytes.
-            accepted = handle.write(bytearray(data)) if data else True
+            accepted = handle.write(data if isinstance(data, bytearray) else bytearray(data)) if data else True
         finally:
             handle.close()
         if not accepted:

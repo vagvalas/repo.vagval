@@ -143,6 +143,11 @@ class UnreadableFS(LocalFS):
             raise PermissionError(13, "Permission denied", p)
         return super().read_bytes(p)
 
+    def iter_chunks(self, p, size=1 << 20):
+        if os.path.basename(p) == self.name:
+            raise PermissionError(13, "Permission denied", p)
+        return super().iter_chunks(p, size)
+
 
 class FullHomeFS(LocalFS):
     """Once applying.json has been written, every write outside the wizard's data folder fails: a disk too full for

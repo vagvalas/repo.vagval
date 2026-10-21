@@ -214,3 +214,24 @@ def test_walk_files_and_copy_work_on_any_backend():
     assert fs.walk_files("root/") == ["b.txt", "sub/a.txt"]
     fs.copy("root/b.txt", "copy/b.txt")
     assert fs.read_bytes("copy/b.txt") == b"b"
+
+
+def test_iter_chunks_of_any_backend_yields_the_whole_file_once():
+    fs = MemFS({"root/a.bin": b"abc" * 1000})
+    assert list(fs.iter_chunks("root/a.bin")) == [b"abc" * 1000]
+    assert list(fs.iter_chunks("root/a.bin", 10)) == [b"abc" * 1000]
+
+
+def test_local_iter_chunks_reads_in_pieces(tmp_path):
+    p = str(tmp_path / "big.bin")
+    data = bytes(range(256)) * 41  # 10496 bytes
+    LocalFS().write_bytes(p, data)
+    chunks = list(LocalFS().iter_chunks(p, 4096))
+    assert [len(c) for c in chunks] == [4096, 4096, 2304] and b"".join(chunks) == data
+    LocalFS().write_bytes(str(tmp_path / "empty.bin"), b"")
+    assert list(LocalFS().iter_chunks(str(tmp_path / "empty.bin"), 4096)) == []
+
+
+def test_local_iter_chunks_of_a_missing_file_raises(tmp_path):
+    with pytest.raises(OSError):
+        list(LocalFS().iter_chunks(str(tmp_path / "missing")))

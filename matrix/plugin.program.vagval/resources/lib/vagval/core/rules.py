@@ -138,6 +138,11 @@ def _violation(name: str, forbidden_prefixes: Iterable[str], forbidden_files: It
     return None
 
 
+def is_addon_database(name: str) -> bool:
+    """True for a SQLite file (or one of its sidecars) below userdata/addon_data/."""
+    return name.startswith("userdata/addon_data/") and bool(_DB_FILE.search(name))
+
+
 def build_path_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
     """Why a zip member may not be in a build, or None when it may.
 
@@ -149,7 +154,7 @@ def build_path_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
         return reason
     if name in ("build.json", "userdata/") or name.startswith("addons/"):
         return None
-    if name.startswith("userdata/addon_data/") and _DB_FILE.search(name) and name not in settings_dbs:
+    if is_addon_database(name) and name not in settings_dbs:
         return "addon database that is not a settings database"
     for allowed in ALLOWED_USERDATA:
         if name == allowed or (allowed.endswith("/") and name.startswith(allowed)):

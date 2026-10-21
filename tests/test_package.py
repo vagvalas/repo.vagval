@@ -266,7 +266,7 @@ def test_build_carries_only_the_userdata_allowlist(tmp_path):
     ]
 
 
-def test_backup_keeps_userdata_except_thumbnails_rebuilt_dbs_and_the_wizards_own_data(tmp_path):
+def test_backup_keeps_userdata_except_thumbnails_caches_rebuilt_dbs_and_the_wizards_own_data(tmp_path):
     home = make_profile(tmp_path / "h")
     put(home, "userdata/profiles.xml", "<profiles />")
     put(home, "userdata/peripheral_data/x.xml", "<peripheral />")
@@ -274,9 +274,7 @@ def test_backup_keeps_userdata_except_thumbnails_rebuilt_dbs_and_the_wizards_own
     assert arcnames == [
         "userdata/Database/MyVideos131.db",
         "userdata/RssFeeds.xml",
-        "userdata/addon_data/plugin.video.fenlight/databases/maincache.db",
         "userdata/addon_data/plugin.video.fenlight/databases/settings.db",
-        "userdata/addon_data/plugin.video.seren/cache.db",
         "userdata/addon_data/plugin.video.seren/settings.xml",
         "userdata/addon_data/plugin.video.seren/λίστα.json",
         "userdata/addon_data/skin.estuary/settings.xml",
@@ -286,6 +284,21 @@ def test_backup_keeps_userdata_except_thumbnails_rebuilt_dbs_and_the_wizards_own
         "userdata/profiles.xml",
         "userdata/sources.xml",
     ]
+
+
+def test_a_backup_leaves_addon_caches_out_but_keeps_settings_databases(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, FEN_DB + "-wal", "changes not yet in settings.db")
+    put(home, "userdata/addon_data/plugin.video.seren/torrents.sqlite", "cache")
+    put(home, "userdata/addon_data/plugin.video.seren/cache.db-wal", "cache changes")
+    put(home, "userdata/addon_data/plugin.video.fenlight/databases/maincache.db-journal", "cache journal")
+    rep = build_package(LocalFS(), home, str(tmp_path / "k.zip"), META_BACKUP, KM)
+    names = zip_names(rep.zip_path)
+    assert [n for n in names if n.startswith("userdata/addon_data/") and (".db" in n or ".sqlite" in n)] == [
+        FEN_DB, FEN_DB + "-wal",
+    ]  # fmt: skip
+    assert "userdata/Database/MyVideos131.db" in names  # Kodi's own library is the user's, not a cache
+    assert validate_package(rep.zip_path, KM)[1] == []
 
 
 def test_backup_never_carries_the_addons_database(tmp_path):
@@ -569,6 +582,73 @@ def test_names_that_would_fail_validation_are_skipped_and_reported(tmp_path):
 
 
 # ---- the zip file ------------------------------------------------------------------------------------
+
+BIG = "addons/plugin.video.seren/resources/big.bin"
+BIG_DATA = b"".join(n.to_bytes(4, "big") for n in range(800000))  # 3.2 MB, more than one chunk
+
+
+class ChunkSpyFS(LocalFS):
+    """A LocalFS that records which files were read whole and which in chunks."""
+
+    def __init__(self):
+        self.whole = []
+        self.chunked = []
+
+    def read_bytes(self, p):
+        self.whole.append(p)
+        return super().read_bytes(p)
+
+    def iter_chunks(self, p, size=1 << 20):
+        self.chunked.append((p, size))
+        return super().iter_chunks(p, size)
+
+
+def writestr_copy(src, dst):
+    """src written again the way the packager wrote zips before it streamed them: each member with writestr."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(str(dst), "w", zipfile.ZIP_DEFLATED) as zout:
+        for old in zin.infolist():
+            info = zipfile.ZipInfo(old.filename, old.date_time)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = old.external_attr
+            zout.writestr(info, zin.read(old))
+    return str(dst)
+
+
+@pytest.mark.parametrize("meta", [META_BUILD, META_BACKUP], ids=["build", "backup"])
+def test_members_are_streamed_into_the_zip(tmp_path, meta):
+    home = make_profile(tmp_path / "h")
+    big = put(home, BIG, BIG_DATA)
+    fs = ChunkSpyFS()
+    rep = build_package(fs, home, str(tmp_path / "p.zip"), meta, KM, scrub=True)
+    assert big not in fs.whole and (big, 1 << 20) in fs.chunked
+    assert zip_read(rep.zip_path, BIG) == BIG_DATA
+
+
+@pytest.mark.parametrize("meta", [META_BUILD, META_BACKUP], ids=["build", "backup"])
+def test_streaming_writes_the_same_zip_as_writestr(tmp_path, meta):
+    home = make_profile(tmp_path / "h")
+    put(home, BIG, BIG_DATA)
+    rep = build_package(LocalFS(), home, str(tmp_path / "p.zip"), meta, KM, scrub=True)
+    assert sha256_of(writestr_copy(rep.zip_path, tmp_path / "ref.zip")) == rep.sha256
+    with zipfile.ZipFile(rep.zip_path) as zf:
+        assert {(i.date_time, i.external_attr) for i in zf.infolist()} == {((1980, 1, 1, 0, 0, 0), 0o644 << 16)}
+
+
+def test_a_member_that_cannot_be_read_while_zipping_is_a_package_error(tmp_path):
+    class BreaksMidway(LocalFS):
+        def iter_chunks(self, p, size=1 << 20):
+            if p.endswith("big.bin"):
+                yield b"start"
+                raise OSError(5, "Input/output error")
+            for chunk in super().iter_chunks(p, size):
+                yield chunk
+
+    home = make_profile(tmp_path / "h")
+    put(home, BIG, BIG_DATA)
+    out = tmp_path / "p.zip"
+    with pytest.raises(PackageError) as e:
+        build_package(BreaksMidway(), home, str(out), META_BACKUP, KM)
+    assert "cannot read %s" % BIG in str(e.value) and e.value.credentials is False and not out.exists()
 
 
 def test_the_same_profile_gives_the_same_zip(tmp_path):

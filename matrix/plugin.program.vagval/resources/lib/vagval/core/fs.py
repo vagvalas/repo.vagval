@@ -5,7 +5,7 @@ tests. Pure Python, no Kodi imports.
 
 Contract shared by every backend:
 - paths are strings; a folder's children are joined with "/" (a path that already uses "\\" keeps "\\");
-- read_bytes raises OSError when the file cannot be read;
+- read_bytes raises OSError when the file cannot be read; so does iter_chunks, while it is being iterated;
 - listdir, size and rmtree treat a path that does not exist as empty / 0 / nothing to remove.
 """
 
@@ -13,7 +13,9 @@ import os
 import shutil
 import stat
 from abc import ABC, abstractmethod
-from typing import List, Tuple
+from typing import Iterator, List, Tuple
+
+CHUNK = 1 << 20  # iter_chunks' default piece: 1 MiB
 
 
 def _join(base: str, rel: str) -> str:
@@ -75,6 +77,13 @@ class FS(ABC):
         """Copy one file, creating dst's parent folders."""
         self.write_bytes(dst, self.read_bytes(src))
 
+    def iter_chunks(self, p: str, size: int = CHUNK) -> Iterator[bytes]:
+        """The file in pieces of at most size bytes, so a large file is never held whole (nothing for an empty file).
+
+        This default yields read_bytes(p) in one piece; LocalFS and KodiFS really read it in pieces.
+        """
+        yield self.read_bytes(p)
+
 
 def _unlink(p: str) -> bool:
     """Remove one file or symlink. True when it is gone; False when it is still there (locked, a folder, no permission).
@@ -119,6 +128,11 @@ class LocalFS(FS):
     def read_bytes(self, p):
         with open(p, "rb") as fh:
             return fh.read()
+
+    def iter_chunks(self, p, size=CHUNK):
+        with open(p, "rb") as fh:
+            for chunk in iter(lambda: fh.read(size), b""):
+                yield chunk
 
     def write_bytes(self, p, data):
         parent = os.path.dirname(p)

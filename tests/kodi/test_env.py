@@ -224,6 +224,48 @@ def test_read_bytes_raises_on_a_short_read(tmp_path, fakes):
         KodiFS().read_bytes(p)
 
 
+def test_iter_chunks_reads_through_xbmcvfs_in_pieces(tmp_path, fakes, monkeypatch):
+    p = str(tmp_path / "big.bin")
+    data = bytes(range(256)) * 41  # 10496 bytes
+    (tmp_path / "big.bin").write_bytes(data)
+    asked = []
+    real_read = env.xbmcvfs.File.readBytes
+
+    def spy(handle, numBytes=0):
+        asked.append(numBytes)
+        return real_read(handle, numBytes)
+
+    monkeypatch.setattr(env.xbmcvfs.File, "readBytes", spy)
+    chunks = list(KodiFS().iter_chunks(p, 4096))
+    assert [len(c) for c in chunks] == [4096, 4096, 2304] and b"".join(chunks) == data
+    assert asked == [4096] * 4  # until it comes back empty
+
+
+def test_iter_chunks_of_an_empty_file(tmp_path):
+    (tmp_path / "empty.bin").write_bytes(b"")
+    assert list(KodiFS().iter_chunks(str(tmp_path / "empty.bin"))) == []
+
+
+def test_iter_chunks_of_a_missing_file_or_a_folder_raises(tmp_path):
+    with pytest.raises(OSError):
+        list(KodiFS().iter_chunks(str(tmp_path / "nope.bin")))
+    with pytest.raises(OSError):
+        list(KodiFS().iter_chunks(str(tmp_path)))
+
+
+def test_iter_chunks_raises_on_a_short_read(tmp_path, fakes):
+    (tmp_path / "x.bin").write_bytes(b"0123456789" * 10)
+    fakes.short_read = True
+    with pytest.raises(OSError):
+        list(KodiFS().iter_chunks(str(tmp_path / "x.bin"), 1 << 20))
+
+
+def test_read_bytes_does_not_copy_what_xbmcvfs_returned(tmp_path):
+    (tmp_path / "x.xml").write_bytes(b"<x/>")
+    data = KodiFS().read_bytes(str(tmp_path / "x.xml"))
+    assert data == b"<x/>" and isinstance(data, bytearray)  # File.readBytes' own buffer, no bytes() copy
+
+
 def test_exists_and_isdir(tmp_path):
     fs = KodiFS()
     (tmp_path / "folder").mkdir()

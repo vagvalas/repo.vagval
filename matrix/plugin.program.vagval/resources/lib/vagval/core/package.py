@@ -2,8 +2,11 @@
 
 A build is what the build maker publishes: addons without binaries, the allowlisted part of userdata, the
 owner's settings as an overlay, and no logins. A backup is a same-device rollback: the same addons and nearly all
-of userdata. Both carry a build.json manifest and both are checked with validate_package before they are handed
-back, so a zip that comes out of here always passes the same gate it will meet later.
+of userdata, minus caches (addon databases other than the keepmap's settings databases are left out of both). Both
+carry a build.json manifest and both are checked with validate_package before they are handed back, so a zip that
+comes out of here always passes the same gate it will meet later.
+
+Members are streamed into the zip in chunks (FS.iter_chunks), so a large file is never held in memory whole.
 
 Profile files are read through the FS passed in (on a device that is xbmcvfs); only the zip being written and
 SQLite files are touched with real paths. SQLite files are worked on as temporary copies, never in place, so the
@@ -20,7 +23,7 @@ import zipfile
 from contextlib import closing
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from .fs import FS, _join
 from .keepmap import (
@@ -38,6 +41,7 @@ from .rules import (
     addon_id,
     backup_path_violation,
     build_path_violation,
+    is_addon_database,
     is_binary_addon,
     is_repository_addon,
     is_safe_member,
@@ -53,6 +57,7 @@ _WIZARD_DATA = "userdata/addon_data/plugin.program.vagval/"
 # The folders of userdata/ a build may carry (the allowlist's "everything below" entries).
 _BUILD_USERDATA_FOLDERS = tuple(rule.split("/")[1] for rule in ALLOWED_USERDATA if rule.endswith("/"))
 _ADDONS_DB = re.compile(r"Addons(\d+)\.db\Z", re.IGNORECASE)
+_SQLITE_SIDECAR = re.compile(r"-(wal|shm|journal)\Z", re.IGNORECASE)
 
 # One fixed time and mode for every member, so the same profile always gives the same zip.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
@@ -115,11 +120,24 @@ def _check_kind(kind: str) -> None:
         raise PackageError(["unknown package kind %r (expected one of %s)" % (kind, ", ".join(KINDS))])
 
 
+def _backup_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
+    """Why a profile file stays out of a backup: the validator's backup rule, plus the addon cache databases (a backup
+    is userdata minus caches). A settings database the keepmap lists stays, with its sidecars: a backup copies it as it
+    is, and its -wal may hold changes not yet in it."""
+    reason = backup_path_violation(name)
+    if reason:
+        return reason
+    if is_addon_database(name) and _SQLITE_SIDECAR.sub("", name) not in settings_dbs:
+        return "addon database that is not a settings database"
+    return None
+
+
 def _violation_check(kind: str, km: KeepMap) -> Callable[[str], Optional[str]]:
-    """The path rule the validator will apply to a package of this kind."""
+    """The path rule a package of this kind is planned with. For a build it is the validator's; a backup also leaves
+    the addon caches out, which the validator does not require (so older backups still restore)."""
     if kind == "build":
         return partial(build_path_violation, settings_dbs=settings_db_members(km))
-    return backup_path_violation
+    return partial(_backup_violation, settings_dbs=settings_db_members(km))
 
 
 def _compiled_python(member: str) -> bool:
@@ -265,6 +283,29 @@ class _Staging:
         except OSError as exc:
             raise PackageError(["cannot read %s: %s" % (member, exc)])
 
+    def size(self, member: str) -> int:
+        """The member's size as far as it is known before it is read (the zip decides on zip64 from it)."""
+        if member in self._data:
+            return len(self._data[member])
+        if member in self._local:
+            return os.path.getsize(self._local[member])
+        return self._fs.size(self._source[member])
+
+    def chunks(self, member: str) -> Iterator[bytes]:
+        """The member in pieces of at most _CHUNK bytes; PackageError when it cannot be read."""
+        try:
+            if member in self._data:
+                yield self._data[member]
+            elif member in self._local:
+                with open(self._local[member], "rb") as fh:
+                    for chunk in iter(lambda: fh.read(_CHUNK), b""):
+                        yield chunk
+            else:
+                for chunk in self._fs.iter_chunks(self._source[member], _CHUNK):
+                    yield chunk
+        except OSError as exc:
+            raise PackageError(["cannot read %s: %s" % (member, exc)])
+
     def source(self, member: str) -> str:
         return self._source[member]
 
@@ -404,13 +445,23 @@ def _origins(fs: FS, home: str, addons: Set[str], workdir: str) -> Dict[str, str
 
 
 def _write_zip(path: str, staging: _Staging, manifest_bytes: bytes) -> None:
+    """Each member is streamed in through ZipFile.open(info, "w"). The bytes are the ones writestr would write: it
+    goes through the same open(), with file_size set first, which decides whether the member needs zip64."""
     members = staging.members() + ["build.json"]
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for member in sorted(members):
             info = zipfile.ZipInfo(member, _ZIP_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = _ZIP_MODE
-            zf.writestr(info, manifest_bytes if member == "build.json" else staging.read(member))
+            if member == "build.json":
+                info.file_size = len(manifest_bytes)
+                chunks = iter([manifest_bytes])  # type: Iterator[bytes]
+            else:
+                info.file_size = staging.size(member)
+                chunks = staging.chunks(member)
+            with zf.open(info, "w") as dest:
+                for chunk in chunks:
+                    dest.write(chunk)
 
 
 def build_package(

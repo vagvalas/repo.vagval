@@ -3,6 +3,7 @@
 import base64
 import dataclasses
 import hashlib
+import io
 import os
 import sqlite3
 import tempfile
@@ -29,7 +30,7 @@ from vagval.core.installer import (
 )
 from vagval.core.keepmap import load_keepmap
 from vagval.core.manifest import load_manifest
-from vagval.core.package import PackageError, plan_files
+from vagval.core.package import PackageError, estimate_size, plan_files
 from vagval.core.record import (
     Applying,
     InstallRecord,
@@ -44,7 +45,7 @@ from vagval.core.record import (
     write_pending,
     write_record,
 )
-from vagval.core.space import install_need
+from vagval.core.space import install_need, unpack_need
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
@@ -417,9 +418,16 @@ def test_no_backup_room_declined_changes_nothing(tmp_path):
     assert env.ui.asked[0][0] > env.ui.asked[0][1]
 
 
+def install_room(env, entry):
+    """Free space for the install and nothing more: both the check before the download and the one after it pass."""
+    with zipfile.ZipFile(io.BytesIO(env.opener.data)) as zf:
+        unpacked = sum(info.file_size for info in zf.infolist())
+    return max(install_need(entry.size, entry.min_free_mb), unpack_need(unpacked))
+
+
 def test_no_backup_room_accepted_installs_without_backup(tmp_path):
     env, entry = env_for(tmp_path, ui=FakeUI(allow_no_backup=True))
-    env.free_bytes = lambda: install_need(entry.size, entry.min_free_mb)
+    env.free_bytes = lambda: install_room(env, entry)
     out = install_build(env, entry, "fresh", KeepOptions())
     assert out.ok and out.backup == "" and backups(env) == [] and len(env.ui.asked) == 1
     assert "backup" not in env.ui.stages()
@@ -429,6 +437,55 @@ def test_no_space_says_how_much(tmp_path):
     env, entry = env_for(tmp_path, free=10)
     out = install_build(env, entry, "fresh", KeepOptions())
     assert out.reason == "no_space" and "MB" in out.detail and env.opener.requests == 0
+
+
+def inflating_members():
+    """A valid build that unpacks to far more than its zip: 8 MB of zeros, which compress to a few KB."""
+    members = good_build_members()
+    members["addons/plugin.video.seren/resources/zeros.bin"] = b"\0" * (8 * 1024 * 1024)
+    return members
+
+
+UNPACKED = sum(len(data) for data in inflating_members().values())
+
+
+def test_no_space_once_the_download_shows_the_real_unpacked_size(tmp_path):
+    env, entry = env_for(tmp_path, members=inflating_members())
+    backup_need = estimate_size(env.fs, env.paths.home, "backup", KM)
+    assert install_need(entry.size, entry.min_free_mb) < 1024 * 1024  # 4 x the zip passes the first check
+    env.free_bytes = lambda: 4 * 1024 * 1024 + backup_need  # room for the zip and a backup, not for 2 x 8 MB
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.reason == "no_space" and out.detail.startswith("%d MB needed," % -(-2 * UNPACKED // (1024 * 1024)))
+    assert env.opener.requests == 1 and env.ui.asked == [] and "check" not in env.ui.stages()
+    assert digest_outside_data(env) == before and backups(env) == []
+    assert_nothing_left_over(env, entry)
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_room_for_the_unpacked_build_but_not_the_backup_asks_after_the_download(tmp_path, accept):
+    env, entry = env_for(tmp_path, members=inflating_members(), ui=FakeUI(allow_no_backup=accept))
+    backup_need = estimate_size(env.fs, env.paths.home, "backup", KM)
+    env.free_bytes = lambda: 2 * UNPACKED + backup_need // 2
+    before = digest_outside_data(env)
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert env.opener.requests == 1 and len(env.ui.asked) == 1  # asked once, after the download
+    assert env.ui.asked[0] == (-(-(2 * UNPACKED + backup_need) // (1024 * 1024)), env.free_bytes() // (1024 * 1024))
+    if accept:
+        assert out.ok and out.backup == "" and backups(env) == [] and "backup" not in env.ui.stages()
+    else:
+        assert out.reason == "cancelled" and digest_outside_data(env) == before and backups(env) == []
+        assert_nothing_left_over(env, entry)
+
+
+def test_going_on_without_a_backup_is_asked_once(tmp_path):
+    # The catalog's own minimum already leaves no room for the backup: the user agreed before the download.
+    env, entry = env_for(tmp_path, members=inflating_members(), ui=FakeUI(allow_no_backup=True), min_free_mb=17)
+    backup_need = estimate_size(env.fs, env.paths.home, "backup", KM)
+    env.free_bytes = lambda: 17 * 1024 * 1024 + backup_need // 2  # 2 x the unpacked build fits too
+    assert 2 * UNPACKED < env.free_bytes()
+    out = install_build(env, entry, "fresh", KeepOptions())
+    assert out.ok and out.backup == "" and len(env.ui.asked) == 1 and env.opener.requests == 1
 
 
 def test_backup_failure_changes_nothing_and_keeps_the_older_backup(tmp_path):
@@ -595,7 +652,7 @@ def test_apply_failure_rollback_puts_the_wizard_state_back(tmp_path):
 
 def test_apply_failure_without_backup(tmp_path):
     env, entry = env_for(tmp_path, fs=FailingFS(fail_on_write=5, after_path_suffix="applying.json"))
-    env.free_bytes = lambda: install_need(entry.size, entry.min_free_mb)  # the user agreed to go without a backup
+    env.free_bytes = lambda: install_room(env, entry)  # the user agreed to go without a backup
     # An earlier install whose first start never finished: its marker must not run against a half-installed home.
     write_pending(env.fs, env.paths, Pending("old", "Old", "1.0.0", "fresh", "skin.estuary", [], []))
     out = install_build(env, entry, "fresh", KeepOptions())

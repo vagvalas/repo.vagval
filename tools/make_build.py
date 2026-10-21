@@ -6,7 +6,8 @@
 Run it from the root of the repo.vagval checkout: --out, --catalog and --keepmap default to paths below it.
 
 It writes <out>/<build>-<version>.zip, prints the settings the build carries, and adds the build to the catalog
-(replacing an entry with the same id and version). With --publish it then creates the GitHub release that holds the
+(replacing an entry with the same id and version), with the free space an install needs (min_free_mb: the zip and
+two unpacked copies of it, plus 50 MB). With --publish it then creates the GitHub release that holds the
 zip and commits the catalog. It never pushes.
 
 Exit codes: 0 ok; 2 filled logins found and --scrub was not given; 3 anything else that went wrong (a bad option, an
@@ -42,6 +43,7 @@ from vagval.core.catalog import (  # noqa: E402
 from vagval.core.fs import LocalFS  # noqa: E402
 from vagval.core.keepmap import KeepmapError, load_keepmap  # noqa: E402
 from vagval.core.package import PackageError, PackageMeta, PackageReport, build_package  # noqa: E402
+from vagval.core.space import catalog_min_free_mb, unpacked_size  # noqa: E402
 from vagval.core.versions import kodi_range_for_major  # noqa: E402
 
 EXIT_OK = 0
@@ -218,6 +220,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _fail("Packaging failed:", *["  " + problem for problem in exc.problems])
 
     _report(report)
+    unpacked = unpacked_size(report.zip_path)
+    if unpacked is None:  # build_package has just checked this zip
+        return _fail("cannot read the zip %s back" % report.zip_path)
+    min_free_mb = catalog_min_free_mb(report.size, unpacked)
+    print("Free space an install needs: %d MB" % min_free_mb)
 
     entry = BuildEntry(
         id=args.build,
@@ -233,6 +240,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         description=args.description,
         preview=args.preview,
         changelog=args.changelog,
+        min_free_mb=min_free_mb,
     )
     try:
         catalog = upsert_entry(existing, entry)

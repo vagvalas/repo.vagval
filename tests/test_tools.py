@@ -168,6 +168,21 @@ def test_maker_catalog_entry_matches_the_zip_and_the_options(tmp_path):
     assert e.skin == manifest.skin
 
 
+def test_maker_sets_min_free_mb_from_the_unpacked_size(tmp_path):
+    home = make_profile(tmp_path / "h")
+    big = os.path.join(home, "addons", "plugin.video.seren", "resources", "zeros.bin")
+    os.makedirs(os.path.dirname(big))
+    with open(big, "wb") as fh:
+        fh.write(b"\0" * (30 * 1024 * 1024))  # unpacks to 30 MB from a zip of a few dozen KB
+    assert make_build.main(maker_args(tmp_path, "--scrub")) == 0
+    zip_path = str(tmp_path / "dist" / "main-2.0.0.zip")
+    with zipfile.ZipFile(zip_path) as zf:
+        unpacked = sum(info.file_size for info in zf.infolist())
+    (e,) = read_catalog(tmp_path / "builds.json")
+    mib = 1024 * 1024
+    assert e.min_free_mb == -(-(e.size + 2 * unpacked) // mib) + 50 and e.min_free_mb >= 110
+
+
 def test_maker_defaults(tmp_path, monkeypatch):
     """Without --builder, --out, --catalog and --keepmap the documented defaults apply."""
     home = make_profile(tmp_path / "h")

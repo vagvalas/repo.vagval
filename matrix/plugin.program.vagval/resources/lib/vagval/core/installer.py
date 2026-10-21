@@ -1,7 +1,7 @@
 """The installer: Phase A of an install, run inside the wizard while Kodi is open. Also backups and restores.
 
-install_build goes: Kodi range -> free space -> download -> stage (check) -> automatic backup -> save keep data
--> apply -> pending marker. Until apply starts, a failure leaves the Kodi home exactly as it was: only the wizard's
+install_build goes: Kodi range -> free space -> download -> free space again (for what the zip really unpacks to)
+-> stage (check) -> automatic backup -> save keep data -> apply -> pending marker. Until apply starts, a failure leaves the Kodi home exactly as it was: only the wizard's
 own data folder changes (download, staging and temp folders, keep data, the automatic backup). A failure during
 apply is rolled back from the automatic backup.
 
@@ -9,7 +9,8 @@ Every outcome is an InstallOutcome. Its reason when ok is False:
 - "unfinished_install": applying.json says an earlier install did not finish; detail names its backup (also in
   backup), to be restored first. Nothing is changed. restore_backup still runs: it is the way out.
 - "kodi_version": the build is not for this Kodi.
-- "no_space": not enough free space for the install; detail says how much is needed.
+- "no_space": not enough free space for the install; detail says how much is needed. Checked before the download
+  from the catalog entry, and again after it from the sizes in the zip (the download is then deleted).
 - "cancelled": the user cancelled, or declined to go on without a backup.
 - "download:<DownloadError reason>" ("download:network", "download:checksum_mismatch", "download:http_404", ...),
   or "download:write_failed" when the zip cannot be written to the wizard's folder.
@@ -61,7 +62,7 @@ from .record import (
     write_pending,
     write_record,
 )
-from .space import check_space, install_need
+from .space import check_space, install_need, unpack_need, unpacked_size
 from .staging import StagingError, stage
 from .versions import in_range, kodi_major, kodi_range_for_major
 
@@ -405,9 +406,23 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
     except OSError as exc:
         return InstallOutcome(False, "download:write_failed", _describe(exc))
 
-    # 4. Stage: unpack into the staging folder, checked against the catalog entry
     if ui.cancelled():
         return InstallOutcome(False, "cancelled")
+
+    # 4. Space again, now that the zip says what it unpacks to (a zip it cannot say that of fails the check below)
+    unpacked = unpacked_size(zip_path)
+    if unpacked is not None:
+        free = env.free_bytes()
+        need = unpack_need(unpacked)
+        room = check_space(free, need, backup_need if with_backup else 0)
+        if room == "insufficient":
+            return InstallOutcome(False, "no_space", "%d MB needed, %d MB free" % (_mb_up(need), free // _MB))
+        if room == "no_backup_room":
+            if not ui.confirm_without_backup(_mb_up(need + backup_need), free // _MB):
+                return InstallOutcome(False, "cancelled")
+            with_backup = False
+
+    # 5. Stage: unpack into the staging folder, checked against the catalog entry
     ui.progress("check", 0)
     try:
         manifest = _stage(env, zip_path, expected=entry)
@@ -417,7 +432,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
     if ui.cancelled():
         return InstallOutcome(False, "cancelled")
 
-    # 5. Automatic backup
+    # 6. Automatic backup
     backup = ""
     if with_backup:
         try:
@@ -427,7 +442,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         if ui.cancelled():
             return InstallOutcome(False, "cancelled", backup=backup)
 
-    # 6. Save the keep data
+    # 7. Save the keep data
     skipped = []  # type: List[str]  # login stores whose content cannot be used: a warning once installed
     try:
         saved = collect_logins(fs, paths.home, env.km, skipped=skipped) if keep.logins else {}  # type: SavedLogins
@@ -442,7 +457,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
         _drop_saved_logins(env)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
 
-    # 7. Apply. install.json is put back as it was if apply fails and the backup is restored.
+    # 8. Apply. install.json is put back as it was if apply fails and the backup is restored.
     try:
         previous = read_record(fs, paths)
         record_bytes = fs.read_bytes(paths.record) if fs.exists(paths.record) else None  # type: Optional[bytes]
@@ -462,7 +477,7 @@ def _install(env: InstallEnv, entry: BuildEntry, mode: str, keep: KeepOptions, z
     except Exception as exc:
         return _roll_back(env, backup, record_bytes, exc)
 
-    # 8. Finish. From here on a problem is a warning in detail: the build is installed.
+    # 9. Finish. From here on a problem is a warning in detail: the build is installed.
     warnings = []  # type: List[str]
     if skipped:
         warnings.append("Logins not saved for: %s" % "; ".join(skipped))

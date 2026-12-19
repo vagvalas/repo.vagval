@@ -68,13 +68,14 @@ def test_resolve_owner_source_supplies_dep():
     sz = source("smrzips", [])
     dt, dz = hdir("twilight0", "main"), hdir("smrzips")
     feeds = {dt.name: feed(addon_xml("plugin.t", "1", [("script.module.resolveurl", None, False)])),
-             hdir("twilight0", "libs").name: feed(),
+             hdir("twilight0", "libs").name: feed(addon_xml("script.module.resolveurl", "9.9")),
              dz.name: feed(addon_xml("script.module.resolveurl", "5.1.0"))}
     dirs = [dt, hdir("twilight0", "libs"), dz]
     r = resolve_tier(TIER, cfg(t0, sz, owners={"script.module.resolveurl": "smrzips"}),
                      dirs, feeds, {}, set())
     assert ids(r, dt.name) == ["plugin.t"]
     assert ids(r, dz.name) == ["script.module.resolveurl"]
+    assert ids(r, hdir("twilight0", "libs").name) == []
     assert r.problems == []
 
 
@@ -143,3 +144,92 @@ def test_resolve_reused_dep_still_version_checked():
     r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
     assert ids(r, d.name) == ["lib.x", "p1"]
     assert r.problems == ["omega: dropped p2 (needs lib.x >= 2.0, s has 1.5)"]
+
+
+def two_sources(order, a_feed, b_feed, a_pick, b_pick, owners=None):
+    a, b = source("a", a_pick), source("b", b_pick)
+    da, db = hdir("a"), hdir("b")
+    feeds = {da.name: feed(*a_feed), db.name: feed(*b_feed)}
+    srcs = [a, b] if order == "ab" else [b, a]
+    return resolve_tier(TIER, cfg(*srcs, owners=owners), [da, db], feeds, {}, set())
+
+
+def test_resolve_dep_that_is_other_sources_pick_comes_from_it_in_any_order():
+    a_feed = [addon_xml("pa", "1", [("x", None, False)]), addon_xml("x", "1")]
+    b_feed = [addon_xml("x", "9")]
+    results = [two_sources(o, a_feed, b_feed, ["pa"], ["x"]) for o in ("ab", "ba")]
+    for r in results:
+        assert ids(r, "a-omega-omega") == ["pa"]
+        assert [(e.addon_id, e.version) for e in r.placed["b-omega-omega"]] == [("x", "9")]
+        assert r.problems == []
+    flat = [{k: [(e.addon_id, e.version) for e in v] for k, v in r.placed.items()} for r in results]
+    assert flat[0] == flat[1]
+    assert results[0].problems == results[1].problems
+
+
+def test_resolve_two_sources_offering_dep_keeps_first_with_note():
+    a_feed = [addon_xml("p1", "1", [("lib", None, False)]), addon_xml("lib", "1")]
+    b_feed = [addon_xml("p2", "1", [("lib", None, False)]), addon_xml("lib", "2")]
+    r = two_sources("ab", a_feed, b_feed, ["p1"], ["p2"])
+    assert [(e.addon_id, e.version) for e in r.placed["a-omega-omega"]] == [("lib", "1"), ("p1", "1")]
+    assert ids(r, "b-omega-omega") == ["p2"]
+    assert r.problems == ["omega: lib offered by a and b; kept a"]
+
+
+def test_resolve_dep_only_first_source_offers_drops_second_pick():
+    a_feed = [addon_xml("p1", "1", [("lib", None, False)]), addon_xml("lib", "1")]
+    b_feed = [addon_xml("p2", "1", [("lib", None, False)])]
+    r = two_sources("ab", a_feed, b_feed, ["p1"], ["p2"])
+    assert ids(r, "a-omega-omega") == ["lib", "p1"]
+    assert "b-omega-omega" not in r.placed
+    assert r.problems == ["omega: dropped p2 (unresolvable dependency lib)"]
+
+
+def test_resolve_explicit_pick_collision_is_reported():
+    a_feed = [addon_xml("pa", "1", [("x", None, False)]), addon_xml("x", "1")]
+    b_feed = [addon_xml("x", "9")]
+    r = two_sources("ab", a_feed, b_feed, ["pa"], ["x"], owners={"x": "a"})
+    assert [(e.addon_id, e.version) for e in r.placed["a-omega-omega"]] == [("pa", "1"), ("x", "1")]
+    assert "b-omega-omega" not in r.placed
+    assert r.problems == ["omega: x picked from b but already placed from a; kept a"]
+
+
+def test_resolve_dep_of_dep_resolves_from_parent_source():
+    t0 = source("twilight0", ["plugin.t"])
+    sz = source("smrzips", [])
+    dt, dz = hdir("twilight0"), hdir("smrzips")
+    feeds = {dt.name: feed(addon_xml("plugin.t", "1", [("script.module.resolveurl", None, False)])),
+             dz.name: feed(addon_xml("script.module.resolveurl", "5", [("lib.z", None, False)]),
+                           addon_xml("lib.z", "1"))}
+    r = resolve_tier(TIER, cfg(t0, sz, owners={"script.module.resolveurl": "smrzips"}),
+                     [dt, dz], feeds, {}, set())
+    assert ids(r, dt.name) == ["plugin.t"]
+    assert ids(r, dz.name) == ["lib.z", "script.module.resolveurl"]
+    assert r.problems == []
+
+
+def test_resolve_pick_not_found_reported():
+    s = source("s", ["missing"])
+    d = hdir("s")
+    r = resolve_tier(TIER, cfg(s), [d], {d.name: feed()}, {}, set())
+    assert r.placed == {}
+    assert r.problems == ["omega: missing not found in s"]
+
+
+def test_resolve_optional_requirement_not_followed():
+    s = source("s", ["p"])
+    d = hdir("s")
+    feeds = {d.name: feed(addon_xml("p", "1", [("opt.dep", None, True)]))}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
+    assert ids(r, d.name) == ["p"]
+    assert r.problems == []
+
+
+def test_resolve_official_checked_before_guard():
+    s = source("s", ["p"])
+    d = hdir("s")
+    feeds = {d.name: feed(addon_xml("p", "1", [("script.module.requests", None, False)]))}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {"script.module.requests": "2.31.0"},
+                     {"script.module.requests"})
+    assert ids(r, d.name) == ["p"]
+    assert r.problems == []

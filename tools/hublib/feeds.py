@@ -1,5 +1,6 @@
 """Parse Kodi addon indexes / addon.xml, pick zips in folder listings, network client."""
 import gzip
+import http.client
 import io
 import json
 import os
@@ -7,8 +8,10 @@ import re
 import socket
 import urllib.error
 import urllib.request
+import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -62,7 +65,7 @@ def _decode(data: bytes) -> bytes:
     if data[:2] == b"\x1f\x8b":
         try:
             data = gzip.decompress(data)
-        except (OSError, EOFError) as e:
+        except (OSError, EOFError, zlib.error) as e:
             raise FeedError("bad gzip data: %s" % e)
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
@@ -100,10 +103,10 @@ def parse_addon_xml(data: bytes, path: Optional[str] = None) -> AddonEntry:
 
 
 def newest_zip(filenames: Iterable[str], addon_id: str) -> Optional[Tuple[str, str]]:
-    pat = re.compile(r"^%s-([0-9][0-9A-Za-z.+~-]*)\.zip$" % re.escape(addon_id))
+    pat = re.compile(r"%s-([0-9][0-9A-Za-z.+~-]*)\.zip" % re.escape(addon_id))
     best: Optional[Tuple[str, str]] = None
     for name in filenames:
-        m = pat.match(name)
+        m = pat.fullmatch(name)
         if m and (best is None or compare(m.group(1), best[1]) > 0):
             best = (name, m.group(1))
     return best
@@ -116,7 +119,7 @@ def addon_xml_from_zip(data: bytes, addon_id: str) -> bytes:
             return z.read(member)
     except KeyError:
         raise FeedError("%s not found in zip" % member)
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError) as e:
         raise FeedError("bad zip: %s" % e)
 
 
@@ -130,7 +133,7 @@ class Net:
         try:
             with self._open(urllib.request.Request(url, headers=h)) as r:
                 return r.read()
-        except (urllib.error.URLError, socket.timeout, OSError, ValueError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError) as e:
             raise FeedError("fetch %s failed: %s" % (url, e))
 
     def url_ok(self, url: str) -> bool:
@@ -142,7 +145,7 @@ class Net:
                     return r.status
             except urllib.error.HTTPError as e:
                 return e.code
-            except (urllib.error.URLError, socket.timeout, OSError, ValueError):
+            except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError):
                 return None
 
         status = attempt("HEAD", {})
@@ -151,7 +154,7 @@ class Net:
         return status is not None and 200 <= status < 300
 
     def list_folder(self, github_repo: str, folder: str) -> List[str]:
-        url = "https://api.github.com/repos/%s/contents/%s" % (github_repo, folder.strip("/"))
+        url = "https://api.github.com/repos/%s/contents/%s" % (github_repo, urllib.parse.quote(folder.strip("/")))
         headers = {"Accept": "application/vnd.github+json"}
         token = os.environ.get("GITHUB_TOKEN")
         if token:

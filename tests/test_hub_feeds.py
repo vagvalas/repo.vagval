@@ -43,3 +43,24 @@ def test_addon_xml_from_zip():
     assert parse_addon_xml(addon_xml_from_zip(z, "plugin.video.fen")).version == "4.0.50"
     with pytest.raises(FeedError):
         addon_xml_from_zip(make_zip({"other/addon.xml": b"<addon/>"}), "plugin.video.fen")
+
+
+def test_parse_index_corrupt_gzip_is_feed_error():
+    bad = gzip.compress(b"<addons>" + b"x" * 500 + b"</addons>")
+    bad = bad[:12] + b"\xff" * 20 + bad[32:]
+    with pytest.raises(FeedError):
+        parse_index(bad)
+
+
+def test_net_fetch_wraps_http_client_errors():
+    import http.client
+    from hublib.feeds import Net
+
+    class Boom(Net):
+        def _open(self, req):
+            raise http.client.IncompleteRead(b"x")
+
+    with pytest.raises(FeedError):
+        Boom().fetch("https://example.invalid/a")
+    with pytest.raises(FeedError):
+        Net().fetch("https://example.invalid/a b")

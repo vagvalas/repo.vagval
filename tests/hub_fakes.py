@@ -4,3 +4,70 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
+
+import io
+import zipfile
+from typing import Dict, List, Optional, Set, Tuple
+from xml.sax.saxutils import escape, quoteattr
+
+from hublib.feeds import FeedError
+
+__all__ = ["REPO", "addon_xml", "index_xml", "make_zip", "FakeNet"]
+
+
+def addon_xml(id, version, requires=(), path=None, summary="") -> bytes:
+    """Minimal <addon>. requires: (addon_id, version_or_None, optional_bool) tuples."""
+    out = ['<addon id=%s version=%s name=%s provider-name="t">'
+           % (quoteattr(id), quoteattr(version), quoteattr(id))]
+    if requires:
+        out.append("<requires>")
+        for rid, rver, opt in requires:
+            attrs = "addon=%s" % quoteattr(rid)
+            if rver is not None:
+                attrs += " version=%s" % quoteattr(rver)
+            if opt:
+                attrs += ' optional="true"'
+            out.append("<import %s/>" % attrs)
+        out.append("</requires>")
+    out.append('<extension point="xbmc.addon.metadata">')
+    out.append("<summary lang=\"en_GB\">%s</summary>" % escape(summary))
+    if path is not None:
+        out.append("<path>%s</path>" % escape(path))
+    out.append("</extension></addon>")
+    return "".join(out).encode("utf-8")
+
+
+def index_xml(*addons: bytes) -> bytes:
+    return b'<?xml version="1.0" encoding="UTF-8"?>\n<addons>' + b"".join(addons) + b"</addons>"
+
+
+def make_zip(members: Dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+class FakeNet:
+    def __init__(self, pages: Dict[str, bytes], ok_urls: Optional[Set[str]] = None,
+                 folders: Optional[Dict[Tuple[str, str], List[str]]] = None):
+        self.pages = pages
+        self.ok_urls = ok_urls if ok_urls is not None else set()
+        self.folders = folders if folders is not None else {}
+        self.fetched: List[str] = []
+
+    def fetch(self, url: str) -> bytes:
+        self.fetched.append(url)
+        if url not in self.pages:
+            raise FeedError("not found: " + url)
+        return self.pages[url]
+
+    def url_ok(self, url: str) -> bool:
+        return url in self.ok_urls
+
+    def list_folder(self, github_repo: str, folder: str) -> List[str]:
+        try:
+            return self.folders[(github_repo, folder)]
+        except KeyError:
+            raise FeedError("no folder %s/%s" % (github_repo, folder))

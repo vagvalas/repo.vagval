@@ -1,0 +1,45 @@
+import gzip
+
+import pytest
+
+from hub_fakes import *  # noqa: F401,F403  (path setup)
+from hublib.feeds import (Requirement, FeedError, parse_index, parse_addon_xml,
+                          newest_zip, addon_xml_from_zip)
+
+
+def test_parse_index_reads_requires_and_optional():
+    data = index_xml(addon_xml("plugin.video.a", "1.0.0", requires=[("script.module.b", "2.0.0", False), ("plugin.video.youtube", None, True)]))
+    e = parse_index(data)["plugin.video.a"]
+    assert e.version == "1.0.0"
+    assert e.requires == [Requirement("script.module.b", "2.0.0", False), Requirement("plugin.video.youtube", None, True)]
+
+
+def test_parse_index_gzip_bom_and_path():
+    raw = b"\xef\xbb\xbf" + index_xml(addon_xml("plugin.video.fen", "4.0.50", path="plugin.video.fen-4.0.50.zip"))
+    e = parse_index(gzip.compress(raw))["plugin.video.fen"]
+    assert e.path == "plugin.video.fen-4.0.50.zip"
+    assert e.element.find(".//path") is None
+
+
+def test_parse_index_rejects_html():
+    with pytest.raises(FeedError):
+        parse_index(b"<!DOCTYPE html><html><body>404</body></html>")
+
+
+def test_parse_index_keeps_highest_duplicate():
+    data = index_xml(addon_xml("x.y", "1.0.9"), addon_xml("x.y", "1.0.10"), addon_xml("x.y", "1.0.10~beta1"))
+    assert parse_index(data)["x.y"].version == "1.0.10"
+
+
+def test_newest_zip_numeric_and_filters():
+    names = ["plugin.video.fen-4.0.9.zip", "plugin.video.fen-4.0.50.zip", "plugin.video.fen-4.0.50 (1).zip",
+             "plugin.video.fen-4.0.50.zip.md5", "plugin.video.fenlight-9.9.9.zip", "fen_version"]
+    assert newest_zip(names, "plugin.video.fen") == ("plugin.video.fen-4.0.50.zip", "4.0.50")
+    assert newest_zip(["readme.md"], "plugin.video.fen") is None
+
+
+def test_addon_xml_from_zip():
+    z = make_zip({"plugin.video.fen/addon.xml": addon_xml("plugin.video.fen", "4.0.50")})
+    assert parse_addon_xml(addon_xml_from_zip(z, "plugin.video.fen")).version == "4.0.50"
+    with pytest.raises(FeedError):
+        addon_xml_from_zip(make_zip({"other/addon.xml": b"<addon/>"}), "plugin.video.fen")

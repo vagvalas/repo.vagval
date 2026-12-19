@@ -37,6 +37,7 @@ class WizardPaths:
     applying: str
     pending_logins: str
     settings_state: str
+    cache: str
 
     @classmethod
     def from_home(cls, home: str) -> "WizardPaths":
@@ -55,6 +56,7 @@ class WizardPaths:
             applying=os.path.join(data, "applying.json"),
             pending_logins=os.path.join(keep, "pending_logins.json"),
             settings_state=os.path.join(data, "state.json"),
+            cache=os.path.join(data, "cache"),
         )
 
 

@@ -184,3 +184,8 @@ def test_optional_fields_default_and_unknown_fields_are_ignored(tmp_path):
     doc["written_by"] = "a later wizard"
     write_json(LocalFS(), p.record, doc)
     assert read_record(LocalFS(), p) == REC
+
+
+def test_paths_name_the_cache_folder(tmp_path):
+    h = str(tmp_path / "h")
+    assert WizardPaths.from_home(h).cache == os.path.join(h, "userdata", "addon_data", "plugin.program.vagval", "cache")

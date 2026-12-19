@@ -305,7 +305,9 @@ def test_an_unusable_preset_in_the_marker_gives_up_without_a_record(tmp_path):
 def test_replaces_remove_the_old_folder_case_insensitively_before_installing(tmp_path):  # Review Focus 1
     fs, paths = at(tmp_path)
     old = os.path.join(paths.home, "addons", "plugin.video.AliveGR")
-    os.makedirs(old); open(os.path.join(old, "addon.xml"), "wb").write(b'<addon id="plugin.video.AliveGR" version="1"/>')
+    os.makedirs(old)
+    with open(os.path.join(old, "addon.xml"), "wb") as fh:
+        fh.write(b'<addon id="plugin.video.AliveGR" version="1"/>')
     ops = FakePresetOps(present={"repository.vagval", "plugin.video.AliveGR"}, installable={"plugin.video.alivegr"})
     write_preset_marker(fs, paths, marker_for({"addon:plugin.video.alivegr"}))
     run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
@@ -530,3 +532,66 @@ def test_retry_parts_maps_failures():
 
 def test_retry_parts_of_nothing_and_of_giving_up_is_nothing():
     assert retry_parts([], p) == [] and retry_parts(["gave_up", "repository"], p) == []
+
+
+
+def test_replaces_never_remove_the_wizard_or_what_it_needs(tmp_path):
+    fs, paths = at(tmp_path)
+    wizard = put_addon(paths, "plugin.program.vagval", "plugin.program.vagval")
+    in_the_way = put_addon(paths, "repository.vagval", "plugin.video.AliveGR")  # a protected folder name
+    local = preset_from_dict(preset_dict(addons=[
+        {"id": "plugin.video.alivegr", "category": "live", "replaces": ["plugin.program.VagVal", "plugin.video.AliveGR"]},
+    ]))  # fmt: skip
+    write_preset_marker(fs, paths, PresetMarker(local.id, local.name, local.version, "on_top",
+                                                ["addon:plugin.video.alivegr"],
+                                                preset_to_dict(select_parts(local, {"addon:plugin.video.alivegr"}))))
+    ops = FakePresetOps(present={"repository.vagval"}, installable={"plugin.video.alivegr"})
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert os.path.exists(os.path.join(wizard, "addon.xml")) and os.path.exists(os.path.join(in_the_way, "addon.xml"))
+    assert ops.enabled_calls == [] and r.status == "ready"
+
+
+def test_a_smart_setup_keeps_the_logins_of_a_ticked_addon_that_did_not_install(tmp_path):
+    fs, paths = at(tmp_path)
+    local = preset_from_dict(preset_dict(addons=[
+        {"id": "plugin.video.seren", "category": "movies", "name": "Seren"},
+        {"id": "script.trakt", "category": "tools", "name": "Trakt"},
+    ], addon_layouts={}))  # fmt: skip
+    ticked = {"addon:plugin.video.seren", "addon:script.trakt"}
+    write_json(fs, preset_logins(paths), {"plugin.video.seren": {"trakt.auth": "T"}, "script.trakt": {"user": "u"},
+                                          "plugin.video.realdebrid": {"access_token": "A"}})  # not in the preset
+    write_preset_marker(fs, paths, PresetMarker(local.id, local.name, local.version, "smart",
+                                                [k for k in part_keys(local) if k in ticked],
+                                                preset_to_dict(select_parts(local, ticked))))  # fmt: skip
+    ops = FakePresetOps(present={"repository.vagval"}, installable={"script.trakt"})  # Seren's install times out
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert r.failures == ["install:plugin.video.seren"]
+    assert ops.addon_settings == {("script.trakt", "user"): "u"}
+    assert read_json(fs, paths.pending_logins) == {"plugin.video.seren": {"trakt.auth": "T"}}  # for the retry
+    assert not os.path.exists(preset_logins(paths))
+
+
+def test_a_record_merge_keeps_an_earlier_failure_of_the_same_preset(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE - {"plugin.video.umbrella"})
+    write_preset_marker(fs, paths, marker_for(ALL))
+    run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())  # Umbrella fails
+    write_preset_marker(fs, paths, marker_for({"subtitles"}))
+    r = run_preset_setup(fs, paths, FakePresetOps(), KM, RecordingUI(), Clock())  # On top, Subtitles only
+    assert r.retry == [] and r.status == "ready"
+    assert read_record(fs, paths).failed_parts == ["addon:plugin.video.umbrella", "layout:plugin.video.umbrella"]
+    write_preset_marker(fs, paths, marker_for({"addon:plugin.video.umbrella", "layout:plugin.video.umbrella"}))
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE)
+    run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())  # the retry works
+    assert read_record(fs, paths).failed_parts == []
+
+
+def test_a_record_merge_keeps_parts_failed_earlier_beside_this_runs_failures_in_part_order(tmp_path):
+    fs, paths = at(tmp_path)
+    write_record(fs, paths, InstallRecord("confluence-gr", "Confluence GR", "1.0.0", "21.0.0", "21.89.99", [],
+                                          "2026-10-01 09:00:00", complete=True, parts=["skin", "kodi_settings"],
+                                          failed_parts=["kodi_settings"]))  # fmt: skip
+    ops = FakePresetOps(rejected_settings={"subtitles.fontsize"})
+    write_preset_marker(fs, paths, marker_for({"subtitles"}))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert r.retry == ["subtitles"] and read_record(fs, paths).failed_parts == ["subtitles", "kodi_settings"]

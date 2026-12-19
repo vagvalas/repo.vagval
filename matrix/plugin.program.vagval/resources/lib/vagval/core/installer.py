@@ -58,6 +58,7 @@ from .package import PackageError, PackageMeta, build_package, estimate_size
 from .presets import Preset, part_keys, preset_to_dict, select_parts
 from .record import (  # FULL_RESET_ID is record's, also read as installer.FULL_RESET_ID: never a second one
     FULL_RESET_ID,
+    LOGIN_ATTEMPTS,
     PRESET_LOGINS,
     Applying,
     InstallRecord,
@@ -490,12 +491,15 @@ def hand_preset_logins_to_retry(fs: FS, paths: WizardPaths) -> None:
     """The logins a smart reset saved for its Phase B (keep/PRESET_LOGINS) move into keep/pending_logins.json (theirs
     win), where first start's login retry puts them back, instead of staying orphaned: On top and a restore do this to
     a waiting smart reset, Phase B to what it could not restore or when it gives up. Nothing to do when there are none.
-    Raises OSError when they cannot be moved."""
+    Handing any over starts the login retry's count again (keep/LOGIN_ATTEMPTS, removed quietly), so they get every
+    try, as first start does for a new marker. Raises OSError when they cannot be moved."""
     if not fs.exists(_preset_logins(paths)):
         return
     preset = read_json(fs, _preset_logins(paths))
     write_json(fs, paths.pending_logins, _merge_logins(read_json(fs, paths.pending_logins), preset))
     _forget(fs, [_preset_logins(paths)])
+    if _merge_logins(preset):
+        _quietly(lambda: fs.delete(os.path.join(paths.keep, LOGIN_ATTEMPTS)))
 
 
 def _smart_reset_state(paths: WizardPaths) -> List[str]:

@@ -622,3 +622,28 @@ def test_restore_runs_while_a_change_is_unfinished(tmp_path):
     write_applying(env.fs, env.paths, Applying("main", "2.0.0", b, "2026-10-20 09:00:00"))
     out = restore_backup(env, b)
     assert out.ok and read_applying(env.fs, env.paths) is None and not os.path.exists(env.paths.applying)
+
+
+
+def login_attempts(env):
+    return os.path.join(env.paths.keep, "login_attempts.json")
+
+
+def test_logins_handed_to_the_login_retry_get_all_its_tries(tmp_path):
+    env = env_for(tmp_path)
+    write_json(env.fs, login_attempts(env), {"attempts": 2})  # an older batch has had two tries
+    saved_logins(env, pending={"script.trakt": {"user": "u"}}, preset={"plugin.video.seren": {"trakt.auth": "S"}})
+    installer.hand_preset_logins_to_retry(env.fs, env.paths)
+    assert read_json(env.fs, env.paths.pending_logins) == {
+        "script.trakt": {"user": "u"}, "plugin.video.seren": {"trakt.auth": "S"}}
+    assert not os.path.exists(login_attempts(env))
+
+
+def test_nothing_handed_to_the_login_retry_leaves_its_count(tmp_path):
+    env = env_for(tmp_path)
+    write_json(env.fs, login_attempts(env), {"attempts": 2})
+    installer.hand_preset_logins_to_retry(env.fs, env.paths)  # no saved preset logins
+    assert read_json(env.fs, login_attempts(env)) == {"attempts": 2}
+    saved_logins(env, preset={})
+    installer.hand_preset_logins_to_retry(env.fs, env.paths)  # an empty file: nothing to hand over
+    assert read_json(env.fs, login_attempts(env)) == {"attempts": 2}

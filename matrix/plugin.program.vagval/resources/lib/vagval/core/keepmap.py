@@ -502,11 +502,21 @@ def _listed(addon_id: str, km: KeepMap) -> Set[str]:
     return set(entry.settings) if entry is not None else set()
 
 
+def _looks_like_a_login(setting_id: str, value: str) -> bool:
+    """True when the id names some kind of login and the value is not true/false or a number (blank counts)."""
+    return bool(_SUSPECT_SETTING_ID.search(setting_id)) and not _NOT_A_LOGIN_VALUE.match(value.strip())
+
+
 def without_logins(addon_id: str, values: PresetValues, km: KeepMap) -> Dict[str, Union[str, bool]]:
-    """values without the text values of the setting ids the keepmap lists as that addon's logins: what a preset
-    may write into the addon's settings (a layout never overwrites a login)."""
+    """values without what could be a login of that addon: what a preset may write into the addon's settings (a
+    layout never overwrites or blanks a login). Skipped: every setting id the keepmap lists for the addon, and every
+    id that names some kind of login (as credential_problems sees it) unless its value is true/false or a number,
+    blank values included. A true/false (bool) value is never a login and always stays."""
     listed = _listed(addon_id, km)
-    return {k: v for k, v in values.items() if isinstance(v, bool) or k not in listed}
+    return {
+        k: v for k, v in values.items()
+        if isinstance(v, bool) or (k not in listed and not _looks_like_a_login(k, v))
+    }  # fmt: skip
 
 
 def credential_problems(addon_id: str, values: PresetValues, km: KeepMap) -> List[str]:
@@ -519,8 +529,6 @@ def credential_problems(addon_id: str, values: PresetValues, km: KeepMap) -> Lis
     for setting_id, value in values.items():
         if isinstance(value, bool) or not value.strip():
             continue
-        if setting_id in listed or (
-            _SUSPECT_SETTING_ID.search(setting_id) and not _NOT_A_LOGIN_VALUE.match(value.strip())
-        ):
+        if setting_id in listed or _looks_like_a_login(setting_id, value):
             found.append("%s:%s" % (addon_id, setting_id))
     return sorted(found)

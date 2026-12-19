@@ -669,8 +669,11 @@ def test_without_logins_drops_keepmap_ids():
     assert without_logins("plugin.video.seren", {"trakt.auth": "T", "general.playstyle": "1"}, KM) == {"general.playstyle": "1"}
 
 
-def test_without_logins_keeps_everything_of_an_addon_the_keepmap_does_not_list():
-    assert without_logins("plugin.video.umbrella", {"trakt.token": "abc"}, KM) == {"trakt.token": "abc"}
+def test_without_logins_drops_what_looks_like_a_login_although_the_keepmap_does_not_list_it():
+    values = {"realdebrid.token": "", "trakt.token": "abc", "autorefresh": True, "auth.enabled": "true",
+              "trakt.refresh_interval": "5", "sources.timeout": "30"}  # fmt: skip
+    assert without_logins("plugin.video.umbrella", values, KM) == {
+        "autorefresh": True, "auth.enabled": "true", "trakt.refresh_interval": "5", "sources.timeout": "30"}
 
 
 def test_credential_problems_lists_keepmap_and_suspect_settings():

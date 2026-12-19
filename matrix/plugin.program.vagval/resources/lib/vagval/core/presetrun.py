@@ -11,8 +11,9 @@ it needs no catalog. Its steps, in order (each runs only when the preset has som
 4. "settings:language", "settings:subtitles", "settings:kodi": the Kodi settings of those parts, by JSON-RPC.
 5. "skin": switch to the skin, then its skin settings.
 6. "settings:look": the lookandfeel.* Kodi settings, after the switch, since Kodi checks them against the skin.
-7. "layout:<addon>": the addon's settings, never one the keepmap lists as a login.
-8. "logins" (smart reset only): the logins Phase A saved, put back through Kodi.
+7. "layout:<addon>": the addon's settings, never one that is or looks like a login (keepmap.without_logins).
+8. "logins" (smart reset only): the logins Phase A saved, put back through Kodi (an addon of the preset that did not
+   install keeps them waiting for a retry).
 Each finished step is added to the marker's done list, with the failures it had, before the next one starts: a Kodi
 killed mid-way resumes at the next start with the first step not done. The attempt is counted before any work and
 the setup given up after firstrun.MAX_ATTEMPTS. A step never stops the run for something that failed: that is
@@ -60,6 +61,7 @@ from .record import (
     write_preset_marker,
     write_record,
 )
+from .rules import PROTECTED_ADDONS
 from .rules import addon_id as addon_xml_id
 
 REPOSITORY_ID = "repository.vagval"
@@ -147,6 +149,7 @@ def ensure_repository(ops: PresetOps) -> bool:
 
 GAVE_UP = "gave_up"  # the one failure of a setup that was given up
 _LOOK_PREFIX = "lookandfeel."
+_PROTECTED = frozenset(addon.lower() for addon in PROTECTED_ADDONS)  # a preset never replaces these
 _LANGUAGE_KEY = "locale.language"
 # The order of the part kinds in presets.part_keys: what a merged record's parts are sorted by.
 _PART_RANK = {PART_SKIN: 1, PART_LANGUAGE: 2, PART_SUBTITLES: 3, PART_KODI: 4}
@@ -170,7 +173,7 @@ class SetupResult:
     installed: List[str]  # the ids of install_order whose install step finished without a failure, in that order
     failures: List[str]  # what did not work, in the order it happened (see run_preset_setup)
     login_hints: List[Tuple[str, str]]  # (addon name, its login_hint) for each installed addon that has one
-    retry: List[str]  # the part keys a retry would run again (retry_parts); the record's failed_parts
+    retry: List[str]  # this run's part keys a retry would run again (retry_parts); see _write_record
     labels: Dict[str, str]  # addon id -> the preset's name for it (the id when it has none), for messages
     notes: List[str] = field(default_factory=list)  # things done another way, for the log only
 
@@ -298,7 +301,8 @@ class _PhaseB:
             steps.append(("repository", "repository", REPOSITORY_ID, self._repository))
         for addon in preset.addons:
             for old in addon.replaces:
-                steps.append(("replace:" + old, "replace", old, self._replacer(old)))
+                if old.lower() not in _PROTECTED:
+                    steps.append(("replace:" + old, "replace", old, self._replacer(old)))
         for addon_id in order:
             steps.append(("install:" + addon_id, "install", self.labels[addon_id], self._installer(addon_id)))
         language = sorted(preset.language.items(), key=lambda item: item[0] != _LANGUAGE_KEY)
@@ -336,14 +340,17 @@ class _PhaseB:
     def _replacer(self, old: str) -> Callable[[List[str]], bool]:
         def run(failures: List[str]) -> bool:
             """Remove every addons/ folder whose addon.xml id is old, ignoring case, but never one whose id is
-            exactly an addon of the preset (plugin.video.alivegr replacing plugin.video.AliveGR)."""
+            exactly an addon of the preset (plugin.video.alivegr replacing plugin.video.AliveGR), nor the wizard,
+            its repository or certifi (rules.PROTECTED_ADDONS, by folder name or id)."""
             addons = os.path.join(self.paths.home, "addons")
             ours = {addon.id for addon in self.preset.addons}
             removed = False
             for folder in self.fs.listdir(addons)[0]:
+                if folder.lower() in _PROTECTED:
+                    continue
                 path = os.path.join(addons, folder)
                 ident = _addon_id_in(self.fs, path)
-                if ident is None or ident.lower() != old.lower() or ident in ours:
+                if ident is None or ident.lower() != old.lower() or ident in ours or ident.lower() in _PROTECTED:
                     continue
                 self.ops.set_enabled(ident, False)
                 if self.fs.rmtree(path) and not failures:  # files stayed
@@ -413,12 +420,18 @@ class _PhaseB:
         return run
 
     def _logins(self, failures: List[str]) -> bool:
-        """The logins Phase A saved (keep/PRESET_LOGINS; missing or damaged: none) go back through Kodi; what still
-        waits goes to the login retry (keep/pending_logins.json), and the saved file is removed."""
+        """The logins Phase A saved (keep/PRESET_LOGINS; missing or damaged: none) go back through Kodi. Those of an
+        addon of the preset that is still not installed (its install failed) and what still waits go to the login
+        retry (keep/pending_logins.json), so a later retry of the addon finds them; the logins of an addon that is
+        neither installed nor in the preset are dropped (the automatic backup has them). The saved file is removed."""
         fs, paths = self.fs, self.paths
         path = os.path.join(paths.keep, PRESET_LOGINS)
-        saved = read_json(fs, path)
-        waiting = restore_logins_live(self.ops, fs, paths.home, saved, self.km) if saved else {}
+        saved = read_json(fs, path) or {}
+        ours = set(install_order(self.preset))
+        missing = {k: v for k, v in saved.items() if k in ours and not self.ops.has_addon(k)}
+        rest = {k: v for k, v in saved.items() if k not in missing}
+        waiting = restore_logins_live(self.ops, fs, paths.home, rest, self.km) if rest else {}
+        waiting.update(missing)
         if waiting:
             write_json(fs, path, waiting)
             hand_preset_logins_to_retry(fs, paths)
@@ -460,8 +473,9 @@ class _PhaseB:
 
 def _write_record(fs: FS, paths: WizardPaths, preset: Preset, marker: PresetMarker, installed: List[str],
                   failed_parts: List[str], now: Callable[[], str]) -> None:  # fmt: skip
-    """The install record of this setup, merged with the existing one when that is of the same preset (its parts and
-    addons stay, the newer ones added)."""
+    """The install record of this setup, merged with the existing one when that is of the same preset: its parts and
+    addons stay, the newer ones added, and its failed parts stay unless this setup ran them again (failed_parts is
+    then the older failed parts not in marker.parts plus failed_parts, in part order)."""
     record = InstallRecord(
         build_id=preset.id, name=preset.name, version=preset.version, kodi_min=preset.kodi_min,
         kodi_max=preset.kodi_max, addons=list(installed), installed_at=now(), complete=True,
@@ -471,6 +485,8 @@ def _write_record(fs: FS, paths: WizardPaths, preset: Preset, marker: PresetMark
     if older is not None and older.build_id == record.build_id:
         record.parts = _merged_parts(older.parts, record.parts)
         record.addons = list(dict.fromkeys(older.addons + record.addons))
+        still_failed = [key for key in older.failed_parts if key not in marker.parts]
+        record.failed_parts = _merged_parts(still_failed, record.failed_parts)
     write_record(fs, paths, record)
 
 
@@ -504,8 +520,8 @@ def run_preset_setup(
     when the marker's preset does not parse, the setup is given up: status "gave_up", failures ["gave_up"] (see
     _give_up, _unusable). Kodi shutting down gives "aborted": the marker stays with the steps done so far, nothing is
     recorded. Otherwise every step runs; the install record is written (InstallRecord: the preset, complete, its
-    parts and the installed addons merged into an existing record of the same preset, failed_parts = retry), the
-    marker removed, and the status is "partial" when anything failed, else "ready".
+    parts, the installed addons and failed_parts = retry, merged into an existing record of the same preset as
+    _write_record says), the marker removed, and the status is "partial" when anything failed, else "ready".
 
     Failures: "repository"; "replace:<old id>" (files of the old addon stayed); "install:<id>";
     "setting:<language|subtitles|kodi_settings>:<setting id>" (Kodi refused it); "skin:<skin id>" (the switch did not

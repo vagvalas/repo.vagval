@@ -28,6 +28,7 @@ PRESET_LOGINS = "preset_logins.json"  # in paths.keep: the logins a smart reset 
 FULL_RESET_ID = "full-reset"  # the build_id of a FULL reset's applying.json
 FULL_RESET_DONE = "full_reset_done.json"  # in paths.data: a finished FULL reset's token, {"started_at": ...}
 GAVE_UP_FILE = "gave_up.json"  # in paths.data: the pending marker first start gave up on, for retry_setup
+LOGIN_ATTEMPTS = "login_attempts.json"  # in paths.keep, next to pending_logins.json: {"attempts": starts tried}
 
 
 @dataclass(frozen=True)

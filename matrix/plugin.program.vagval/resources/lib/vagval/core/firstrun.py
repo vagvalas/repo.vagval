@@ -36,6 +36,7 @@ from .keepmap import KeepMap, restore_logins
 from .record import (
     FULL_RESET_ID,
     GAVE_UP_FILE,  # noqa: F401  (record's; still read from here as firstrun.GAVE_UP_FILE)
+    LOGIN_ATTEMPTS,  # record's (installer resets it too); still read from here as firstrun.LOGIN_ATTEMPTS
     Applying,
     InstallRecord,
     Pending,
@@ -57,7 +58,6 @@ from .record import (
 
 MAX_ATTEMPTS = 3
 INSTALL_TIMEOUT_S = 120  # how long one binary addon may take to install
-LOGIN_ATTEMPTS = "login_attempts.json"  # in paths.keep, next to pending_logins.json: {"attempts": starts tried}
 BUILT_IN_PLATFORMS = ("tvos", "ios")  # binary addons are part of the Kodi app; nothing can be installed
 WIZARD_TITLE = "VAGVAL Wizard"  # the summary title when no build is ready (gave up, interrupted apply)
 

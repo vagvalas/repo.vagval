@@ -358,7 +358,8 @@ def test_changes_report_versions_and_removals_sorted(tmp_path):
     assert report.changed_dirs == ["umbrella-omega-omega", "umbrella-omega-piers"]
 
 
-def test_unparsable_last_good_of_failed_source_is_left_alone(tmp_path):
+def test_unparsable_last_good_of_failed_source_is_replaced_with_empty_index(tmp_path):
+    # Final review I4 (inverted): a broken file would fail Kodi's whole-repository refresh.
     cfg, _, root, hub = env(tmp_path)
     os.makedirs(os.path.join(hub, UMB_DIR))
     with open(index_path(hub, UMB_DIR), "wb") as f:
@@ -366,11 +367,15 @@ def test_unparsable_last_good_of_failed_source_is_left_alone(tmp_path):
     net = make_net()
     del net.pages[UMB_INFO]
     report = run_update(cfg, hub, root, net)
-    assert read_bytes(index_path(hub, UMB_DIR)) == b"<addons><addon"
-    assert not os.path.exists(index_path(hub, UMB_DIR) + ".md5")
+    data = read_bytes(index_path(hub, UMB_DIR))
+    assert data == render_index([])
+    assert read_bytes(index_path(hub, UMB_DIR) + ".md5") == \
+        hashlib.md5(data).hexdigest().encode("ascii")
     assert report.failed_sources == ["umbrella"]
     assert any(p.startswith(UMB_DIR + ": last index unreadable") for p in report.problems)
-    assert report.changed_dirs == []
+    assert UMB_DIR + ": unreadable index replaced with an empty one" in report.problems
+    assert report.changed_dirs == [UMB_DIR]
+    assert report.changes == []
 
 
 def test_unparsable_last_good_of_healthy_source_is_replaced(tmp_path):
@@ -810,3 +815,57 @@ def test_dependency_in_a_failed_sources_kept_index_counts_as_available(tmp_path)
     assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
     assert versions(hub, UMB_DIR) == {UMB: "6.8.03"}
     assert not any("dropped" in p for p in report.problems)
+
+
+# I4: a failed source repairs broken files, never readable content
+
+def test_failed_source_repairs_stale_md5_and_keeps_index_bytes(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net())
+    before = read_bytes(index_path(hub, UMB_DIR))
+    with open(index_path(hub, UMB_DIR) + ".md5", "w") as f:
+        f.write("0" * 32)
+    net = make_net(feed=((UMB, "6.8.05"),))
+    del net.pages[UMB_INFO]
+    report = run_update(cfg, hub, root, net)
+    assert read_bytes(index_path(hub, UMB_DIR)) == before
+    assert read_bytes(index_path(hub, UMB_DIR) + ".md5") == \
+        hashlib.md5(before).hexdigest().encode("ascii")
+    assert report.failed_sources == ["umbrella"]
+    assert report.changed_dirs == [UMB_DIR]
+    assert report.changes == []
+
+
+def test_failed_source_writes_missing_md5_of_readable_index(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    os.makedirs(os.path.join(hub, UMB_DIR))
+    hand = index_xml(addon_xml(UMB, "6.8.01"))  # readable, not in canonical form
+    with open(index_path(hub, UMB_DIR), "wb") as f:
+        f.write(hand)
+    net = make_net()
+    del net.pages[UMB_INFO]
+    report = run_update(cfg, hub, root, net)
+    assert read_bytes(index_path(hub, UMB_DIR)) == hand
+    assert read_bytes(index_path(hub, UMB_DIR) + ".md5") == \
+        hashlib.md5(hand).hexdigest().encode("ascii")
+    assert report.changed_dirs == [UMB_DIR]
+    assert report.changes == []
+
+
+def test_failing_source_files_stay_identical_while_others_are_rewritten(tmp_path):
+    cfg, _, root, hub = env(tmp_path, sources=(UMBRELLA, TIKIPETER))
+    run_update(cfg, hub, root, make_net(fen="4.0.50"))
+    umb = [index_path(hub, UMB_DIR), index_path(hub, UMB_DIR) + ".md5"]
+    for p in umb:
+        os.utime(p, ns=(1000000000, 1000000000))
+    before = [(read_bytes(p), os.stat(p).st_mtime_ns) for p in umb]
+    fen_before = read_bytes(index_path(hub, FEN_DIR))
+    net = make_net(feed=((UMB, "6.8.05"),), fen="4.0.51")
+    net.pages[UMB_INFO] = b"<html>502</html>"
+    report = run_update(cfg, hub, root, net)
+    assert report.failed_sources == ["umbrella"]
+    assert [(read_bytes(p), os.stat(p).st_mtime_ns) for p in umb] == before
+    assert read_bytes(index_path(hub, FEN_DIR)) != fen_before
+    assert versions(hub, FEN_DIR) == {FEN: "4.0.51"}
+    assert report.changed_dirs == [FEN_DIR]
+    assert report.changes == ["plugin.video.fen 4.0.50 → 4.0.51"]

@@ -194,6 +194,26 @@ def _consistent(kept: Dict[str, List[AddonEntry]], fixed: Dict[str, List[AddonEn
     return kept
 
 
+def _failed_source_files(hub_root: str, mine: List[HubDir],
+                         last_good: Dict[str, Optional[Entries]], unreadable: Set[str],
+                         problems: List[str]) -> List[Tuple[HubDir, List[AddonEntry], bytes]]:
+    """What a failed source writes. A readable index is written back byte for byte, so
+    write_index only repairs a missing or stale md5. A missing or unreadable index becomes
+    the empty one: Kodi refreshes the whole repository addon at once, so every hub dir
+    needs a valid index and md5."""
+    out = []  # type: List[Tuple[HubDir, List[AddonEntry], bytes]]
+    for d in mine:
+        entries = last_good[d.name]
+        if d.name in unreadable:
+            problems.append("%s: unreadable index replaced with an empty one" % d.name)
+        elif entries is not None:
+            with open(os.path.join(hub_root, d.name, "addons.xml"), "rb") as f:
+                out.append((d, list(entries.values()), f.read()))
+            continue
+        out.append((d, [], render_index([])))
+    return out
+
+
 def _changes(old: Entries, new: List[AddonEntry]) -> Set[str]:
     now = {e.addon_id: e.version for e in new}
     out = set()  # type: Set[str]
@@ -229,12 +249,14 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
 
     # Last good index per hub dir: None = no file yet; unreadable files count as {}.
     last_good = {}  # type: Dict[str, Optional[Entries]]
+    unreadable = set()  # type: Set[str]
     for d in dirs:
         try:
             last_good[d.name] = read_index(hub_root, d.name)
         except FeedError as e:
             problems.append("%s: last index unreadable (%s)" % (d.name, e))
             last_good[d.name] = {}
+            unreadable.add(d.name)
     last = {name: entries or {} for name, entries in last_good.items()}
 
     failed = []  # type: List[str]
@@ -294,10 +316,7 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
                 problems.append("%s: invalid index for %s (%s); kept the old indexes"
                                 % (source.name, d.name, e))
         if source.name in failed:
-            # Never replace an existing index because of a failure, but make sure every
-            # hub dir has one: a missing index would fail Kodi's whole-repository refresh.
-            rendered = [(d, [], render_index([])) for d in mine
-                        if last_good[d.name] is None]
+            rendered = _failed_source_files(hub_root, mine, last_good, unreadable, problems)
         for d, entries, data in rendered:
             if write_index(hub_root, d.name, data):
                 report.changed_dirs.append(d.name)

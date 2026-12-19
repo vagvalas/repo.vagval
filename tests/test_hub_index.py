@@ -63,3 +63,41 @@ def test_read_index_roundtrip(tmp_path):
     data = render_index(parse_index(index_xml(addon_xml("a", "1"))).values())
     write_index(str(tmp_path), "d", data)
     assert list(read_index(str(tmp_path), "d")) == ["a"]
+
+
+def test_render_parse_render_stable_with_path():
+    e = parse_index(index_xml(addon_xml("a", "1")))
+    e["a"].path = "a-1.zip"
+    out1 = render_index(e.values())
+    back = parse_index(out1)
+    assert back["a"].path == "a-1.zip"
+    out2 = render_index(back.values())
+    assert out1 == out2 and out2.count(b"<path>") == 1
+
+
+def test_write_read_render_stable_with_path(tmp_path):
+    e = parse_index(index_xml(addon_xml("a", "1")))
+    e["a"].path = "a-1.zip"
+    out1 = render_index(e.values())
+    write_index(str(tmp_path), "d", out1)
+    back = read_index(str(tmp_path), "d")
+    assert back["a"].path == "a-1.zip"
+    assert render_index(back.values()) == out1
+
+
+def test_write_index_heals_missing_or_stale_md5(tmp_path):
+    write_index(str(tmp_path), "d", b"<addons/>\n")
+    md5 = tmp_path / "d" / "addons.xml.md5"
+    md5.unlink()
+    assert write_index(str(tmp_path), "d", b"<addons/>\n") is True
+    assert md5.read_text() == hashlib.md5(b"<addons/>\n").hexdigest()
+    md5.write_text("deadbeef")
+    assert write_index(str(tmp_path), "d", b"<addons/>\n") is True
+    assert md5.read_text() == hashlib.md5(b"<addons/>\n").hexdigest()
+    assert write_index(str(tmp_path), "d", b"<addons/>\n") is False
+
+
+def test_render_index_empty():
+    out = render_index([])
+    assert out == b'<?xml version="1.0" encoding="UTF-8"?>\n<addons>\n</addons>\n'
+    validate_index(out)

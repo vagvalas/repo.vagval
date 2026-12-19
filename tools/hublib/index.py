@@ -60,15 +60,24 @@ def md5_hex(data: bytes) -> str:
 def write_index(hub_root: str, dir_name: str, data: bytes) -> bool:
     d = os.path.join(hub_root, dir_name)
     path = os.path.join(d, "addons.xml")
+    md5_path = path + ".md5"
+    digest = md5_hex(data)
+    xml_same = False
     if os.path.exists(path):
         with open(path, "rb") as f:
-            if f.read() == data:
-                return False
+            xml_same = f.read() == data
+    md5_same = False
+    if os.path.exists(md5_path):
+        with open(md5_path, "r", encoding="ascii", errors="replace") as f:
+            md5_same = f.read().strip() == digest
+    if xml_same and md5_same:
+        return False
     os.makedirs(d, exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(data)
-    with open(path + ".md5", "w", encoding="ascii") as f:
-        f.write(md5_hex(data))
+    if not xml_same:
+        with open(path, "wb") as f:
+            f.write(data)
+    with open(md5_path, "w", encoding="ascii") as f:
+        f.write(digest)
     return True
 
 

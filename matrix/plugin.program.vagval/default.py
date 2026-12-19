@@ -16,10 +16,10 @@ addon = xbmcaddon.Addon()
 addonname = addon.getAddonInfo('name')
 addon_handle = int(sys.argv[1])
 
-# Define the list of builds with their URLs
+# No builds are offered any more; a new wizard is on the way. Info lines only (url None).
 builds = [
-    {"name": "Main clean build for 21.x:", "url": None},  # Info line (dummy entry)
-    {"name": "Build21.x", "url": "https://github.com/vagvalas/repo.vagval/releases/download/RELEASE/Build_21.x.zip"}
+    {"name": "No builds available right now.", "url": None},
+    {"name": "A new VagVal wizard is coming soon.", "url": None},
 ]
 
 # Define the download path (use xbmcvfs.translatePath for Kodi 19+)
@@ -188,6 +188,9 @@ def extract_zip(zip_path):
 
 def install_build(url, build_name):
     zip_path = download_build(url, build_name)
+    if not zip_path:
+        # Download failed: leave the user's Kodi untouched.
+        return
     delete_existing_folders()
     extract_zip(zip_path)
     delete_build_zip(build_name)

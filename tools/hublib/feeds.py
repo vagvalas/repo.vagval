@@ -19,6 +19,8 @@ from .kodiversion import compare
 
 USER_AGENT = "repo.vagval-hub"
 TIMEOUT = 30
+# Versions end up in zip URLs, indexes and version comparisons; anything else is refused.
+_VERSION_RE = re.compile(r"[0-9A-Za-z.+~:_-]{1,64}")
 
 
 class FeedError(Exception):
@@ -46,6 +48,8 @@ def _entry_from_element(el: ET.Element) -> AddonEntry:
     version = el.get("version")
     if not addon_id or not version:
         raise FeedError("addon element without id/version")
+    if not _VERSION_RE.fullmatch(version):
+        raise FeedError("%s: unusable version %r" % (addon_id, version[:80]))
     requires = []
     for imp in el.findall("./requires/import"):
         rid = imp.get("addon")

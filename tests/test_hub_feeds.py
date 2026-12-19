@@ -64,3 +64,16 @@ def test_net_fetch_wraps_http_client_errors():
         Boom().fetch("https://example.invalid/a")
     with pytest.raises(FeedError):
         Net().fetch("https://example.invalid/a b")
+
+
+@pytest.mark.parametrize("version", ["", "1." + "0" * 63, "1.0 beta", "1.0/../x", "1.\u00b2"])
+def test_parse_index_rejects_bad_versions(version):
+    data = index_xml('<addon id="a.b" version="{}"/>'.format(version).encode("utf-8"))
+    with pytest.raises(FeedError):
+        parse_index(data)
+
+
+def test_parse_index_accepts_version_characters():
+    v = "1:2.0.3+matrix.1~beta_2-rc" + "0" * 38
+    assert len(v) == 64
+    assert parse_index(index_xml(addon_xml("a.b", v)))["a.b"].version == v

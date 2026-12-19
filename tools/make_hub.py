@@ -213,11 +213,16 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
     feeds = {}  # type: Dict[str, Entries]
     for source in config.sources:
         mine = [d for d in dirs if d.source == source.name]
+        why = None  # type: Optional[str]
         try:
             feeds.update(_source_feeds(source, mine, last, net))
         except FeedError as e:
+            why = str(e)
+        except Exception as e:  # one odd feed must never stall all sources
+            why = "unexpected %s: %s" % (type(e).__name__, e)
+        if why is not None:
             failed.append(source.name)
-            problems.append("%s: source failed: %s" % (source.name, e))
+            problems.append("%s: source failed: %s" % (source.name, why))
             for d in mine:
                 feeds[d.name] = last[d.name]
 

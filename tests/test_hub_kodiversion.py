@@ -23,3 +23,11 @@ def test_overlap():
     assert overlap(None, None, "20.90.0", "21.89.99") == ("20.90.0", "21.89.99")
     assert overlap("20.9.1", None, "19.90.0", "20.89.99") == ("20.9.1", "20.89.99")
     assert overlap("21.90.901", None, "21.90.0", None) == ("21.90.901", None)
+
+
+def test_only_ascii_digits_are_digits():
+    # "²" passes str.isdigit() but int() rejects it; "٣" (Arabic-Indic three) int()s to 3.
+    assert compare("1.\u00b2", "1.0") == compare("1.a", "1.0")
+    assert compare("1.\u0663", "1.3") != 0
+    assert compare("\u00b2:1.0", "1.0") != 0  # not an epoch
+    assert at_least("1.\u00b2", "1.0")

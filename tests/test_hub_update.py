@@ -646,3 +646,22 @@ def test_release_base_url_gets_trailing_slash(tmp_path):
     _, dirs = repo_dirs(out.read_bytes())
     assert dirs[0].findtext("info") == LOCAL + "repo/zips/addons.xml"
     assert dirs[3].findtext("info").startswith(LOCAL + "hub/")
+
+
+# ---------------------------------------------------------------- final review fix wave
+
+def test_unexpected_exception_in_one_source_fails_only_that_source(tmp_path):
+    cfg, _, root, hub = env(tmp_path, sources=(UMBRELLA, TIKIPETER))
+
+    class Odd(FakeNet):
+        def fetch(self, url):
+            if url == UMB_INFO:
+                raise RuntimeError("odd feed")
+            return FakeNet.fetch(self, url)
+
+    base = make_net(fen="4.0.50")
+    report = run_update(cfg, hub, root, Odd(base.pages, base.ok_urls, base.folders))
+    assert report.failed_sources == ["umbrella"]
+    assert "umbrella: source failed: unexpected RuntimeError: odd feed" in report.problems
+    assert versions(hub, FEN_DIR) == {FEN: "4.0.50"}
+    assert read_bytes(index_path(hub, UMB_DIR)) == render_index([])

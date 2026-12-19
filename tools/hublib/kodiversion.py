@@ -2,6 +2,12 @@
 from typing import Optional, Tuple
 
 
+def _digit(c: str) -> bool:
+    # Only ASCII 0-9: str.isdigit() also accepts "²" (which int() rejects) and other
+    # scripts' digits (which int() reads as numbers).
+    return "0" <= c <= "9"
+
+
 def _order(c: str) -> int:
     # '~' sorts below end-of-string; letters below other characters.
     if c == "~":
@@ -16,21 +22,21 @@ def _cmp_part(a: str, b: str) -> int:
     i = j = 0
     while i < len(a) or j < len(b):
         # non-digit run
-        while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
-            ca = _order(a[i]) if i < len(a) and not a[i].isdigit() else 0
-            cb = _order(b[j]) if j < len(b) and not b[j].isdigit() else 0
+        while (i < len(a) and not _digit(a[i])) or (j < len(b) and not _digit(b[j])):
+            ca = _order(a[i]) if i < len(a) and not _digit(a[i]) else 0
+            cb = _order(b[j]) if j < len(b) and not _digit(b[j]) else 0
             if ca != cb:
                 return -1 if ca < cb else 1
-            if i < len(a) and not a[i].isdigit():
+            if i < len(a) and not _digit(a[i]):
                 i += 1
-            if j < len(b) and not b[j].isdigit():
+            if j < len(b) and not _digit(b[j]):
                 j += 1
         # digit run
         si = i
-        while i < len(a) and a[i].isdigit():
+        while i < len(a) and _digit(a[i]):
             i += 1
         sj = j
-        while j < len(b) and b[j].isdigit():
+        while j < len(b) and _digit(b[j]):
             j += 1
         na = int(a[si:i] or "0")
         nb = int(b[sj:j] or "0")
@@ -41,7 +47,7 @@ def _cmp_part(a: str, b: str) -> int:
 
 def _strip_epoch(v: str) -> str:
     head, sep, rest = v.partition(":")
-    return rest if sep and head.isdigit() else v
+    return rest if sep and head and all(_digit(c) for c in head) else v
 
 
 def compare(a: str, b: str) -> int:

@@ -132,3 +132,14 @@ def test_resolve_failed_dep_places_nothing_of_that_pick():
     r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
     assert r.placed == {}
     assert r.problems == ["omega: dropped p1 (unresolvable dependency bad.dep)"]
+
+
+def test_resolve_reused_dep_still_version_checked():
+    s = source("s", ["p1", "p2"])
+    d = hdir("s")
+    feeds = {d.name: feed(addon_xml("p1", "1", [("lib.x", "1.0", False)]),
+                          addon_xml("p2", "1", [("lib.x", "2.0", False)]),
+                          addon_xml("lib.x", "1.5"))}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
+    assert ids(r, d.name) == ["lib.x", "p1"]
+    assert r.problems == ["omega: dropped p2 (needs lib.x >= 2.0, s has 1.5)"]

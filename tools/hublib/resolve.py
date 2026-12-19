@@ -26,7 +26,7 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
                  feeds: Dict[str, Dict[str, AddonEntry]],
                  official: Dict[str, str], own_ids: Set[str]) -> TierResult:
     result = TierResult()
-    placed_by = {}  # type: Dict[str, Tuple[str, str]]  # id -> (source, hub dir)
+    placed_by = {}  # type: Dict[str, Tuple[str, AddonEntry]]  # id -> (source, entry)
     sources = {s.name: s for s in config.sources}
 
     def refused(addon_id: str) -> str:
@@ -75,6 +75,9 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
                     raise _Drop("unresolvable dependency %s" % dep)
                 prior = placed_by.get(dep)
                 if prior is not None:
+                    if not at_least(prior[1].version, req.version):
+                        raise _Drop("needs %s >= %s, %s has %s"
+                                    % (dep, req.version, prior[0], prior[1].version))
                     if prior[0] != supplier:
                         notes.append("%s: %s offered by %s and %s; kept %s"
                                      % (tier.name, dep, prior[0], supplier, prior[0]))
@@ -109,7 +112,7 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
             for hub_dir, entry, owner in found:
                 if entry.addon_id in placed_by:
                     continue
-                placed_by[entry.addon_id] = (owner, hub_dir)
+                placed_by[entry.addon_id] = (owner, entry)
                 result.placed.setdefault(hub_dir, []).append(entry)
     for entries in result.placed.values():
         entries.sort(key=lambda e: e.addon_id)

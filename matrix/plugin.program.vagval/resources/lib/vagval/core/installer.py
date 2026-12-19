@@ -49,7 +49,7 @@ from typing import Callable, Iterable, List, Optional
 from .apply import ApplyReport, apply_restore
 from .download import Opener
 from .fs import FS
-from .keepmap import KeepMap, StoreUnreadableError, collect_logins
+from .keepmap import KeepMap, SavedLogins, StoreUnreadableError, collect_logins
 from .manifest import Manifest
 from .package import PackageError, PackageMeta, build_package, estimate_size
 from .presets import Preset, part_keys, preset_to_dict, select_parts
@@ -62,9 +62,10 @@ from .record import (  # FULL_RESET_ID is record's, also read as installer.FULL_
     PresetMarker,
     WizardPaths,
     clear_applying,
-    clear_preset_marker,
     full_reset_done_path,
+    gave_up_path,
     read_applying,
+    read_json,
     read_record,
     write_applying,
     write_json,
@@ -211,9 +212,18 @@ def _preset_logins(paths: WizardPaths) -> str:
     return os.path.join(paths.keep, PRESET_LOGINS)
 
 
-def _record_bytes(fs: FS, paths: WizardPaths) -> Optional[bytes]:
-    """install.json as it is now (None when there is none): what _roll_back puts back after restoring a backup."""
-    return fs.read_bytes(paths.record) if fs.exists(paths.record) else None
+def _bytes_or_none(fs: FS, path: str) -> Optional[bytes]:
+    """The file as it is now, None when there is none: what is put back when a change stops (install.json, for
+    _roll_back, and an older preset's marker and saved logins)."""
+    return fs.read_bytes(path) if fs.exists(path) else None
+
+
+def _put_back(fs: FS, path: str, data: Optional[bytes]) -> None:
+    """Quietly make the file what _bytes_or_none read: data again, or no file when data is None."""
+    if data is None:
+        _quietly(lambda: fs.delete(path))
+    else:
+        _quietly(lambda: fs.write_bytes(path, data))
 
 
 # ---- backups ---------------------------------------------------------------------------------------
@@ -401,11 +411,22 @@ def _backup_stamp(backup_zip: str) -> str:
     return os.path.splitext(os.path.basename(backup_zip))[0].split("-", 1)[1]
 
 
-def _drop_preset_state(env: InstallEnv) -> None:
-    """A smart reset stopped once it began writing its marker: the marker and the plain-text logins must not stay.
-    Phase B would run from them; the automatic backup holds the logins."""
-    _quietly(lambda: clear_preset_marker(env.fs, env.paths))
-    _quietly(lambda: env.fs.delete(_preset_logins(env.paths)))
+def _save_preset_logins(fs: FS, paths: WizardPaths, saved: SavedLogins) -> None:
+    """Write saved to keep/PRESET_LOGINS, merged into what an older smart reset whose Phase B has not finished left
+    there: a new value wins for the same addon and setting, and the logins only the older file holds stay (their
+    addons are gone from the home, so this collect did not find them). A damaged older file counts as none."""
+    older = read_json(fs, _preset_logins(paths)) or {}
+    merged = {addon: dict(values) for addon, values in older.items() if isinstance(values, dict)}
+    for addon, values in saved.items():
+        merged.setdefault(addon, {}).update(values)
+    write_json(fs, _preset_logins(paths), merged)
+
+
+def _put_back_preset_state(env: InstallEnv, marker: Optional[bytes], logins: Optional[bytes]) -> None:
+    """A smart reset stopped: its marker and saved logins must not stay, since Phase B would run from them (the
+    automatic backup holds the logins). The marker and logins an older preset left are put back as they were."""
+    _put_back(env.fs, env.paths.preset_marker, marker)
+    _put_back(env.fs, _preset_logins(env.paths), logins)
 
 
 def start_preset(
@@ -451,12 +472,13 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
     """Smart reset, Phase A (spec §6.4 Phase A 3, §6.4a).
 
     In order: room for the automatic backup (no_space), the backup (backup_failed), the device's logins
-    (logins_unreadable), saved to keep/PRESET_LOGINS for Phase B, then the marker (applied_at "") and applying.json
-    naming the backup (save_failed; install.json is read first, for _roll_back). Then smart_remove with the keep set
-    worked out from the installed addons and keep, and the marker is written again with applied_at = applying.json's
-    started_at, which tells first start the removal finished even when applying.json cannot be removed. Any exception
-    in that step (a marker that cannot be rewritten may be damaged, and Phase B could not run) restores the backup.
-    A failure while saving the logins removes them; every failure from the marker on removes the marker too.
+    (logins_unreadable), saved to keep/PRESET_LOGINS for Phase B (_save_preset_logins), then the marker (applied_at
+    "") and applying.json naming the backup (save_failed; install.json, an older marker and older saved logins are
+    read first). Then smart_remove with the keep set worked out from the installed addons and keep, and the marker is
+    written again with applied_at = applying.json's started_at, which tells first start the removal finished even
+    when applying.json cannot be removed. Any exception in that step (a marker that cannot be rewritten may be
+    damaged, and Phase B could not run) restores the backup. Every failure once the logins are being saved removes
+    this reset's marker and saved logins, putting back the ones an older preset left (_put_back_preset_state).
 
     ok: backup is the automatic backup, report smart_remove's; detail warns about logins whose store could not be used
     and about an applying.json that could not be removed. The caller closes Kodi; Phase B runs on the next start.
@@ -473,17 +495,18 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
     except (StoreUnreadableError, OSError) as exc:
         return InstallOutcome(False, "logins_unreadable", str(exc), backup=backup)
     try:
-        write_json(fs, _preset_logins(paths), saved)
-        record_bytes = _record_bytes(fs, paths)
-    except OSError as exc:  # an older marker stays as it was: this reset never wrote its own
-        _quietly(lambda: fs.delete(_preset_logins(paths)))
+        record_bytes = _bytes_or_none(fs, paths.record)
+        older_marker = _bytes_or_none(fs, paths.preset_marker)
+        older_logins = _bytes_or_none(fs, _preset_logins(paths))
+    except OSError as exc:
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
     try:
+        _save_preset_logins(fs, paths, saved)
         started_at = env.now()
         write_preset_marker(fs, paths, marker)
         write_applying(fs, paths, Applying(marker.preset_id, marker.version, backup, started_at))
     except OSError as exc:
-        _drop_preset_state(env)
+        _put_back_preset_state(env, older_marker, older_logins)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
 
     env.ui.progress("reset", 0)
@@ -491,7 +514,7 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
         report = smart_remove(fs, paths.home, env.temp, smart_keep(installed_addons(fs, paths.home), keep))
         write_preset_marker(fs, paths, dataclasses.replace(marker, applied_at=started_at))
     except Exception as exc:
-        _drop_preset_state(env)
+        _put_back_preset_state(env, older_marker, older_logins)
         return _roll_back(env, backup, record_bytes, exc)
 
     warnings = []  # type: List[str]
@@ -503,11 +526,12 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
 
 
 def _forgotten_by_full_reset(paths: WizardPaths) -> List[str]:
-    """What the wizard forgets after a FULL reset: the build, the preset and first start's work, and every saved
-    login (a FULL reset carries none forward: they would go into addon_data of addons that are gone)."""
+    """What the wizard forgets after a FULL reset: the build, the preset and first start's work (a given-up marker
+    included: Finish setup would run it on the wiped home), and every saved login (a FULL reset carries none forward:
+    they would go into addon_data of addons that are gone)."""
     return [
-        paths.record, paths.preset_marker, paths.pending, paths.pending_logins, _preset_logins(paths),
-        _saved_logins(paths),
+        paths.record, paths.preset_marker, paths.pending, gave_up_path(paths), paths.pending_logins,
+        _preset_logins(paths), _saved_logins(paths),
     ]  # fmt: skip
 
 
@@ -536,7 +560,7 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
     backup = made.backup
 
     try:
-        record_bytes = _record_bytes(fs, paths)
+        record_bytes = _bytes_or_none(fs, paths.record)
         started_at = env.now()
         write_applying(fs, paths, Applying(FULL_RESET_ID, _backup_stamp(backup), backup, started_at))
     except OSError as exc:

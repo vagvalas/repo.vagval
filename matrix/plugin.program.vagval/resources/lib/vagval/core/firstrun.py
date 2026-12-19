@@ -35,11 +35,13 @@ from .installer import KEEP_FILES_JSON, KEEP_LOGINS
 from .keepmap import KeepMap, restore_logins
 from .record import (
     FULL_RESET_ID,
+    GAVE_UP_FILE,  # noqa: F401  (record's; still read from here as firstrun.GAVE_UP_FILE)
     Applying,
     InstallRecord,
     Pending,
     WizardPaths,
     full_reset_done_path,
+    gave_up_path,
     clear_applying,
     clear_pending,
     clear_preset_marker,
@@ -54,7 +56,6 @@ from .record import (
 )
 
 MAX_ATTEMPTS = 3
-GAVE_UP_FILE = "gave_up.json"  # in paths.data: the pending marker first start gave up on, for retry_setup
 INSTALL_TIMEOUT_S = 120  # how long one binary addon may take to install
 LOGIN_ATTEMPTS = "login_attempts.json"  # in paths.keep, next to pending_logins.json: {"attempts": starts tried}
 BUILT_IN_PLATFORMS = ("tvos", "ios")  # binary addons are part of the Kodi app; nothing can be installed
@@ -147,7 +148,7 @@ def _quietly(action: Callable[[], object]) -> None:
 
 def _gave_up_paths(paths: WizardPaths) -> WizardPaths:
     """paths with pending pointing at gave_up.json, so the Pending helpers read and write it."""
-    return replace(paths, pending=os.path.join(paths.data, GAVE_UP_FILE))
+    return replace(paths, pending=gave_up_path(paths))
 
 
 def _finished_by(rec: InstallRecord, applying: Applying) -> bool:

@@ -6,7 +6,7 @@ from glob import glob
 import pytest
 from helpers import Clock, FailingFS, FakeUI, LockingFS, make_reset_home, preset_dict, read
 
-from vagval.core import installer, record
+from vagval.core import firstrun, installer, record
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallEnv, full_reset, start_preset
 from vagval.core.keepmap import StoreUnreadableError, load_keepmap
@@ -18,6 +18,7 @@ from vagval.core.record import (
     PresetMarker,
     WizardPaths,
     full_reset_done_path,
+    gave_up_path,
     read_applying,
     read_json,
     read_pending,
@@ -37,7 +38,10 @@ ALL_BUT_ALIVEGR = set(part_keys(p)) - {"addon:plugin.video.alivegr"}
 RECORD = InstallRecord("confluence-gr", "Confluence GR", "0.9.0", "21.0.0", "21.89.99", ["plugin.video.umbrella"],
                        "2026-10-01 09:00:00", complete=True)  # fmt: skip
 OLDER_BACKUP = "auto-20200101-000000.zip"
-OLDER_MARKER = PresetMarker("other", "Other", "2.0.0", "on_top", ["skin"], {})  # an earlier preset's Phase B waits
+OLDER_MARKER = PresetMarker("other", "Other", "2.0.0", "smart", ["skin"], {})  # an earlier preset's Phase B waits
+OLDER_LOGINS = {
+    "plugin.video.seren": {"trakt.auth": "OLD", "rd.auth": "R"}, "plugin.video.realdebrid": {"access_token": "A"},
+}  # fmt: skip
 
 
 def no_network(url, headers):
@@ -90,13 +94,26 @@ def smart(env):
     return start_preset(env, p, ALL_BUT_ALIVEGR, "smart", "skin.confluence")
 
 
-def assert_untouched_after_backup(env, out, marker=None):
-    """A reset that stopped before removing: the home is as it was, the backup made for it stays, no logins are saved
-    and the preset marker is marker."""
+def assert_untouched_after_backup(env, out, marker=None, logins=None):
+    """A reset that stopped before removing: the home is as it was and the backup made for it stays. The preset marker
+    is marker and keep/preset_logins.json holds the bytes logins (None: not there), as an older preset left them."""
     assert not out.ok and out.backup and os.path.exists(out.backup)
     assert addon(env, "plugin.video.umbrella") and addon(env, "skin.confluence")
-    assert read_preset_marker(env.fs, env.paths) == marker and not os.path.exists(preset_logins(env))
+    assert_older_preset_state(env, marker, logins)
     assert not os.path.exists(env.paths.applying)
+
+
+def assert_older_preset_state(env, marker, logins):
+    assert read_preset_marker(env.fs, env.paths) == marker
+    assert (read(preset_logins(env)) if os.path.exists(preset_logins(env)) else None) == logins
+
+
+def older_preset(env):
+    """An earlier smart reset whose Phase B has not finished: its marker, and logins only its saved file holds.
+    Returns the bytes of that file."""
+    write_preset_marker(env.fs, env.paths, OLDER_MARKER)
+    write_json(env.fs, preset_logins(env), OLDER_LOGINS)
+    return read(preset_logins(env))
 
 
 # ---- the constants --------------------------------------------------------------------------------
@@ -106,6 +123,11 @@ def test_modes_stages_and_the_one_full_reset_id():
     assert installer.PRESET_MODES == ("on_top", "smart")
     assert installer.STAGES == ("check", "backup", "reset", "install")
     assert installer.FULL_RESET_ID is record.FULL_RESET_ID == "full-reset"
+
+
+def test_the_given_up_marker_is_named_once_in_record(env):
+    assert firstrun.GAVE_UP_FILE is record.GAVE_UP_FILE == "gave_up.json"
+    assert gave_up_path(env.paths) == os.path.join(env.paths.data, "gave_up.json")
 
 
 # ---- refusals -------------------------------------------------------------------------------------
@@ -238,20 +260,52 @@ def test_smart_reset_with_unreadable_logins_stops_before_removing(env, monkeypat
 
 def test_smart_reset_that_cannot_save_its_logins_stops_before_removing(env):
     write_record(env.fs, env.paths, RECORD)  # the backup's record sidecar is the last write before the logins
-    write_preset_marker(env.fs, env.paths, OLDER_MARKER)
     env.fs = FailingFS(1, after_path_suffix=".record.json")
     out = smart(env)
     assert out.reason == "save_failed" and "No space left on device" in out.detail
-    assert_untouched_after_backup(env, out, marker=OLDER_MARKER)  # it never wrote its own marker
+    assert_untouched_after_backup(env, out)
 
 
 @pytest.mark.parametrize("after", ["preset_logins.json", "preset_pending.json"])  # the marker, applying.json
 def test_smart_reset_that_cannot_write_its_markers_stops_before_removing(env, after):
-    write_preset_marker(env.fs, env.paths, OLDER_MARKER)  # replaced once this reset begins writing its own
     env.fs = FailingFS(1, after_path_suffix=after)
     out = smart(env)
     assert out.reason == "save_failed" and "No space left on device" in out.detail
     assert_untouched_after_backup(env, out)
+
+
+@pytest.mark.parametrize("after", [".record.json", "preset_logins.json", "preset_pending.json"])
+def test_a_smart_reset_that_cannot_save_puts_back_what_an_older_preset_left(env, after):
+    write_record(env.fs, env.paths, RECORD)
+    logins = older_preset(env)
+    env.fs = FailingFS(1, after_path_suffix=after)  # the logins, the marker, applying.json cannot be written
+    out = smart(env)
+    assert out.reason == "save_failed"
+    assert_untouched_after_backup(env, out, marker=OLDER_MARKER, logins=logins)
+
+
+def test_a_rolled_back_smart_reset_puts_back_what_an_older_preset_left(env, monkeypatch):
+    logins = older_preset(env)
+    monkeypatch.setattr(installer, "smart_remove", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    assert smart(env).reason == "apply_failed_restored"
+    assert_older_preset_state(env, OLDER_MARKER, logins)
+
+
+def test_smart_reset_merges_its_logins_into_those_an_older_phase_b_still_holds(env):
+    older_preset(env)
+    write_json(env.fs, preset_logins(env), dict(OLDER_LOGINS, damaged="not a login store"))
+    assert smart(env).ok
+    assert read_json(env.fs, preset_logins(env)) == {
+        "plugin.video.seren": {"trakt.auth": "T", "rd.auth": "R"},  # the new value wins, the old-only one stays
+        "plugin.video.realdebrid": {"access_token": "A"},  # only the older file holds it
+    }
+    assert read_preset_marker(env.fs, env.paths).preset_id == "confluence-gr"  # the older marker is replaced
+
+
+def test_smart_reset_over_a_damaged_older_logins_file_saves_its_own(env):
+    LocalFS().write_bytes(preset_logins(env), b"{not json")
+    assert smart(env).ok
+    assert read_json(env.fs, preset_logins(env)) == {"plugin.video.seren": {"trakt.auth": "T"}}
 
 
 def test_a_removal_that_raises_restores_the_backup(env, monkeypatch):
@@ -299,11 +353,13 @@ def test_full_reset_backs_up_then_wipes_and_forgets_the_preset(env):
     write_json(fs, preset_logins(env), {"plugin.video.seren": {"trakt.auth": "T"}})
     write_json(fs, keep_logins(env), {"plugin.video.seren": {"trakt.auth": "T"}})
     write_json(fs, paths.pending, {"build_id": "old"})
+    write_json(fs, gave_up_path(paths), {"build_id": "old"})  # "Finish setup" must not re-run it on the wiped home
     write_preset_marker(fs, paths, PresetMarker("confluence-gr", "Confluence GR", "1.0.0", "smart", ["skin"], {}))
     out = full_reset(env)
     assert out.ok and os.path.exists(out.backup) and read_record(env.fs, env.paths) is None
     assert not any(os.path.exists(x) for x in (env.paths.pending_logins, env.paths.preset_marker, env.paths.applying))
     assert not any(os.path.exists(x) for x in (paths.pending, preset_logins(env), keep_logins(env)))
+    assert not os.path.exists(gave_up_path(paths)) and not firstrun.setup_unfinished(fs, paths)
     assert not os.path.exists(full_reset_done_path(paths))  # the token goes with applying.json
     assert sorted(os.listdir(os.path.join(env.paths.home, "addons"))) == ["broken.addon", "inputstream.adaptive",
         "plugin.program.vagval", "repository.vagval", "script.module.certifi"]  # fmt: skip

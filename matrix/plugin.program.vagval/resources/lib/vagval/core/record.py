@@ -27,6 +27,7 @@ PRESET_LOGINS = "preset_logins.json"  # in paths.keep: the logins a smart reset 
 # _drop_saved_logins never touches it)
 FULL_RESET_ID = "full-reset"  # the build_id of a FULL reset's applying.json
 FULL_RESET_DONE = "full_reset_done.json"  # in paths.data: a finished FULL reset's token, {"started_at": ...}
+GAVE_UP_FILE = "gave_up.json"  # in paths.data: the pending marker first start gave up on, for retry_setup
 
 
 @dataclass(frozen=True)
@@ -215,6 +216,11 @@ def clear_applying(fs: FS, paths: WizardPaths) -> None:
 
 def full_reset_done_path(paths: WizardPaths) -> str:
     return os.path.join(paths.data, FULL_RESET_DONE)
+
+
+def gave_up_path(paths: WizardPaths) -> str:
+    """gave_up.json: a Pending that first start gave up on (core/firstrun), read and written as pending.json is."""
+    return os.path.join(paths.data, GAVE_UP_FILE)
 
 
 def read_preset_marker(fs: FS, paths: WizardPaths) -> Optional[PresetMarker]:

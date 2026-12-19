@@ -24,13 +24,15 @@ VagVal Hub is a Kodi addon list that points to addons from other developers.
 1. In Kodi open File manager → Add source and enter `https://vagval.com/repo.vagval/`.
 2. Go to Add-ons → Install from zip file and pick that source, then `repository.vagval.zip`.
 3. Go to Install from repository → "VagVal Hub" and install what you want.
-4. Updates arrive automatically.
+4. Updates arrive automatically once the hourly workflow is switched on (see "The `HUB_ENABLED` switch" below).
 
 ### What the hub is
 The hub is only our own indexes under `hub/`. Kodi downloads each zip straight from its developer, so we host no third-party code.
 
+Once the bot runs, don't hand-edit `hub/<dir>/addons.xml`: the next run rewrites it. Change `hub/sources.json` instead.
+
 ### Adding or removing an addon from a developer that is already linked
-Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change.
+Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change once `HUB_ENABLED` is on.
 
 ### Linking a new developer
 Add a source to `hub/sources.json`, then run by hand, from the repository root:
@@ -45,8 +47,23 @@ python _repo_generator.py
 
 Review the diff and commit. The bot never does this.
 
+### Removing a developer
+Remove the source from `hub/sources.json`, then run by hand, from the repository root:
+
+```
+python tools/make_hub.py update --sources hub/sources.json --hub hub --repo-root .
+python tools/make_hub.py release --sources hub/sources.json --addon repo/repository.vagval/addon.xml --version <next>
+python _repo_generator.py
+```
+
+`update` empties the old source's dirs (the summary lists them under "Released but not configured (emptied)"), and `release` then removes them from the repository addon. Review the diff and commit.
+
+Leave the emptied `hub/<dir>` folders in place. A Kodi that still has the previous repository addon keeps reading them, and if one were missing it could not refresh the repository at all, so it would never get the new version.
+
 ### The `HUB_ENABLED` switch
 The hourly job (`.github/workflows/hub.yml`) does nothing until the repository variable `HUB_ENABLED` is set to `true` (Settings → Secrets and variables → Actions → Variables).
 
 ### Merging `wizard-v2` later
 `wizard-v2` also has a `repository.vagval` 1.5. When merging, keep main's (the hub's) `repo/repository.vagval/addon.xml`, `repo/zips/repository.vagval/repository.vagval-1.5.zip` and the root `repository.vagval.zip`. Then re-run `python _repo_generator.py` for the `*/zips/addons.xml(.md5)` files. The generator never overwrites an existing zip of the same version, which is why those zips must be taken from main explicitly.
+
+Both branches also add a `.gitignore`, which gives an add/add conflict. Keep both sets of lines.

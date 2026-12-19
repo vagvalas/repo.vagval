@@ -17,6 +17,7 @@ Afterwards run _repo_generator.py and review the diff.
 """
 import argparse
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ Entries = Dict[str, AddonEntry]
 
 OWN_INDEXES = (("repo", "zips", "addons.xml"), ("matrix", "zips", "addons.xml"))
 REPOSITORY_ADDON = ("repo", "repository.vagval", "addon.xml")
+HUB_DIR_NAME = re.compile(r"[a-z0-9]+-[a-z0-9]+-[a-z0-9]+")  # source-dir-tier
 
 
 @dataclass
@@ -46,6 +48,7 @@ class UpdateReport:
     failed_sources: List[str] = field(default_factory=list)
     unreleased: List[str] = field(default_factory=list)
     changed_dirs: List[str] = field(default_factory=list)
+    emptied: List[str] = field(default_factory=list)  # released but not configured
 
 
 def own_ids(repo_root: str) -> Set[str]:
@@ -227,17 +230,15 @@ def _changes(old: Entries, new: List[AddonEntry]) -> Set[str]:
     return out
 
 
-def _unreleased(dirs: List[HubDir], repo_root: str, hub_base_url: str,
-                problems: List[str]) -> List[str]:
+def _released(repo_root: str, hub_base_url: str, problems: List[str]) -> Set[str]:
     path = os.path.join(repo_root, *REPOSITORY_ADDON)
-    released = set()  # type: Set[str]
     if os.path.exists(path):
         try:
             with open(path, "rb") as f:
-                released = released_dirs(f.read(), hub_base_url)
+                return released_dirs(f.read(), hub_base_url)
         except ET.ParseError as e:
             problems.append("repository addon unreadable: %s" % e)
-    return [d.name for d in dirs if d.name not in released]
+    return set()
 
 
 def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateReport:
@@ -322,9 +323,23 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
                 report.changed_dirs.append(d.name)
             changes |= _changes(last[d.name], entries)
 
+    # A dir the repository addon still lists but the config dropped must keep a valid
+    # index until the next release removes it: Kodi refreshes every listed dir at once.
+    released = _released(repo_root, config.base_url, problems)
+    configured = set(d.name for d in dirs)
+    for name in sorted(released - configured):
+        if not HUB_DIR_NAME.fullmatch(name):
+            problems.append("repository addon lists hub dir %r: not a hub dir name, "
+                            "not written" % name)
+            continue
+        report.emptied.append(name)
+        if write_index(hub_root, name, render_index([])):
+            report.changed_dirs.append(name)
+            changes.add("%s: emptied (not configured)" % name)
+
     report.changes = sorted(changes)
     report.failed_sources = failed
-    report.unreleased = _unreleased(dirs, repo_root, config.base_url, problems)
+    report.unreleased = [d.name for d in dirs if d.name not in released]
     report.problems = list(dict.fromkeys(problems))
     return report
 
@@ -334,7 +349,8 @@ def render_summary(report: UpdateReport) -> str:
     for title, items in (("Updated", report.changes),
                          ("Problems", report.problems),
                          ("Failing sources", report.failed_sources),
-                         ("Not released yet", report.unreleased)):
+                         ("Not released yet", report.unreleased),
+                         ("Released but not configured (emptied)", report.emptied)):
         lines += ["### " + title, ""]
         # "\<" keeps text such as "got <html>" from being read as an HTML tag.
         lines += ["- " + item.replace("<", "\\<") for item in items] or ["None."]

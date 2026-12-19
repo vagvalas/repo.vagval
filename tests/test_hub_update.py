@@ -13,7 +13,7 @@ from hub_fakes import REPO, FakeNet, addon_xml, index_xml, make_zip
 import make_hub
 from hublib.config import hub_dirs, load_config
 from hublib.feeds import parse_index
-from hublib.index import InvalidIndex, render_index
+from hublib.index import InvalidIndex, md5_hex, render_index, validate_index
 from make_hub import (UpdateReport, commit_message, main, own_ids, released_dirs,
                       render_summary, run_update)
 
@@ -869,3 +869,91 @@ def test_failing_source_files_stay_identical_while_others_are_rewritten(tmp_path
     assert versions(hub, FEN_DIR) == {FEN: "4.0.51"}
     assert report.changed_dirs == [FEN_DIR]
     assert report.changes == ["plugin.video.fen 4.0.50 → 4.0.51"]
+
+
+# I6: released but no longer configured dirs get an empty valid index
+
+def test_released_but_unconfigured_dir_is_emptied(tmp_path):
+    gone = "gone-main-omega"
+    cfg, _, root, hub = env(tmp_path, released=(UMB_DIR, gone))
+    os.makedirs(os.path.join(hub, gone))
+    with open(index_path(hub, gone), "wb") as f:
+        f.write(index_xml(addon_xml("plugin.video.gone", "1.0")))
+    report = run_update(cfg, hub, root, make_net())
+    data = read_bytes(index_path(hub, gone))
+    assert data == render_index([])
+    assert read_bytes(index_path(hub, gone) + ".md5") == md5_hex(data).encode("ascii")
+    assert report.emptied == [gone]
+    assert report.changes == ["gone-main-omega: emptied (not configured)",
+                              "plugin.video.umbrella new"]
+    assert report.changed_dirs == [UMB_DIR, gone]
+    assert report.unreleased == []
+    section = render_summary(report).split("### Released but not configured (emptied)", 1)[1]
+    assert section.split("###", 1)[0].strip() == "- gone-main-omega"
+    assert "gone-main-omega: emptied (not configured)" in commit_message(report)
+
+    again = run_update(cfg, hub, root, make_net())
+    assert again.emptied == [gone]
+    assert again.changes == []
+    assert again.changed_dirs == []
+
+
+def test_released_but_unconfigured_dir_without_files_gets_them(tmp_path):
+    gone = "gone-main-omega"
+    cfg, _, root, hub = env(tmp_path, released=(UMB_DIR, gone))
+    report = run_update(cfg, hub, root, make_net())
+    assert read_bytes(index_path(hub, gone)) == render_index([])
+    assert commit_message(report).splitlines()[0] == "hub: 2 changes"
+
+
+def test_released_dir_with_unusable_name_is_not_written(tmp_path):
+    cfg, _, root, hub = env(tmp_path, released=(UMB_DIR, ".."))
+    report = run_update(cfg, hub, root, make_net())
+    assert not os.path.exists(os.path.join(root, "addons.xml"))
+    assert report.emptied == []
+    assert any("'..'" in p and "not written" in p for p in report.problems)
+
+
+def test_every_released_dir_has_a_valid_index_and_md5_after_a_mixed_run(tmp_path):
+    """Kodi 21.3/22 fail the refresh of the WHOLE repository addon (the wizard included)
+    if any <dir>'s index or checksum can't be fetched or parsed."""
+    configured = [UMB_DIR, "umbrella-omega-piers", FEN_DIR, "tikipeter-main-piers",
+                  LIBS_DIR, "libs-main-piers"]
+    unconfigured = ["gone-main-omega", "old-main-piers"]
+    cfg, _, root, hub = env(tmp_path, sources=(UMBRELLA, TIKIPETER, LIBS),
+                            tiers=("omega", "piers"), released=configured + unconfigured)
+    assert sorted(d.name for d in hub_dirs(cfg)) == sorted(configured)
+    first = make_net(fen="4.0.50")
+    first.pages[LIBS_INFO] = index_xml(addon_xml(LIB, "1.0"))
+    first.ok_urls.add(LIBS_DATA + "%s/%s-1.0.zip" % (LIB, LIB))
+    run_update(cfg, hub, root, first)
+
+    # Breakage before the second run.
+    for name, junk in ((FEN_DIR, b"<addons><addon"), (UMB_DIR, b"\x00\x01 not xml")):
+        with open(index_path(hub, name), "wb") as f:
+            f.write(junk)
+    os.remove(index_path(hub, "libs-main-piers") + ".md5")
+    with open(index_path(hub, "libs-main-omega") + ".md5", "w") as f:
+        f.write("f" * 32)
+    os.makedirs(os.path.join(hub, "old-main-piers"), exist_ok=True)
+    with open(index_path(hub, "old-main-piers"), "wb") as f:
+        f.write(b"<html>gone</html>")
+
+    net = make_net(fen="4.0.51")  # serves no libs feed: libs fails (md5s stale, missing)
+    net.folders.clear()            # tikipeter fails (its omega index is unreadable)
+    report = run_update(cfg, hub, root, net)  # umbrella is healthy (its index was junk)
+    assert sorted(report.failed_sources) == ["libs", "tikipeter"]
+    assert report.emptied == unconfigured
+
+    with open(os.path.join(root, "repo", "repository.vagval", "addon.xml"), "rb") as f:
+        released = released_dirs(f.read(), HUB)
+    assert released == set(configured + unconfigured)
+    for name in sorted(released):
+        data = read_bytes(index_path(hub, name))
+        validate_index(data)
+        parse_index(data)
+        assert read_bytes(index_path(hub, name) + ".md5").decode("ascii") == md5_hex(data), name
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
+    assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
+    assert versions(hub, FEN_DIR) == {}
+    assert versions(hub, "tikipeter-main-piers") == {FEN: "4.0.50"}

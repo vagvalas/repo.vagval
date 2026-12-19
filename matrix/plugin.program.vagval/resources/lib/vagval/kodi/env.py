@@ -299,6 +299,7 @@ class KodiPlatformOps(PresetOps):
     def __init__(self) -> None:
         self.platform = detect_platform()
         self._monitor = xbmc.Monitor()
+        self._list_kinds = None  # type: Optional[Dict[str, Tuple[str, Optional[str]]]]
 
     def has_addon(self, addon_id: str) -> bool:
         # Kodi knows the addon (enabled or not) when GetAddonDetails answers; System.HasAddon treats a disabled
@@ -378,10 +379,28 @@ class KodiPlatformOps(PresetOps):
         if not isinstance(result, dict) or "value" not in result:  # a setting this Kodi does not have
             return False
         try:
-            coerced = coerce_setting_value(result["value"], value)
+            if isinstance(result["value"], list):
+                delimiter, element_type = self._list_kind(setting_id)
+                coerced = coerce_setting_value(result["value"], value, delimiter, element_type)
+            else:
+                coerced = coerce_setting_value(result["value"], value)
         except ValueError:  # never send Kodi a value of the wrong kind
             return False
-        return _accepted(_rpc("Settings.SetSettingValue", {"setting": setting_id, "value": coerced}))
+        # Kodi answers true when it took the value and false when it refused it (out of range, not an option, ...)
+        return _rpc("Settings.SetSettingValue", {"setting": setting_id, "value": coerced}).get("result") is True
+
+    def _list_kind(self, setting_id: str) -> Tuple[str, Optional[str]]:
+        """(delimiter, element type) Kodi has for a list setting; (",", None) when it does not say."""
+        if self._list_kinds is None:
+            self._list_kinds = {}
+            result = _rpc("Settings.GetSettings", {"level": "expert"}).get("result")
+            rows = result.get("settings") if isinstance(result, dict) else None
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and row.get("type") == "list" and isinstance(row.get("id"), str):
+                    definition = row.get("definition")
+                    kind = definition.get("type") if isinstance(definition, dict) else None
+                    self._list_kinds[row["id"]] = (str(row.get("delimiter") or ","), kind if isinstance(kind, str) else None)
+        return self._list_kinds.get(setting_id, (",", None))
 
     def set_addon_setting(self, addon_id: str, setting_id: str, value: str) -> bool:
         try:

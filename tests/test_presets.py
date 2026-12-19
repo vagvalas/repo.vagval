@@ -77,6 +77,13 @@ def test_invalid_presets_are_refused(change, fragment):
     assert fragment in str(exc.value)
 
 
+@pytest.mark.parametrize("key", ['a)b', 'a,b', 'a"b', "a b", "", "ταινίες"])
+def test_skin_setting_ids_that_could_break_a_builtin_are_refused(key):
+    with pytest.raises(PresetError) as exc:
+        preset_from_dict(preset_dict(skin={"id": "skin.confluence", "settings": {key: True}}))
+    assert "skin setting id" in str(exc.value)
+
+
 def test_round_trip_keeps_greek_text_and_types():
     raw = preset_dict(name="Ελληνικό", addons=[{"id": "plugin.video.umbrella", "category": "movies",
                       "login_hint": 'Άνοιξε Umbrella → Ρυθμίσεις, "Accounts"'}],

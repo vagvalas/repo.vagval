@@ -844,3 +844,36 @@ def test_ui_language_is_lower_case_and_defaults_to_english(fakes):
     assert env.ui_language() == "el"
     fakes.language = ""
     assert env.ui_language() == "en"
+
+
+def test_set_kodi_setting_kodi_answering_false_is_false(fakes):
+    fakes.kodi_settings = {"subtitles.fontsize": 28}
+    fakes.kodi_setting_refused = {"subtitles.fontsize"}
+    assert not KodiPlatformOps().set_kodi_setting("subtitles.fontsize", "400")
+    assert fakes.kodi_settings["subtitles.fontsize"] == 28
+
+
+def test_set_kodi_setting_lists_follow_the_delimiter_and_element_type_kodi_reports(fakes):  # Review Focus 4
+    fakes.kodi_settings = {"locale.keyboardlayouts": ["English QWERTY"], "videolibrary.moviesetartwhitelist": ["poster"],
+                           "videoplayer.autoplaynextitem": []}
+    ops = KodiPlatformOps()
+    assert ops.set_kodi_setting("locale.keyboardlayouts", "English QWERTY|Greek QWERTY")
+    assert fakes.kodi_settings["locale.keyboardlayouts"] == ["English QWERTY", "Greek QWERTY"]
+    assert ops.set_kodi_setting("videolibrary.moviesetartwhitelist", "poster, fanart")
+    assert fakes.kodi_settings["videolibrary.moviesetartwhitelist"] == ["poster", "fanart"]
+    assert ops.set_kodi_setting("videoplayer.autoplaynextitem", "0,1")
+    assert fakes.kodi_settings["videoplayer.autoplaynextitem"] == [0, 1]
+    assert [r["method"] for r in fakes.jsonrpc].count("Settings.GetSettings") == 1  # asked once per instance
+
+
+def test_set_kodi_setting_list_item_of_the_wrong_kind_sends_nothing(fakes):
+    fakes.kodi_settings = {"videoplayer.autoplaynextitem": []}
+    assert not KodiPlatformOps().set_kodi_setting("videoplayer.autoplaynextitem", "0,x")
+    assert "Settings.SetSettingValue" not in [r["method"] for r in fakes.jsonrpc]
+
+
+def test_set_kodi_setting_a_float_does_not_pass_for_an_integer_in_the_fake(fakes):
+    fakes.kodi_settings = {"a.b": 3}
+    assert fakes.rpc is not None
+    reply = fakes._set_kodi_setting("a.b", 3.5)
+    assert reply == {"result": False}

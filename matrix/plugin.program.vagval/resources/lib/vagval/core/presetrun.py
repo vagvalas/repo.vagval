@@ -6,7 +6,7 @@ no Kodi imports.
 """
 
 from abc import abstractmethod
-from typing import Any, Union
+from typing import Any, Optional, Union
 
 from .firstrun import KodiOps
 
@@ -36,11 +36,36 @@ class PresetOps(KodiOps):
         """Wait; True when Kodi is shutting down."""
 
 
-def coerce_setting_value(current: Any, value: str) -> Any:
+def _item(kind: Optional[str], value: str) -> Any:
+    """One list item as Kodi's element type (integer, number, boolean, string) says; ValueError when it does not fit."""
+    if kind == "integer":
+        return int(value)
+    if kind == "number":
+        return float(value)
+    if kind == "boolean":
+        return value.lower() == "true"
+    return value
+
+
+def _kind_of(sample: Any) -> Optional[str]:
+    if isinstance(sample, bool):
+        return "boolean"
+    if isinstance(sample, int):
+        return "integer"
+    if isinstance(sample, float):
+        return "number"
+    if isinstance(sample, str):
+        return "string"
+    return None
+
+
+def coerce_setting_value(current: Any, value: str, delimiter: str = ",", element_type: Optional[str] = None) -> Any:
     """value (text, as a preset holds it) in the kind of `current`, the value Kodi has now.
 
-    A list is comma-separated text ("English,Greek", as guisettings.xml stores it) whose items take the kind of
-    the current list's first item (text when it is empty). Raises ValueError for a number that does not parse.
+    A list is text split on `delimiter` (Kodi's own for that setting; "," as guisettings.xml usually stores it):
+    each item is stripped, empty items are dropped, and each becomes `element_type` ("integer", "number", "boolean"
+    or "string"). Unknown, the type of the current list's first item is used, and text when that is unknown too.
+    Raises ValueError for a number that does not parse.
     """
     if isinstance(current, bool):  # before int: bool is an int
         return value.strip().lower() == "true"
@@ -49,10 +74,8 @@ def coerce_setting_value(current: Any, value: str) -> Any:
     if isinstance(current, float):
         return float(value)
     if isinstance(current, list):
-        if value == "":
-            return []
-        sample = current[0] if current else ""
-        return [coerce_setting_value(sample, item) for item in value.split(",")]
+        kind = element_type or (_kind_of(current[0]) if current else None)
+        return [_item(kind, item.strip()) for item in value.split(delimiter) if item.strip()]
     return value
 
 

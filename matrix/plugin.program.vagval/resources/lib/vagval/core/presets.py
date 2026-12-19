@@ -23,6 +23,7 @@ CATEGORY_PREFIX = "category:"
 _PRESET_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}")
 _ADDON_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+_SKIN_SETTING_ID = re.compile(r"[A-Za-z0-9_.\-]+")  # ends up inside a Skin.* builtin
 _CATEGORY = re.compile(r"[a-z0-9_-]{1,32}")
 _SUBTITLE_LANGUAGE = "locale.subtitlelanguage"
 _LANGUAGE_KEY = "locale.language"
@@ -124,6 +125,7 @@ def _skin(raw: Any) -> Optional[SkinPart]:
     settings = raw.get("settings", {})
     _need(isinstance(settings, dict), "skin settings must be an object")
     for key, value in settings.items():
+        _need(isinstance(key, str) and bool(_SKIN_SETTING_ID.fullmatch(key)), "skin setting id %r is not valid" % (key,))
         _need(isinstance(value, (str, bool)), "skin setting %s must be a string or true/false" % key)
     return SkinPart(skin_id, dict(settings))
 

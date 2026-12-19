@@ -59,6 +59,12 @@ class FakeKodi:
         self.skin_applies = True  # False: the setting is accepted but the skin does not change
         self.jsonrpc_replies = {}  # type: Dict[str, Any]  # method -> reply dict, callable(params) or raw string
         self.kodi_settings = {}  # type: Dict[str, Any]  # guisettings id -> value (a bool, int, float, str or list)
+        self.kodi_setting_refused = set()  # type: Set[str]  # SetSettingValue answers false for these
+        self.kodi_setting_defs = {  # list settings Settings.GetSettings reports: id -> (delimiter, element type)
+            "locale.keyboardlayouts": ("|", "string"),
+            "videoplayer.autoplaynextitem": (",", "integer"),
+            "videolibrary.moviesetartwhitelist": (", ", "string"),
+        }  # type: Dict[str, Any]
         self.language = "en"  # xbmc.getLanguage(ISO_639_1)
         self.logs = []  # type: List[str]
         self.log_records = []  # type: List[Any]  # (level, message) of every xbmc.log
@@ -289,6 +295,10 @@ class FakeKodi:
             if params.get("setting") not in self.kodi_settings:
                 return invalid
             return {"result": {"value": self.kodi_settings[params["setting"]]}}
+        if method == "Settings.GetSettings":
+            rows = [{"id": k, "type": "list", "delimiter": d, "definition": {"type": t}}
+                    for k, (d, t) in self.kodi_setting_defs.items()]
+            return {"result": {"settings": rows}}
         if method == "Settings.SetSettingValue":
             return self._set_kodi_setting(str(params.get("setting")), params.get("value"))
         return {"error": {"code": -32601, "message": "Method not found."}}
@@ -299,16 +309,20 @@ class FakeKodi:
         if setting not in self.kodi_settings:
             return invalid
         old = self.kodi_settings[setting]
-        if isinstance(old, bool) or isinstance(value, bool):
-            ok = type(old) is type(value)
-        elif isinstance(old, (int, float)):
-            ok = isinstance(value, (int, float))
-        else:
-            ok = type(old) is type(value)
-        if not ok:
-            return invalid
+        refused = {"result": False}
+        if setting in self.kodi_setting_refused:
+            return refused
+        if isinstance(old, list):  # a list takes a list whose items are of one kind
+            if not isinstance(value, list) or len({type(i) for i in value}) > 1:
+                return refused
+            kind = self.kodi_setting_defs.get(setting, (",", None))[1]
+            wanted = {"integer": int, "number": float, "boolean": bool, "string": str}.get(kind or "")
+            if wanted and any(type(i) is not wanted for i in value):
+                return refused
+        elif type(old) is not type(value):  # Integer needs a JSON int, Number a float, Boolean a bool, ...
+            return refused
         self.kodi_settings[setting] = value
-        return {"result": "OK"}
+        return {"result": True}
 
     def _set_skin(self, skin: str) -> Dict[str, Any]:
         if self.skin_applies and skin != self.skin:

@@ -19,13 +19,16 @@ from vagval.core.keepmap import load_keepmap
 from vagval.core.manifest import load_manifest
 from vagval.core.package import PackageError, plan_files
 from vagval.core.record import (
+    PRESET_LOGINS,
     Applying,
     InstallRecord,
     WizardPaths,
     read_applying,
+    read_json,
     read_pending,
     read_record,
     write_applying,
+    write_json,
     write_record,
 )
 
@@ -137,6 +140,18 @@ def saved_logins_file(env):
 
 def sidecar(backup_zip):
     return backup_zip + ".record.json"
+
+
+def logins_sidecar(backup_zip):
+    return backup_zip + ".logins.json"
+
+
+def saved_logins(env, pending=None, preset=None):
+    """The logins the wizard keeps outside the home: keep/pending_logins.json and keep/preset_logins.json."""
+    if pending is not None:
+        write_json(LocalFS(), env.paths.pending_logins, pending)
+    if preset is not None:
+        write_json(LocalFS(), os.path.join(env.paths.keep, PRESET_LOGINS), preset)
 
 
 def damage_home(env):
@@ -325,6 +340,73 @@ def test_pruning_removes_the_sidecar_with_its_zip(tmp_path):
     assert os.path.exists(sidecar(first))
     second = make_backup(env, "auto")
     assert sorted(os.listdir(env.paths.backups)) == sorted(os.path.basename(p) for p in (second, sidecar(second)))
+
+
+# ---- an automatic backup carries the logins the wizard keeps outside the home --------------------------
+
+
+def test_an_auto_backup_keeps_the_saved_logins_beside_it(tmp_path):
+    env = env_for(tmp_path)
+    pending = {
+        "plugin.video.seren": {"trakt.auth": "P", "rd.auth": "R"}, "plugin.video.realdebrid": {"access_token": "A"},
+    }  # fmt: skip
+    saved_logins(env, pending=pending, preset={"plugin.video.seren": {"trakt.auth": "T"}})
+    b = make_backup(env, "auto")
+    assert read_json(env.fs, logins_sidecar(b)) == {  # pending first, then the preset's values win
+        "plugin.video.seren": {"trakt.auth": "T", "rd.auth": "R"}, "plugin.video.realdebrid": {"access_token": "A"},
+    }  # fmt: skip
+
+
+def test_a_backup_without_saved_logins_has_no_logins_sidecar(tmp_path):
+    env = env_for(tmp_path)
+    assert not os.path.exists(logins_sidecar(make_backup(env, "auto")))
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "P"}})
+    assert not os.path.exists(logins_sidecar(make_backup(env, "manual")))  # only automatic backups carry them
+
+
+def test_pruning_removes_the_logins_sidecar_with_its_zip(tmp_path):
+    env = env_for(tmp_path)
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "P"}})
+    first = make_backup(env, "auto")
+    assert os.path.exists(logins_sidecar(first))
+    second = make_backup(env, "auto")
+    kept = sorted(os.path.basename(x) for x in (second, logins_sidecar(second)))
+    assert sorted(os.listdir(env.paths.backups)) == kept
+
+
+def test_a_backup_whose_logins_cannot_be_kept_beside_it_leaves_nothing(tmp_path):
+    env = env_for(tmp_path, fs=FailingFS(1, after_path_suffix=".record.json"))  # the logins sidecar is next
+    write_record(LocalFS(), env.paths, PREVIOUS)
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "P"}})
+    with pytest.raises(OSError):
+        make_backup(env, "auto")
+    assert backups(env, "*") == []  # a backup is its zip and its sidecars, or nothing
+
+
+def test_restore_hands_the_logins_kept_beside_the_backup_to_the_login_retry(tmp_path):
+    env = env_for(tmp_path)
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "T", "rd.auth": "R"}})
+    b = make_backup(env, "auto")
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "NEWER"}, "script.trakt": {"user": "u"}})
+    assert restore_backup(env, b).ok
+    assert read_json(env.fs, env.paths.pending_logins) == {  # what waits now is newer and wins
+        "plugin.video.seren": {"trakt.auth": "NEWER", "rd.auth": "R"}, "script.trakt": {"user": "u"},
+    }  # fmt: skip
+
+
+def test_restore_without_a_logins_sidecar_leaves_the_waiting_logins_alone(tmp_path):
+    env = env_for(tmp_path)
+    b = make_backup(env, "auto")
+    assert restore_backup(env, b).ok and not os.path.exists(env.paths.pending_logins)
+
+
+def test_a_roll_back_leaves_the_waiting_logins_to_the_change_that_failed(tmp_path):
+    env = env_for(tmp_path)
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "T"}})
+    b = make_backup(env, "auto")
+    saved_logins(env, pending={"script.trakt": {"user": "u"}})  # the failed change put its own state back already
+    assert _roll_back(env, b, None, OSError("x")).reason == "apply_failed_restored"
+    assert read_json(env.fs, env.paths.pending_logins) == {"script.trakt": {"user": "u"}}
 
 
 def test_backup_without_an_install_record_restores_to_no_record(tmp_path):

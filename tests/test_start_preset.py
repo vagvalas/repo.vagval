@@ -8,13 +8,14 @@ from helpers import Clock, FailingFS, FakeUI, LockingFS, make_reset_home, preset
 
 from vagval.core import firstrun, installer, record
 from vagval.core.fs import LocalFS
-from vagval.core.installer import InstallEnv, full_reset, start_preset
+from vagval.core.installer import InstallEnv, full_reset, restore_backup, start_preset
 from vagval.core.keepmap import StoreUnreadableError, load_keepmap
 from vagval.core.presets import part_keys, preset_from_dict, select_parts
 from vagval.core.record import (
     PRESET_LOGINS,
     Applying,
     InstallRecord,
+    Pending,
     PresetMarker,
     WizardPaths,
     full_reset_done_path,
@@ -26,6 +27,7 @@ from vagval.core.record import (
     read_record,
     write_applying,
     write_json,
+    write_pending,
     write_preset_marker,
     write_record,
 )
@@ -42,6 +44,22 @@ OLDER_MARKER = PresetMarker("other", "Other", "2.0.0", "smart", ["skin"], {})  #
 OLDER_LOGINS = {
     "plugin.video.seren": {"trakt.auth": "OLD", "rd.auth": "R"}, "plugin.video.realdebrid": {"access_token": "A"},
 }  # fmt: skip
+OLD_BUILD = Pending(
+    "main", "Main", "2.0.0", "fresh", "skin.arctic.zephyr.2", ["inputstream.adaptive"], ["plugin.video.seren"]
+)  # an older build's first start
+
+
+class KodiDied(BaseException):
+    """Kodi was killed: nothing after this runs."""
+
+
+class DiesAtTheMarker(LocalFS):
+    """Kodi is killed while the preset marker is being written."""
+
+    def write_bytes(self, p, data):
+        if os.path.basename(p) == "preset_pending.json":
+            raise KodiDied()
+        super().write_bytes(p, data)
 
 
 def no_network(url, headers):
@@ -79,6 +97,16 @@ def preset_logins(env):
 
 def keep_logins(env):
     return os.path.join(env.paths.keep, installer.KEEP_LOGINS)
+
+
+def keep_files(env):
+    return os.path.join(env.paths.keep, installer.KEEP_FILES_JSON)
+
+
+def older_build(env):
+    """An older build whose first start has not finished: its pending marker, and a marker it gave up on."""
+    write_pending(env.fs, env.paths, OLD_BUILD)
+    write_json(env.fs, gave_up_path(env.paths), {"build_id": "main", "attempts": 4})
 
 
 def backups(env):
@@ -182,6 +210,28 @@ def test_on_top_replaces_an_older_marker(env):
     assert start_preset(env, p, {"skin"}, "on_top", "").ok
     m = read_preset_marker(env.fs, env.paths)
     assert (m.preset_id, m.mode, m.parts) == ("confluence-gr", "on_top", ["skin"])
+    assert not os.path.exists(env.paths.pending_logins)  # there were no saved logins to hand over
+
+
+def test_on_top_over_a_waiting_smart_reset_hands_its_logins_to_the_login_retry(env):
+    older_preset(env)
+    write_json(env.fs, env.paths.pending_logins, {"plugin.video.seren": {"trakt.auth": "P", "trakt.username": "U"}})
+    assert start_preset(env, p, {"skin"}, "on_top", "").ok
+    assert read_json(env.fs, env.paths.pending_logins) == {
+        "plugin.video.seren": {"trakt.auth": "OLD", "rd.auth": "R", "trakt.username": "U"},  # the smart reset's win
+        "plugin.video.realdebrid": {"access_token": "A"},
+    }
+    assert not os.path.exists(preset_logins(env)) and read_preset_marker(env.fs, env.paths).mode == "on_top"
+
+
+@pytest.mark.parametrize("after", [None, "pending_logins.json"])  # the logins cannot move; the marker cannot be written
+def test_on_top_that_cannot_save_changes_nothing(env, after):
+    logins = older_preset(env)
+    env.fs = FailingFS(1, after_path_suffix=after)
+    out = start_preset(env, p, {"skin"}, "on_top", "")
+    assert (out.ok, out.reason) == (False, "save_failed")
+    assert_older_preset_state(env, OLDER_MARKER, logins)
+    assert not os.path.exists(env.paths.pending_logins)
 
 
 def test_on_top_that_cannot_write_its_marker_says_so(env):
@@ -266,7 +316,7 @@ def test_smart_reset_that_cannot_save_its_logins_stops_before_removing(env):
     assert_untouched_after_backup(env, out)
 
 
-@pytest.mark.parametrize("after", ["preset_logins.json", "preset_pending.json"])  # the marker, applying.json
+@pytest.mark.parametrize("after", ["preset_logins.json", "applying.json"])  # applying.json, then the marker
 def test_smart_reset_that_cannot_write_its_markers_stops_before_removing(env, after):
     env.fs = FailingFS(1, after_path_suffix=after)
     out = smart(env)
@@ -274,11 +324,10 @@ def test_smart_reset_that_cannot_write_its_markers_stops_before_removing(env, af
     assert_untouched_after_backup(env, out)
 
 
-@pytest.mark.parametrize("after", [".record.json", "preset_logins.json", "preset_pending.json"])
+@pytest.mark.parametrize("after", [".logins.json", "preset_logins.json", "applying.json"])  # the backup's sidecar
 def test_a_smart_reset_that_cannot_save_puts_back_what_an_older_preset_left(env, after):
-    write_record(env.fs, env.paths, RECORD)
     logins = older_preset(env)
-    env.fs = FailingFS(1, after_path_suffix=after)  # the logins, the marker, applying.json cannot be written
+    env.fs = FailingFS(1, after_path_suffix=after)  # the logins, applying.json, the marker cannot be written
     out = smart(env)
     assert out.reason == "save_failed"
     assert_untouched_after_backup(env, out, marker=OLDER_MARKER, logins=logins)
@@ -319,11 +368,31 @@ def test_a_removal_that_raises_restores_the_backup(env, monkeypatch):
 
 
 def test_a_smart_reset_that_cannot_mark_its_removal_done_is_rolled_back(env):
-    env.fs = FailingFS(1, after_path_suffix="applying.json")  # the removal writes nothing: the marker is next
+    older_build(env)
+    gave_up = read(gave_up_path(env.paths))
+    env.fs = FailingFS(1, after_path_suffix="preset_pending.json")  # the removal writes nothing: the marker is next
     out = smart(env)
     assert out.reason == "apply_failed_restored" and read_pending(env.fs, env.paths).mode == "restore"
     assert addon(env, "plugin.video.umbrella") and addon(env, "skin.confluence")  # the backup is back
     assert read_preset_marker(env.fs, env.paths) is None and not os.path.exists(preset_logins(env))
+    assert read(gave_up_path(env.paths)) == gave_up  # forgotten after the removal, put back with the home
+
+
+def test_a_smart_reset_writes_applying_before_its_marker(env):
+    env.fs = DiesAtTheMarker()
+    with pytest.raises(KodiDied):
+        smart(env)
+    applying = read_applying(env.fs, env.paths)  # first start sees an interrupted reset and offers its backup
+    assert (applying.build_id, os.path.exists(applying.backup)) == ("confluence-gr", True)
+    assert read_preset_marker(env.fs, env.paths) is None  # Phase B never runs over a home that was not reset
+    assert addon(env, "plugin.video.umbrella")
+
+
+def test_smart_reset_forgets_an_older_builds_unfinished_setup(env):
+    older_build(env)
+    assert smart(env).ok
+    assert not os.path.exists(env.paths.pending) and not os.path.exists(gave_up_path(env.paths))
+    assert read_preset_marker(env.fs, env.paths).preset_id == "confluence-gr"
 
 
 # ---- both resets: never without their backup ------------------------------------------------------
@@ -354,12 +423,14 @@ def test_full_reset_backs_up_then_wipes_and_forgets_the_preset(env):
     write_json(fs, keep_logins(env), {"plugin.video.seren": {"trakt.auth": "T"}})
     write_json(fs, paths.pending, {"build_id": "old"})
     write_json(fs, gave_up_path(paths), {"build_id": "old"})  # "Finish setup" must not re-run it on the wiped home
+    write_json(fs, keep_files(env), {"favourites": "PGZhdm91cml0ZXMvPg=="})
     write_preset_marker(fs, paths, PresetMarker("confluence-gr", "Confluence GR", "1.0.0", "smart", ["skin"], {}))
     out = full_reset(env)
     assert out.ok and os.path.exists(out.backup) and read_record(env.fs, env.paths) is None
     assert not any(os.path.exists(x) for x in (env.paths.pending_logins, env.paths.preset_marker, env.paths.applying))
     assert not any(os.path.exists(x) for x in (paths.pending, preset_logins(env), keep_logins(env)))
     assert not os.path.exists(gave_up_path(paths)) and not firstrun.setup_unfinished(fs, paths)
+    assert not os.path.exists(keep_files(env))
     assert not os.path.exists(full_reset_done_path(paths))  # the token goes with applying.json
     assert sorted(os.listdir(os.path.join(env.paths.home, "addons"))) == ["broken.addon", "inputstream.adaptive",
         "plugin.program.vagval", "repository.vagval", "script.module.certifi"]  # fmt: skip
@@ -404,12 +475,31 @@ def test_a_full_reset_removal_that_raises_restores_the_backup(env):
     assert addon(env, "plugin.video.umbrella") and addon(env, "skin.confluence")
 
 
-def test_a_full_reset_that_cannot_forget_the_saved_logins_is_rolled_back(env):
-    write_record(env.fs, env.paths, RECORD)
-    record_before = read(env.paths.record)
-    write_json(env.fs, preset_logins(env), {"plugin.video.seren": {"trakt.auth": "T"}})
-    env.fs = LockingFS({PRESET_LOGINS})
+@pytest.mark.parametrize("stuck", ["gave_up.json", PRESET_LOGINS, installer.KEEP_FILES_JSON])
+def test_a_rolled_back_full_reset_puts_back_what_it_had_forgotten(env, stuck):
+    fs, paths = env.fs, env.paths
+    write_record(fs, paths, RECORD)
+    record_before = read(paths.record)
+    write_preset_marker(fs, paths, OLDER_MARKER)
+    write_json(fs, paths.pending_logins, {"plugin.video.realdebrid": {"access_token": "A"}})
+    write_json(fs, preset_logins(env), {"plugin.video.seren": {"trakt.auth": "T"}})
+    write_json(fs, gave_up_path(paths), {"build_id": "main", "attempts": 4})
+    write_json(fs, keep_files(env), {"favourites": "PGZhdm91cml0ZXMvPg=="})
+    kept = {path: read(path) for path in (
+        paths.preset_marker, paths.pending_logins, preset_logins(env), gave_up_path(paths), keep_files(env),
+    )}  # fmt: skip
+    env.fs = LockingFS({stuck})  # one of the files a FULL reset forgets cannot be removed
     out = full_reset(env)
-    assert out.reason == "apply_failed_restored" and PRESET_LOGINS in out.detail
-    assert addon(env, "plugin.video.umbrella") and read(env.paths.record) == record_before
-    assert not os.path.exists(full_reset_done_path(env.paths))
+    assert out.reason == "apply_failed_restored" and stuck in out.detail
+    assert addon(env, "plugin.video.umbrella") and read(paths.record) == record_before
+    assert {path: read(path) for path in kept} == kept
+    assert not os.path.exists(full_reset_done_path(paths))
+
+
+def test_saved_logins_survive_a_smart_then_a_full_reset_beside_the_full_resets_backup(env):
+    assert smart(env).ok  # Seren is gone from the home: its login waits in keep/preset_logins.json for Phase B
+    out = full_reset(env)  # its backup prunes the smart reset's, and backups never hold the wizard's folder
+    assert out.ok and not os.path.exists(preset_logins(env))
+    assert read_json(env.fs, out.backup + ".logins.json") == {"plugin.video.seren": {"trakt.auth": "T"}}
+    assert restore_backup(env, out.backup).ok
+    assert read_json(env.fs, env.paths.pending_logins) == {"plugin.video.seren": {"trakt.auth": "T"}}

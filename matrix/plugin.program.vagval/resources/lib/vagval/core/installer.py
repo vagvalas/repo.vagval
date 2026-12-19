@@ -3,13 +3,16 @@ and the way back from a failed change.
 
 start_preset (spec §6.4 Phase A) checks the preset, then:
 - "on_top": writes the preset marker (preset_pending.json) and changes nothing else; Phase B runs straight away.
-- "smart": free space for the automatic backup -> automatic backup -> save the logins (keep/PRESET_LOGINS) -> preset
-  marker and applying marker -> smart removal (reset.smart_remove) -> the marker records that the removal finished.
-  The caller then closes Kodi; Phase B runs on the next start.
+- "smart": free space for the automatic backup -> automatic backup -> save the logins (keep/PRESET_LOGINS) ->
+  applying marker and preset marker -> smart removal (reset.smart_remove) -> an older build's unfinished setup is
+  forgotten -> the marker records that the removal finished. The caller then closes Kodi; Phase B runs on the next
+  start.
 full_reset (spec §6.4a) goes: free space for the automatic backup -> automatic backup -> applying marker -> FULL
-removal (reset.full_remove) -> the wizard forgets the build, the preset and every saved login (the backup holds
-them) -> the finished token. The caller then closes Kodi.
-A reset never runs without its automatic backup.
+removal (reset.full_remove) -> the wizard forgets the build, the preset, first start's work and every saved login ->
+the finished token. The caller then closes Kodi.
+A reset never runs without its automatic backup. Where the logins survive a reset: those in the home (addon_data)
+are in the backup zip; those the wizard keeps outside it (keep/pending_logins.json and keep/PRESET_LOGINS) are in the
+backup's logins sidecar (<zip>LOGINS_SUFFIX), which restore_backup hands to keep/pending_logins.json.
 
 A restore goes: check (stage the zip) -> applying marker -> apply (wipe, copy, merge settings, mark addons) ->
 pending marker. Until the removal or apply starts, a failure leaves the Kodi home exactly as it was: only the
@@ -44,7 +47,7 @@ import os
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Optional
+from typing import Callable, Iterable, List, Optional, Tuple
 
 from .apply import ApplyReport, apply_restore
 from .download import Opener
@@ -84,6 +87,7 @@ NOW_FORMAT = "%Y-%m-%d %H:%M:%S"  # what InstallEnv.now returns (Kodi's own date
 KEEP_LOGINS = "logins.json"  # in paths.keep: the logins saved for an install; removed once no longer needed
 KEEP_FILES_JSON = "files.json"  # in paths.keep: favourites/sources/advancedsettings saved by an earlier wizard
 RECORD_SUFFIX = ".record.json"  # <backup zip> + this: the install record when the backup was made
+LOGINS_SUFFIX = ".logins.json"  # <auto backup zip> + this: the logins the wizard kept outside the home at the time
 
 _STAMP_FORMAT = "%Y%m%d-%H%M%S"
 _LABEL = re.compile(r"[a-z0-9]+\Z")
@@ -226,6 +230,39 @@ def _put_back(fs: FS, path: str, data: Optional[bytes]) -> None:
         _quietly(lambda: fs.write_bytes(path, data))
 
 
+def _snapshot(fs: FS, paths: List[str]) -> List[Tuple[str, Optional[bytes]]]:
+    """(path, _bytes_or_none) for each path: what _put_back_all puts back."""
+    return [(path, _bytes_or_none(fs, path)) for path in paths]
+
+
+def _put_back_all(fs: FS, snapshot: List[Tuple[str, Optional[bytes]]]) -> None:
+    for path, data in snapshot:
+        _put_back(fs, path, data)
+
+
+def _forget(fs: FS, paths: List[str]) -> None:
+    """Remove each file (nothing there is fine); raises OSError for one that stays."""
+    for path in paths:
+        if not fs.delete(path):
+            raise OSError("cannot remove %s" % path)
+
+
+def _merge_logins(*docs: Optional[dict]) -> SavedLogins:
+    """Login documents (addon id -> {setting id -> value}) merged per addon and setting, a later one winning. None (a
+    missing or damaged file) counts as none, and an entry that is not an object is dropped."""
+    merged = {}  # type: SavedLogins
+    for doc in docs:
+        for addon, values in (doc or {}).items():
+            if isinstance(values, dict):
+                merged.setdefault(addon, {}).update(values)
+    return merged
+
+
+def _kept_logins(fs: FS, paths: WizardPaths) -> SavedLogins:
+    """The logins the wizard keeps outside the home now: keep/pending_logins.json, then keep/PRESET_LOGINS winning."""
+    return _merge_logins(read_json(fs, paths.pending_logins), read_json(fs, _preset_logins(paths)))
+
+
 # ---- backups ---------------------------------------------------------------------------------------
 
 
@@ -233,10 +270,11 @@ def make_backup(env: InstallEnv, label: str) -> str:
     """Back up the Kodi home to backups/<label>-<YYYYmmdd-HHMMSS>.zip and return its path.
 
     The zip is a package of kind "backup", id "backup", version the timestamp, for the whole Kodi major release
-    that is running (so it still restores after a point update). When an install record exists, it is saved next to
-    the zip as <zip>RECORD_SUFFIX, for restore_backup. After an "auto" backup, the older auto-*.zip are deleted with
-    their records. Raises PackageError (or another exception) when the backup cannot be made; nothing is deleted
-    then, and no zip is left.
+    that is running (so it still restores after a point update). It never holds the wizard's own folder. When an
+    install record exists, it is saved next to the zip as <zip>RECORD_SUFFIX, for restore_backup. An "auto" backup
+    also saves the logins the wizard keeps outside the home (_kept_logins; none: no file) as <zip>LOGINS_SUFFIX, and
+    then the older auto-*.zip are deleted with their sidecars. Raises PackageError (or another exception) when the
+    backup cannot be made; nothing is deleted then, and no zip or sidecar is left.
     """
     if not _LABEL.match(label):
         raise ValueError("a backup label is a plain lowercase word, not %r" % (label,))
@@ -246,6 +284,7 @@ def make_backup(env: InstallEnv, label: str) -> str:
     kodi_min, kodi_max = kodi_range_for_major(kodi_major(env.kodi_version))
     meta = PackageMeta(kind="backup", id="backup", version=stamp, kodi_min=kodi_min, kodi_max=kodi_max, name="Backup")
     record = _read_record_at(env.fs, env.paths, env.paths.record)
+    logins = _kept_logins(env.fs, env.paths) if label == "auto" else {}
     env.ui.progress("backup", 0)
     try:
         tmp = _make_tmp(env)
@@ -255,12 +294,15 @@ def make_backup(env: InstallEnv, label: str) -> str:
         build_package(env.fs, env.paths.home, zip_path, meta, env.km, tmp_dir=tmp)
     finally:
         _drop_tmp(env)
-    if record is not None:
-        try:
+    try:
+        if record is not None:
             write_record(env.fs, dataclasses.replace(env.paths, record=zip_path + RECORD_SUFFIX), record)
-        except Exception:
-            _quietly(lambda: env.fs.delete(zip_path))  # a backup is the zip and its record, or nothing
-            raise
+        if logins:
+            write_json(env.fs, zip_path + LOGINS_SUFFIX, logins)
+    except Exception:
+        for path in (zip_path, zip_path + RECORD_SUFFIX, zip_path + LOGINS_SUFFIX):  # the zip and sidecars, or nothing
+            _quietly(lambda: env.fs.delete(path))
+        raise
     if label == "auto":
         _prune_auto_backups(env, name)
     env.ui.progress("backup", 100)
@@ -272,7 +314,7 @@ def _path_key(path: str) -> str:
 
 
 def _prune_auto_backups(env: InstallEnv, newest: str) -> None:
-    """Delete the auto-*.zip other than newest, each with its record, but never the one applying.json names: until
+    """Delete the auto-*.zip other than newest, each with its sidecars, but never the one applying.json names: until
     it is restored, it may be the only copy of the setup from before an unfinished install. When applying.json is
     there but cannot be read or parsed, nothing is deleted: it may name any of them."""
     try:
@@ -287,6 +329,7 @@ def _prune_auto_backups(env: InstallEnv, newest: str) -> None:
             other_path = os.path.join(env.paths.backups, other)
             if _path_key(other_path) != named and env.fs.delete(other_path):
                 env.fs.delete(other_path + RECORD_SUFFIX)
+                env.fs.delete(other_path + LOGINS_SUFFIX)
 
 
 def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
@@ -295,16 +338,32 @@ def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     Writes Pending(mode="restore", name="Backup") for first start. The install record saved with the backup (if
     any) becomes install.json again, with complete=False until first start finishes; without one (the backup was
     made with no build installed) install.json is removed, so Home shows no build. No keep data is collected:
-    the backup holds the user's own files and logins. applying.json names backup_zip while the restore runs, so an
+    the backup holds the user's own files and logins. The logins saved beside it (<zip>LOGINS_SUFFIX, those the
+    wizard kept outside the home) are merged into keep/pending_logins.json, where what waits now wins (it is newer),
+    so first start's login retry puts them back. applying.json names backup_zip while the restore runs, so an
     interrupted or failed restore is offered again at first start. The backup zip itself is never deleted.
     """
+    return _restore_backup(env, backup_zip, saved_logins=True)
+
+
+def _restore_backup(env: InstallEnv, backup_zip: str, saved_logins: bool) -> InstallOutcome:
+    """restore_backup; without saved_logins the logins sidecar is left alone (_roll_back: the change that failed put
+    the wizard's own files back itself)."""
     try:
-        return _restore(env, backup_zip)
+        return _restore(env, backup_zip, saved_logins)
     finally:
         _quietly(lambda: env.fs.rmtree(env.paths.staging))
 
 
-def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
+def _read_logins_sidecar(fs: FS, backup_zip: str) -> Optional[dict]:
+    """The logins saved beside backup_zip; None when there are none or they cannot be read (the restore goes on)."""
+    try:
+        return read_json(fs, backup_zip + LOGINS_SUFFIX)
+    except OSError:
+        return None
+
+
+def _restore(env: InstallEnv, backup_zip: str, saved_logins: bool) -> InstallOutcome:
     fs, paths = env.fs, env.paths
     env.ui.progress("check", 0)
     try:
@@ -313,6 +372,7 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
         return InstallOutcome(False, "invalid_backup", "\n".join(exc.problems), backup=backup_zip)
     env.ui.progress("check", 100)
     record = _read_record_at(fs, paths, backup_zip + RECORD_SUFFIX)
+    sidecar = _read_logins_sidecar(fs, backup_zip) if saved_logins else None
     started_at = env.now()
     try:
         write_applying(fs, paths, Applying(manifest.id, manifest.version, backup_zip, started_at))
@@ -325,6 +385,8 @@ def _restore(env: InstallEnv, backup_zip: str) -> InstallOutcome:
             write_record(fs, paths, dataclasses.replace(record, complete=False))
         elif not fs.delete(paths.record):
             raise OSError("cannot remove %s" % paths.record)
+        if _merge_logins(sidecar):
+            write_json(fs, paths.pending_logins, _merge_logins(sidecar, read_json(fs, paths.pending_logins)))
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name="Backup", version=manifest.version, mode="restore", skin=manifest.skin,
             binary_addons=list(manifest.binary_addons), enable=_enable(manifest), applied_at=started_at,
@@ -367,7 +429,7 @@ def _roll_back(env: InstallEnv, backup: str, record_bytes: Optional[bytes], exc:
     # When the home cannot be put back, the saved logins stay: it is half-restored and they may still be needed.
     if not backup:
         return InstallOutcome(False, "apply_failed", detail)
-    restored = restore_backup(env, backup)
+    restored = _restore_backup(env, backup, saved_logins=False)
     if not restored.ok:
         detail += "\nrestoring the backup failed too: %s" % restored.detail
         return InstallOutcome(False, "apply_failed", detail, backup=backup)
@@ -415,18 +477,25 @@ def _save_preset_logins(fs: FS, paths: WizardPaths, saved: SavedLogins) -> None:
     """Write saved to keep/PRESET_LOGINS, merged into what an older smart reset whose Phase B has not finished left
     there: a new value wins for the same addon and setting, and the logins only the older file holds stay (their
     addons are gone from the home, so this collect did not find them). A damaged older file counts as none."""
-    older = read_json(fs, _preset_logins(paths)) or {}
-    merged = {addon: dict(values) for addon, values in older.items() if isinstance(values, dict)}
-    for addon, values in saved.items():
-        merged.setdefault(addon, {}).update(values)
-    write_json(fs, _preset_logins(paths), merged)
+    write_json(fs, _preset_logins(paths), _merge_logins(read_json(fs, _preset_logins(paths)), saved))
 
 
-def _put_back_preset_state(env: InstallEnv, marker: Optional[bytes], logins: Optional[bytes]) -> None:
-    """A smart reset stopped: its marker and saved logins must not stay, since Phase B would run from them (the
-    automatic backup holds the logins). The marker and logins an older preset left are put back as they were."""
-    _put_back(env.fs, env.paths.preset_marker, marker)
-    _put_back(env.fs, _preset_logins(env.paths), logins)
+def _hand_preset_logins_to_retry(fs: FS, paths: WizardPaths) -> None:
+    """On top replaces a waiting smart reset's marker: the logins that reset saved for its Phase B move into
+    keep/pending_logins.json (theirs win), where first start's login retry puts them back, instead of staying
+    orphaned. Nothing to do when there are none. Raises OSError when they cannot be moved."""
+    if not fs.exists(_preset_logins(paths)):
+        return
+    preset = read_json(fs, _preset_logins(paths))
+    write_json(fs, paths.pending_logins, _merge_logins(read_json(fs, paths.pending_logins), preset))
+    _forget(fs, [_preset_logins(paths)])
+
+
+def _smart_reset_state(paths: WizardPaths) -> List[str]:
+    """What a smart reset changes in the wizard's folder, put back as it was when the reset stops: the preset marker,
+    the saved logins (an older smart reset's, while its Phase B waits) and an older build's given-up setup.
+    pending.json is not in it: the restore of a rollback writes its own, and nothing else touches it before."""
+    return [paths.preset_marker, _preset_logins(paths), gave_up_path(paths)]
 
 
 def start_preset(
@@ -439,9 +508,9 @@ def start_preset(
     mode not in PRESET_MODES.
 
     The marker (preset_pending.json) carries what Phase B needs: the preset, its ticked parts in checklist order and
-    the preset cut down to them (no network needed later). On top writes only the marker (an older one is replaced):
-    ok with no backup, and the caller runs Phase B straight away. Smart reset: see _smart_reset; current_skin is the
-    skin in use, kept when the preset's Skin is unticked.
+    the preset cut down to them (no network needed later). On top changes nothing in the home (see _on_top): ok with
+    no backup, and the caller runs Phase B straight away. Smart reset: see _smart_reset; current_skin is the skin in
+    use, kept when the preset's Skin is unticked.
     """
     if mode not in PRESET_MODES:
         raise ValueError("a preset mode is one of %s, not %r" % (", ".join(PRESET_MODES), mode))
@@ -461,9 +530,22 @@ def start_preset(
     )
     if mode == "smart":
         return _smart_reset(env, marker, keep_choice_for(preset, parts, current_skin))
+    return _on_top(env, marker)
+
+
+def _on_top(env: InstallEnv, marker: PresetMarker) -> InstallOutcome:
+    """On top, Phase A: the logins a waiting smart reset saved go to the login retry (_hand_preset_logins_to_retry),
+    then the marker is written over any older one. save_failed puts the wizard's files back as they were."""
+    fs, paths = env.fs, env.paths
     try:
-        write_preset_marker(env.fs, env.paths, marker)
+        before = _snapshot(fs, [paths.pending_logins, _preset_logins(paths), paths.preset_marker])
     except OSError as exc:
+        return InstallOutcome(False, "save_failed", _describe(exc))
+    try:
+        _hand_preset_logins_to_retry(fs, paths)
+        write_preset_marker(fs, paths, marker)
+    except OSError as exc:
+        _put_back_all(fs, before)
         return InstallOutcome(False, "save_failed", _describe(exc))
     return InstallOutcome(True)
 
@@ -472,13 +554,16 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
     """Smart reset, Phase A (spec §6.4 Phase A 3, §6.4a).
 
     In order: room for the automatic backup (no_space), the backup (backup_failed), the device's logins
-    (logins_unreadable), saved to keep/PRESET_LOGINS for Phase B (_save_preset_logins), then the marker (applied_at
-    "") and applying.json naming the backup (save_failed; install.json, an older marker and older saved logins are
-    read first). Then smart_remove with the keep set worked out from the installed addons and keep, and the marker is
-    written again with applied_at = applying.json's started_at, which tells first start the removal finished even
-    when applying.json cannot be removed. Any exception in that step (a marker that cannot be rewritten may be
-    damaged, and Phase B could not run) restores the backup. Every failure once the logins are being saved removes
-    this reset's marker and saved logins, putting back the ones an older preset left (_put_back_preset_state).
+    (logins_unreadable), saved to keep/PRESET_LOGINS for Phase B (_save_preset_logins), then applying.json naming the
+    backup and only then the marker (applied_at ""), so a Kodi killed in between leaves an interrupted reset whose
+    backup first start offers, never a marker for a home that was not reset (save_failed; install.json and
+    _smart_reset_state are read first). Then smart_remove with the keep set worked out from the installed addons and
+    keep; an older build's pending.json and gave_up.json are forgotten (Finish setup must not run its steps on the
+    reset home); and the marker is written again with applied_at = applying.json's started_at, which tells first
+    start the removal finished even when applying.json cannot be removed. Any exception in that step (a marker that
+    cannot be rewritten may be damaged, and Phase B could not run) restores the backup. Every failure once the logins
+    are being saved removes applying.json (save_failed) or this reset's marker and saved logins, and puts back
+    _smart_reset_state as it was.
 
     ok: backup is the automatic backup, report smart_remove's; detail warns about logins whose store could not be used
     and about an applying.json that could not be removed. The caller closes Kodi; Phase B runs on the next start.
@@ -496,25 +581,26 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
         return InstallOutcome(False, "logins_unreadable", str(exc), backup=backup)
     try:
         record_bytes = _bytes_or_none(fs, paths.record)
-        older_marker = _bytes_or_none(fs, paths.preset_marker)
-        older_logins = _bytes_or_none(fs, _preset_logins(paths))
+        before = _snapshot(fs, _smart_reset_state(paths))
     except OSError as exc:
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
     try:
         _save_preset_logins(fs, paths, saved)
         started_at = env.now()
-        write_preset_marker(fs, paths, marker)
         write_applying(fs, paths, Applying(marker.preset_id, marker.version, backup, started_at))
+        write_preset_marker(fs, paths, marker)
     except OSError as exc:
-        _put_back_preset_state(env, older_marker, older_logins)
+        _quietly(lambda: clear_applying(fs, paths))  # nothing in the home changed: no reset to finish or restore
+        _put_back_all(fs, before)
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
 
     env.ui.progress("reset", 0)
     try:
         report = smart_remove(fs, paths.home, env.temp, smart_keep(installed_addons(fs, paths.home), keep))
+        _forget(fs, [paths.pending, gave_up_path(paths)])
         write_preset_marker(fs, paths, dataclasses.replace(marker, applied_at=started_at))
     except Exception as exc:
-        _put_back_preset_state(env, older_marker, older_logins)
+        _put_back_all(fs, before)
         return _roll_back(env, backup, record_bytes, exc)
 
     warnings = []  # type: List[str]
@@ -527,11 +613,12 @@ def _smart_reset(env: InstallEnv, marker: PresetMarker, keep: KeepChoice) -> Ins
 
 def _forgotten_by_full_reset(paths: WizardPaths) -> List[str]:
     """What the wizard forgets after a FULL reset: the build, the preset and first start's work (a given-up marker
-    included: Finish setup would run it on the wiped home), and every saved login (a FULL reset carries none forward:
-    they would go into addon_data of addons that are gone)."""
+    included: Finish setup would run it on the wiped home), the keep files an earlier wizard saved, and every saved
+    login (a FULL reset carries none forward: they would go into addon_data of addons that are gone; the backup's
+    logins sidecar holds them)."""
     return [
         paths.record, paths.preset_marker, paths.pending, gave_up_path(paths), paths.pending_logins,
-        _preset_logins(paths), _saved_logins(paths),
+        _preset_logins(paths), _saved_logins(paths), os.path.join(paths.keep, KEEP_FILES_JSON),
     ]  # fmt: skip
 
 
@@ -541,14 +628,16 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
 
     In order: refused while a change is unfinished (unfinished_install); room for the automatic backup (no_space);
     the backup (backup_failed); applying.json with build_id FULL_RESET_ID, the backup's stamp as version and the
-    backup (save_failed; install.json is read first, for _roll_back). Then full_remove; the files in
-    _forgotten_by_full_reset are removed (one that stays raises); the finished token (record.full_reset_done_path)
-    is written with applying.json's started_at, which tells first start the reset finished even when applying.json
-    cannot be removed. Any exception in that step restores the backup. Once applying.json is removed the token goes
-    too; when it stays, the token stays for first start.
+    backup (save_failed; install.json and the files in _forgotten_by_full_reset are read first). Then full_remove; the
+    files in _forgotten_by_full_reset are removed (one that stays raises); the finished token
+    (record.full_reset_done_path) is written with applying.json's started_at, which tells first start the reset
+    finished even when applying.json cannot be removed. Any exception in that step puts the forgotten files back as
+    they were (but pending.json, which the restore writes, and install.json, which _roll_back puts back) and restores
+    the backup. Once applying.json is removed the token goes too; when it stays, the token stays for first start.
 
-    ok: backup is the automatic backup (it holds every login), report full_remove's; detail says when applying.json
-    could not be removed. The caller closes Kodi.
+    ok: backup is the automatic backup, report full_remove's; detail says when applying.json could not be removed.
+    The logins in the home are in the backup zip, the ones the wizard kept outside it in its logins sidecar
+    (<zip>LOGINS_SUFFIX); restoring the backup hands those to keep/pending_logins.json. The caller closes Kodi.
     """
     fs, paths = env.fs, env.paths
     unfinished = _unfinished_install(env)
@@ -559,21 +648,23 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
         return made
     backup = made.backup
 
+    forgotten = _forgotten_by_full_reset(paths)
     try:
         record_bytes = _bytes_or_none(fs, paths.record)
+        before = _snapshot(fs, [path for path in forgotten if path not in (paths.record, paths.pending)])
         started_at = env.now()
         write_applying(fs, paths, Applying(FULL_RESET_ID, _backup_stamp(backup), backup, started_at))
     except OSError as exc:
+        _quietly(lambda: clear_applying(fs, paths))  # nothing in the home changed: no reset to finish or restore
         return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
 
     env.ui.progress("reset", 0)
     try:
         report = full_remove(fs, paths.home, env.temp)
-        for path in _forgotten_by_full_reset(paths):
-            if not fs.delete(path):
-                raise OSError("cannot remove %s" % path)
+        _forget(fs, forgotten)
         write_json(fs, full_reset_done_path(paths), {"started_at": started_at})
     except Exception as exc:
+        _put_back_all(fs, before)
         return _roll_back(env, backup, record_bytes, exc)
 
     detail = _finish(env)

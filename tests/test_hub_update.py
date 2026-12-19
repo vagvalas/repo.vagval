@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -10,7 +11,7 @@ import hub_fakes  # noqa: F401  (sets up sys.path)
 from hub_fakes import REPO, FakeNet, addon_xml, index_xml, make_zip
 
 import make_hub
-from hublib.config import load_config
+from hublib.config import hub_dirs, load_config
 from hublib.feeds import parse_index
 from hublib.index import InvalidIndex, render_index
 from make_hub import (UpdateReport, commit_message, main, own_ids, released_dirs,
@@ -64,13 +65,13 @@ def setup_root(tmp_path, own=(), released=(), repository_addon=True):
         index_xml(addon_xml("plugin.video.leiaonly", "1.0")))
     if repository_addon:
         (root / "repo" / "repository.vagval").mkdir(parents=True)
-        hub_dirs = "".join("<dir><info>%s%s/addons.xml</info></dir>" % (HUB, n)
-                           for n in released)
+        hub_xml = "".join("<dir><info>%s%s/addons.xml</info></dir>" % (HUB, n)
+                          for n in released)
         (root / "repo" / "repository.vagval" / "addon.xml").write_bytes((
             '<addon id="repository.vagval" version="1.5">'
             '<extension point="xbmc.addon.repository">'
             "<dir><info>https://vagval.com/repo.vagval/repo/zips/addons.xml</info></dir>"
-            "%s</extension></addon>" % hub_dirs).encode("utf-8"))
+            "%s</extension></addon>" % hub_xml).encode("utf-8"))
     return str(root)
 
 
@@ -562,3 +563,86 @@ def test_script_runs_from_any_directory(tmp_path):
                           cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.returncode == 0, proc.stderr
     assert b"--repo-root" in proc.stdout
+
+
+# ---------------------------------------------------------------- release
+
+FIXTURES = os.path.join(REPO, "tests", "fixtures", "hub")
+SMALL_SOURCES = os.path.join(FIXTURES, "sources_small.json")
+LOCAL = "http://10.0.0.2:8000/"
+
+
+def release_addon(tmp_path):
+    """The 1.5 fixture rolled back to 1.4, written to tmp_path/addon.xml."""
+    data = read_bytes(os.path.join(FIXTURES, "repository_addon_1.5.xml"))
+    old = b'name="VagVal\'s repo" version="1.5"'
+    assert old in data
+    path = tmp_path / "addon.xml"
+    path.write_bytes(data.replace(old, b'name="VagVal\'s repo" version="1.4"'))
+    return path
+
+
+def repo_dirs(data):
+    root = ET.fromstring(data)
+    return root, root.find("extension[@point='xbmc.addon.repository']").findall("dir")
+
+
+def test_release_rewrites_addon_in_place(tmp_path, capsys):
+    addon = release_addon(tmp_path)
+    rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+               "--version", "1.5"])
+    assert rc == 0
+    root, dirs = repo_dirs(addon.read_bytes())
+    assert root.get("version") == "1.5"
+    assert root.get("name") == "VagVal Hub"
+    expected = hub_dirs(load_config(SMALL_SOURCES))
+    assert len(expected) == 6
+    hub = [d for d in dirs if d.findtext("info").startswith(HUB)]
+    assert [d.findtext("info") for d in hub] == \
+        [HUB + d.name + "/addons.xml" for d in expected]
+    assert [d.findtext("datadir") for d in hub] == [d.datadir for d in expected]
+    assert [d.findtext("info") for d in dirs[:3]] == [
+        "https://vagval.com/repo.vagval/%s/zips/addons.xml" % t
+        for t in ("repo", "leia", "matrix")]
+    assert len(dirs) == 3 + len(expected)
+    assert str(addon) in capsys.readouterr().out
+
+
+def test_release_output_and_base_url(tmp_path):
+    addon = release_addon(tmp_path)
+    before = addon.read_bytes()
+    out = tmp_path / "other.xml"
+    rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+               "--version", "1.5", "--output", str(out), "--base-url", LOCAL])
+    assert rc == 0
+    assert addon.read_bytes() == before
+    root, dirs = repo_dirs(out.read_bytes())
+    assert root.get("version") == "1.5"
+    infos = [d.findtext("info") for d in dirs]
+    hub = [i for i in infos if i.startswith(LOCAL + "hub/")]
+    assert len(hub) == 6
+    assert all(d.findtext("checksum").startswith(LOCAL + "hub/") for d in dirs[3:])
+    assert infos[0] == LOCAL + "repo/zips/addons.xml"
+    assert not any(i.startswith(HUB) for i in infos)
+
+
+def test_release_config_error_returns_2_and_leaves_addon(tmp_path, capsys):
+    addon = release_addon(tmp_path)
+    before = addon.read_bytes()
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"schema": 2}), encoding="utf-8")
+    rc = main(["release", "--sources", str(bad), "--addon", str(addon), "--version", "1.5"])
+    assert rc == 2
+    assert "schema" in capsys.readouterr().err
+    assert addon.read_bytes() == before
+
+
+def test_release_base_url_gets_trailing_slash(tmp_path):
+    addon = release_addon(tmp_path)
+    out = tmp_path / "other.xml"
+    rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+               "--version", "1.5", "--output", str(out), "--base-url", LOCAL.rstrip("/")])
+    assert rc == 0
+    _, dirs = repo_dirs(out.read_bytes())
+    assert dirs[0].findtext("info") == LOCAL + "repo/zips/addons.xml"
+    assert dirs[3].findtext("info").startswith(LOCAL + "hub/")

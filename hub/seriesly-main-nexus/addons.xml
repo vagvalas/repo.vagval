@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addons>
+<addon id="plugin.video.seriesly" name="Seriesly" version="1.25.0" provider-name="Seriesly">
+    <requires>
+        <import addon="xbmc.python" version="3.0.1" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="main.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <summary lang="el_GR">Σειρές, εκπομπές, παιδικά και αθλητικά από τα επίσημα sites των ελληνικών καναλιών</summary>
+        <summary lang="en_GB">Greek series, shows, kids and sports from the official channel websites</summary>
+        <description lang="el_GR">Το Seriesly οργανώνει σε έναν κατάλογο ό,τι τα ελληνικά κανάλια διαθέτουν δημόσια και δωρεάν στους επίσημους ιστότοπούς τους. Τα βίντεο παίζουν απευθείας από τους servers των ίδιων των καναλιών· χωρίς DRM, συνδρομητικό υλικό, ζωντανές μεταδόσεις και δελτία ειδήσεων.</description>
+        <description lang="en_GB">Seriesly brings together in one catalogue what Greek TV channels make publicly and freely available on their official websites. Videos play directly from the channels' own servers; no DRM, subscription content, live broadcasts or news bulletins.</description>
+        <platform>all</platform>
+        <license>Proprietary</license>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+</addons>

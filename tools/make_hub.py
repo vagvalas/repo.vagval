@@ -2,11 +2,18 @@
 """VagVal Hub: write hub/<dir>/addons.xml indexes that link other developers' addons.
 
     python tools/make_hub.py update --sources hub/sources.json --hub hub --repo-root .
+    python tools/make_hub.py release --sources hub/sources.json \\
+        --addon repo/repository.vagval/addon.xml --version 1.5 [--base-url URL] [--output PATH]
 
 `update` writes only under the hub folder. A source that misbehaves keeps its last
 good index; problems and failing sources are reported, not fatal (exit 0). A config
 error or an unreadable official Kodi index exits 2, the latter before anything is
 written.
+
+`release` is run by hand: it rewrites repository.vagval's addon.xml with one hub
+<dir> per hub dir and the given version (in place, or to --output). --base-url
+writes a local-test variant whose vagval.com URLs point at that server instead.
+Afterwards run _repo_generator.py and review the diff.
 """
 import argparse
 import os
@@ -22,6 +29,7 @@ from hublib.feeds import (AddonEntry, FeedError, Net, addon_xml_from_zip,  # noq
                           newest_zip, parse_addon_xml, parse_index)
 from hublib.index import (InvalidIndex, read_index, render_index,  # noqa: E402
                           validate_index, write_index)
+from hublib.repoaddon import render_repository_addon  # noqa: E402
 from hublib.resolve import resolve_tier  # noqa: E402
 
 Entries = Dict[str, AddonEntry]
@@ -292,6 +300,18 @@ def _write_text(path: str, text: str) -> None:
         f.write(text)
 
 
+def run_release(config: Config, addon_path: str, version: str,
+                output: Optional[str] = None, local_base: Optional[str] = None) -> int:
+    """Rewrite the repository addon.xml with this config's hub dirs. Returns the dir count."""
+    with open(addon_path, "rb") as f:
+        current = f.read()
+    dirs = hub_dirs(config)
+    data = render_repository_addon(current, dirs, config.base_url, version, local_base)
+    with open(output or addon_path, "wb") as f:
+        f.write(data)
+    return len(dirs)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="make_hub.py", description="VagVal Hub tool")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -302,6 +322,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="repository root (for repo/ and matrix/ ids, repository addon)")
     up.add_argument("--summary", help="write the markdown run summary here")
     up.add_argument("--message", help="write the commit message here")
+    rel = sub.add_parser("release",
+                         help="rewrite repository.vagval's addon.xml with the hub dirs (by hand)")
+    rel.add_argument("--sources", required=True, help="hub/sources.json")
+    rel.add_argument("--addon", required=True, help="repo/repository.vagval/addon.xml")
+    rel.add_argument("--version", required=True, help="new repository addon version")
+    rel.add_argument("--base-url",
+                     help="local-test variant: replace https://vagval.com/repo.vagval/ with this")
+    rel.add_argument("--output", help="write here instead of rewriting --addon in place")
     args = parser.parse_args(argv)
 
     try:
@@ -309,6 +337,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (ConfigError, ValueError, OSError) as e:
         print("make_hub: config error in %s: %s" % (args.sources, e), file=sys.stderr)
         return 2
+    if args.command == "release":
+        local_base = args.base_url
+        if local_base is not None and not local_base.endswith("/"):
+            local_base += "/"
+        target = args.output or args.addon
+        try:
+            count = run_release(config, args.addon, args.version, args.output, local_base)
+        except (OSError, ValueError, ET.ParseError) as e:
+            print("make_hub: release failed for %s: %s" % (args.addon, e), file=sys.stderr)
+            return 2
+        print("make_hub: wrote %s (version %s, %d hub dirs)" % (target, args.version, count))
+        return 0
     report = run_update(config, args.hub, args.repo_root, Net())
     summary = render_summary(report)
     if args.summary:

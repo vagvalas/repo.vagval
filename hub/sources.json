@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "base_url": "https://vagval.com/repo.vagval/hub/",
+  "tiers": [
+    {"name": "nexus", "minversion": "19.90.0", "maxversion": "20.89.99", "official": "https://mirrors.kodi.tv/addons/nexus/addons.xml.gz"},
+    {"name": "omega", "minversion": "20.90.0", "maxversion": "21.89.99", "official": "https://mirrors.kodi.tv/addons/omega/addons.xml.gz"},
+    {"name": "piers", "minversion": "21.90.0", "official": "https://mirrors.kodi.tv/addons/piers/addons.xml.gz"}
+  ],
+  "owners": {"script.module.resolveurl": "smrzips"},
+  "overrides": [],
+  "sources": [
+    {
+      "name": "umbrella", "kind": "feed",
+      "pick": ["plugin.video.umbrella"], "exclude": ["plugin.video.youtube"],
+      "dirs": [
+        {"name": "nexus", "minversion": "19.8.0", "maxversion": "20.89.0",
+         "info": "https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/nexus/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/nexus/zips/"},
+        {"name": "omega", "minversion": "20.90.0",
+         "info": "https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/omega/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/omega/zips/"}
+      ]
+    },
+    {
+      "name": "kodifitzwell", "kind": "feed",
+      "pick": ["plugin.video.pov"],
+      "dirs": [
+        {"name": "main", "minversion": "19.0.0",
+         "info": "https://kodifitzwell.github.io/repo/packages/addons.xml",
+         "datadir": "https://kodifitzwell.github.io/repo/"}
+      ]
+    },
+    {
+      "name": "coco", "kind": "feed",
+      "pick": ["script.module.cocoscrapers"],
+      "dirs": [
+        {"name": "main", "minversion": "19.0",
+         "info": "https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/"}
+      ]
+    },
+    {
+      "name": "prism", "kind": "feed",
+      "pick": ["plugin.video.prism"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/"}
+      ]
+    },
+    {
+      "name": "jurialmunkey", "kind": "feed",
+      "pick": ["plugin.video.themoviedb.helper"],
+      "dirs": [
+        {"name": "repo",
+         "info": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/"},
+        {"name": "omega", "minversion": "20.9.1",
+         "info": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/omega/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/omega/zips/"},
+        {"name": "piers", "minversion": "21.90.901",
+         "info": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/piers/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/piers/zips/"}
+      ]
+    },
+    {
+      "name": "a4ksubs", "kind": "feed",
+      "pick": ["service.subtitles.a4ksubtitles"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/newt-sc/a4kSubtitles/master/packages/addons.xml",
+         "datadir": "https://github.com/newt-sc/a4kSubtitles/archive"}
+      ]
+    },
+    {
+      "name": "jacktook", "kind": "feed",
+      "pick": ["plugin.video.jacktook"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/Sam-Max/repository.jacktook/master/repo/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/Sam-Max/repository.jacktook/master/repo/zips/"}
+      ]
+    },
+    {
+      "name": "otaku", "kind": "feed",
+      "pick": ["plugin.video.otaku"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/"}
+      ]
+    },
+    {
+      "name": "twilight0", "kind": "feed",
+      "pick": ["plugin.video.alivegr", "plugin.video.ert.gr", "plugin.video.skai.gr",
+               "plugin.video.star.gr", "plugin.video.antenna.gr", "plugin.video.alphatv.gr",
+               "plugin.video.megatv.com", "plugin.video.novasports.gr", "plugin.audio.eradio.gr",
+               "service.subtitles.subtitles.gr"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/addons.xml.gz",
+         "datadir": "https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/"},
+        {"name": "libs",
+         "info": "https://raw.githubusercontent.com/Twilight0/repository.twilight0.libs/master/repo_dir/addons.xml.gz",
+         "datadir": "https://raw.githubusercontent.com/Twilight0/repository.twilight0.libs/master/repo_dir/"}
+      ]
+    },
+    {
+      "name": "smrzips", "kind": "feed",
+      "pick": [],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/Gujal00/smrzips/master/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/Gujal00/smrzips/master/zips/"}
+      ]
+    },
+    {
+      "name": "bugatsinho", "kind": "feed",
+      "pick": ["service.subtitles.greeksubs", "plugin.video.cartoonsgr"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/_zips"}
+      ]
+    },
+    {
+      "name": "peno64", "kind": "feed",
+      "pick": ["service.subtitles.opensubtitles-com-dualsub"],
+      "dirs": [
+        {"name": "repo",
+         "info": "https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/"},
+        {"name": "matrix", "minversion": "19.0.0",
+         "info": "https://raw.githubusercontent.com/peno64/repository.peno64/master/matrix/zips/addons.xml",
+         "datadir": "https://raw.githubusercontent.com/peno64/repository.peno64/master/matrix/zips/"}
+      ]
+    },
+    {
+      "name": "seriesly", "kind": "feed",
+      "pick": ["plugin.video.seriesly"],
+      "dirs": [
+        {"name": "main",
+         "info": "https://hermesgr.github.io/SerieslyGR/repo/addons.xml",
+         "datadir": "https://hermesgr.github.io/SerieslyGR/repo/zips/"}
+      ]
+    },
+    {
+      "name": "tikipeter", "kind": "folder",
+      "pick": ["plugin.video.fen"],
+      "github": "Tikipeter/Tikipeter.github.io", "folder": "packages",
+      "dirs": [
+        {"name": "main", "datadir": "https://tikipeter.github.io/packages/"}
+      ]
+    }
+  ]
+}

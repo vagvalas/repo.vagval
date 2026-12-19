@@ -249,6 +249,8 @@ def test_commit_message_single_and_many():
         "hub: 3 changes", "", "a 1 → 2", "b new", "c removed"]
     none = UpdateReport([], [], [], [], [])
     assert commit_message(none).splitlines() == ["hub: no changes"]
+    refresh = UpdateReport([], ["p"], [], [], ["prism-main-omega"])
+    assert commit_message(refresh).splitlines() == ["hub: metadata refresh"]
 
 
 def test_update_never_writes_outside_hub(tmp_path):
@@ -282,6 +284,56 @@ def test_missing_zip_without_previous_is_dropped(tmp_path):
     assert versions(hub, UMB_DIR) == {}
     assert "plugin.video.umbrella: zip missing, dropped" in report.problems
     assert report.changes == []
+
+
+def test_dropped_dependency_drops_dependents(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    net = make_net(feed=((UMB, "6.8.04", [("lib.x", "1.0", False)]), ("lib.x", "1.0")),
+                   missing={("lib.x", "1.0")})
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {}
+    assert "lib.x: zip missing, dropped" in report.problems
+    assert "plugin.video.umbrella: dropped (needs lib.x, whose zip is missing)" \
+        in report.problems
+    assert report.changes == []
+
+
+def test_cascade_repeats_and_ignores_optional_requirements(tmp_path):
+    q, mid, lib = "plugin.video.q", "script.module.mid", "script.module.libx"
+    cfg, _, root, hub = env(tmp_path, sources=(dict(UMBRELLA, pick=[UMB, q]),))
+    net = make_net(feed=((UMB, "6.8.04", [(lib, "1.0", True)]),
+                         (q, "1.0", [(mid, "1.0", False)]),
+                         (mid, "1.0", [(lib, "1.0", False)]),
+                         (lib, "1.0")),
+                   missing={(lib, "1.0")})
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
+    assert "script.module.mid: dropped (needs script.module.libx, whose zip is missing)" \
+        in report.problems
+    assert "plugin.video.q: dropped (needs script.module.mid, whose zip is missing)" \
+        in report.problems
+
+
+def test_dependency_kept_at_older_version_does_not_cascade(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03", [("lib.x", "1.0", False)]),
+                                              ("lib.x", "1.0"))))
+    net = make_net(feed=((UMB, "6.8.04", [("lib.x", "1.0", False)]), ("lib.x", "1.1")),
+                   missing={("lib.x", "1.1")})
+    net.ok_urls.add(umb_zip("lib.x", "1.0"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04", "lib.x": "1.0"}
+    assert "lib.x 1.1: zip missing, kept 1.0" in report.problems
+    assert not any("dropped" in p for p in report.problems)
+
+
+def test_metadata_only_change_commits_as_metadata_refresh(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.04", (), None, "old"),)))
+    report = run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.04", (), None, "new"),)))
+    assert report.changes == []
+    assert report.changed_dirs == [UMB_DIR]
+    assert commit_message(report).splitlines() == ["hub: metadata refresh"]
 
 
 def test_changes_report_versions_and_removals_sorted(tmp_path):

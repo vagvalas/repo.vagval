@@ -114,7 +114,8 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
-                url_ok: Callable[[str], bool], problems: List[str]) -> List[AddonEntry]:
+                url_ok: Callable[[str], bool], problems: List[str],
+                dropped: Set[str]) -> List[AddonEntry]:
     kept = []  # type: List[AddonEntry]
     for entry in entries:
         url = _zip_url(d.datadir, entry)
@@ -128,7 +129,32 @@ def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
             problems.append("%s %s: zip missing, kept %s"
                             % (entry.addon_id, entry.version, old.version))
         else:
+            dropped.add(entry.addon_id)
             problems.append("%s: zip missing, dropped" % entry.addon_id)
+    return kept
+
+
+def _check_tier(tier_dirs: List[HubDir], placed: Dict[str, List[AddonEntry]],
+                last: Dict[str, Entries], url_ok: Callable[[str], bool],
+                problems: List[str]) -> Dict[str, List[AddonEntry]]:
+    """Zip-check one tier's dirs, then drop whatever needs a dropped id, until stable."""
+    dropped = set()  # type: Set[str]
+    kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], url_ok,
+                                problems, dropped)
+            for d in tier_dirs}
+    changed = bool(dropped)
+    while changed:
+        changed = False
+        for d in tier_dirs:
+            for entry in list(kept[d.name]):
+                need = [r.addon_id for r in entry.requires
+                        if not r.optional and r.addon_id in dropped]
+                if need:
+                    kept[d.name].remove(entry)
+                    dropped.add(entry.addon_id)
+                    problems.append("%s: dropped (needs %s, whose zip is missing)"
+                                    % (entry.addon_id, need[0]))
+                    changed = True
     return kept
 
 
@@ -201,6 +227,12 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
             checked[url] = net.url_ok(url)
         return checked[url]
 
+    final = {}  # type: Dict[str, List[AddonEntry]]
+    for tier in config.tiers:
+        final.update(_check_tier([d for d in dirs if d.tier == tier.name
+                                  and d.source not in failed],
+                                 placed, last, url_ok, problems))
+
     changes = set()  # type: Set[str]
     for source in config.sources:
         mine = [d for d in dirs if d.source == source.name]
@@ -208,8 +240,7 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
         if source.name not in failed:
             try:
                 for d in mine:
-                    entries = _check_zips(d, placed.get(d.name, []), last[d.name],
-                                          url_ok, problems)
+                    entries = final[d.name]
                     data = render_index(entries)
                     validate_index(data)
                     rendered.append((d, entries, data))
@@ -252,7 +283,7 @@ def commit_message(report: UpdateReport) -> str:
     if n == 1:
         return "hub: %s\n" % report.changes[0]
     if n == 0:
-        return "hub: no changes\n"
+        return "hub: metadata refresh\n" if report.changed_dirs else "hub: no changes\n"
     return "\n".join(["hub: %d changes" % n, ""] + report.changes) + "\n"
 
 

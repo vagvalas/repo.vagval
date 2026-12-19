@@ -74,6 +74,8 @@ def _mutate(raw, mutation):
         raw["builtin"] = ["script.module.pil", 3]
     elif mutation == "builtin with an empty id":
         raw["builtin"] = ["script.module.pil", ""]
+    elif mutation == "owner contradicts another source's pick":
+        raw["owners"]["plugin.video.fen"] = "umbrella"
     else:
         raise AssertionError(mutation)
 
@@ -87,7 +89,8 @@ def _mutate(raw, mutation):
     ("duplicate source name", "duplicate"),
     ("builtin not a list", "builtin"),
     ("builtin with a non-string id", "builtin"),
-    ("builtin with an empty id", "builtin")])
+    ("builtin with an empty id", "builtin"),
+    ("owner contradicts another source's pick", "plugin.video.fen")])
 def test_load_config_rejects(tmp_path, mutation, message):
     raw = _raw()
     _mutate(raw, mutation)
@@ -109,3 +112,20 @@ def test_builtin_is_read_as_a_set(tmp_path):
     p.write_text(json.dumps(raw), encoding="utf-8")
     assert load_config(str(p)).builtin == frozenset(
         ["script.module.pil", "inputstream.adaptive"])
+
+
+def test_owner_that_is_the_picking_source_is_accepted(tmp_path):
+    raw = _raw()
+    raw["owners"]["plugin.video.fen"] = "tikipeter"
+    p = tmp_path / "sources.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    assert load_config(str(p)).owners["plugin.video.fen"] == "tikipeter"
+
+
+def test_real_sources_json_is_consistent():
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    names = [s.name for s in cfg.sources]
+    assert len(names) == len(set(names))
+    assert hub_dirs(cfg)
+    assert all(owner in names for owner in cfg.owners.values())
+    assert cfg.builtin

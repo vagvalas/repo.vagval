@@ -60,8 +60,9 @@ class Config:
     owners: Dict[str, str]
     overrides: FrozenSet[str]
     sources: Tuple[Source, ...]
-    # Ids Kodi ships itself (system/addon-manifest.xml) that are not in the official
-    # index; a requirement on one is left to Kodi, like xbmc.* / kodi.*.
+    # Ids Kodi bundles itself (system/addon-manifest.xml). A requirement on one is
+    # left to Kodi, like xbmc.* / kodi.*: these ids are never resolved or listed,
+    # whether or not the official index also has them.
     builtin: FrozenSet[str] = frozenset()
 
 
@@ -160,6 +161,9 @@ def load_config(path: str) -> Config:
     for addon, owner in owners.items():
         if owner not in seen:
             raise ConfigError("owners: %s names unknown source %r" % (addon, owner))
+        if addon in picked and picked[addon] != owner:
+            raise ConfigError("owners: %s names %s, but %s picks it"
+                              % (addon, owner, picked[addon]))
     overrides = frozenset(_str_list(raw.get("overrides", []), "overrides"))
     builtin = _str_list(raw.get("builtin", []), "builtin")
     if not all(x.strip() for x in builtin):

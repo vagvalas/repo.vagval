@@ -4,8 +4,9 @@ run_first_start goes:
 1. Interrupted apply: applying.json is there, and neither the pending marker the apply writes once it is done
    (applied_at = applying.json's started_at) nor a completed install record written by that apply says it
    finished. The home is half-installed: offer its backup (restore is the caller's, it writes its own markers), or
-   say there is none. applying.json is removed either way, so installs are not blocked for good. One that names a
-   finished apply is only a leftover: it is removed, and setup goes on.
+   say there is none. applying.json is removed either way, so installs are not blocked for good, and so is a waiting
+   preset marker, whose saved logins (keep/PRESET_LOGINS) go to the login retry, whatever the answer. One that names
+   a finished apply is only a leftover: it is removed, and setup goes on.
 2. Nothing pending: retry the logins still waiting (keep/pending_logins.json) and stop.
 3. Count the attempt in pending.json before any work, and give up after MAX_ATTEMPTS: Kodi killed mid-way (or a
    tvOS storage purge) runs it again on the next start, but never forever. Giving up moves the marker to
@@ -31,7 +32,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, List, Optional
 
 from .fs import FS
-from .installer import KEEP_FILES_JSON, KEEP_LOGINS
+from .installer import KEEP_FILES_JSON, KEEP_LOGINS, hand_preset_logins_to_retry
 from .keepmap import KeepMap, restore_logins
 from .record import (
     FULL_RESET_ID,
@@ -261,8 +262,10 @@ def _interrupted(
             return None
         _quietly(lambda: fs.delete(full_reset_done_path(paths)))
         return None
-    # Any pending marker here is older than the unfinished apply (or damaged): it no longer fits the home.
+    # Any pending marker here is older than the unfinished apply (or damaged): it no longer fits the home. The logins
+    # a smart reset saved for its Phase B go to the login retry first, never orphaned (a restore would move them too).
     _quietly(lambda: clear_pending(fs, paths))
+    _quietly(lambda: hand_preset_logins_to_retry(fs, paths))
     _quietly(lambda: clear_preset_marker(fs, paths))
     _quietly(lambda: fs.delete(full_reset_done_path(paths)))
     # Removed before restore runs: a restore writes its own applying.json, which must stay if it fails too.
@@ -393,7 +396,7 @@ def retry_setup(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap) -> FirstR
     Raises UnfinishedApply, changing nothing, when applying.json names an apply that did not finish (also when it is
     damaged): first start, on the next Kodi start, offers its backup.
     """
-    if fs.exists(paths.applying) and not _apply_finished(fs, paths, read_applying(fs, paths)):
+    if apply_unfinished(fs, paths):
         raise UnfinishedApply("%s names an install that did not finish: restart Kodi to restore its backup" % (
             paths.applying,
         ))  # fmt: skip
@@ -413,10 +416,20 @@ def retry_setup(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap) -> FirstR
     return _run(fs, paths, ops, km, pending)
 
 
+def apply_unfinished(fs: FS, paths: WizardPaths) -> bool:
+    """True when applying.json names an apply that did not finish (also when it is damaged): nothing may be set up
+    over that home, and first start offers its backup on the next Kodi start. Raises OSError when a state file
+    cannot be read."""
+    return fs.exists(paths.applying) and not _apply_finished(fs, paths, read_applying(fs, paths))
+
+
 def setup_unfinished(fs: FS, paths: WizardPaths) -> bool:
-    """True when Finish build setup has work to do: a pending or given-up marker is there, or the install record
-    is incomplete or lists binary addons that failed. Raises OSError when install.json cannot be read."""
-    if fs.exists(paths.pending) or fs.exists(_gave_up_paths(paths).pending) or fs.exists(paths.preset_marker):
+    """True when Finish build setup has work to do: a pending or given-up marker or a usable preset marker is there
+    (a damaged one can never run), or the install record is incomplete or lists binary addons that failed. Raises
+    OSError when install.json or the preset marker cannot be read."""
+    if fs.exists(paths.pending) or fs.exists(_gave_up_paths(paths).pending):
+        return True
+    if read_preset_marker(fs, paths) is not None:
         return True
     rec = read_record(fs, paths)
     return rec is not None and (not rec.complete or bool(rec.failed_binaries))

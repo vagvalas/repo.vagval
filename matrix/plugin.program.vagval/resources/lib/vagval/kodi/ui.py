@@ -1,6 +1,6 @@
-"""The wizard's UI layer: its strings, list items and dialogs, the preset catalog and keepmap as the screens load them,
-the checklist's labels, the install environment and the progress dialogs the installer and a preset's setup run in,
-and how an install outcome and a setup's result are told to the user.
+"""The wizard's UI layer: its strings, list items and dialogs, the preset catalog, keepmap and DNS help as the screens
+load them, the checklist's labels, the install environment and the progress dialogs the installer and a preset's
+setup run in, and how an install outcome and a setup's result are told to the user.
 
 An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
 write its settings over the new files) while the user reads one. The question before it says so (closing_note).
@@ -22,7 +22,8 @@ import xbmcaddon
 import xbmcgui
 import xbmcplugin
 
-from vagval import ADDON_ID, KEEPMAP_URL, PRESETS_URL
+from vagval import ADDON_ID, DNS_HELP_URL, KEEPMAP_URL, PRESETS_URL
+from vagval.core.dns import DnsHelp, parse_dns_help
 from vagval.core.download import DownloadError, Opener, fetch_bytes
 from vagval.core.firstrun import MAX_ATTEMPTS
 from vagval.core.installer import NOW_FORMAT, InstallEnv, InstallOutcome, InstallUI
@@ -49,6 +50,7 @@ _T = TypeVar("_T")
 _RESOURCES = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 BUNDLED_KEEPMAP = os.path.join(_RESOURCES, "keepmap.json")
 BUNDLED_PRESETS = os.path.join(_RESOURCES, "presets.json")
+BUNDLED_DNS_HELP = os.path.join(_RESOURCES, "dns-help.json")
 
 CR = "[CR]"  # a line break in a Kodi dialog
 DETAIL_LINES = 10  # the lines of a cause shown under a message; the rest are counted
@@ -302,7 +304,7 @@ class Listing:
         xbmcplugin.addDirectoryItem(handle=self.handle, url=self.url(action, **params), listitem=item, isFolder=folder)
 
 
-# ---- the keepmap and the preset catalog ------------------------------------------------------------
+# ---- the keepmap, the preset catalog and the DNS help -----------------------------------------------
 
 
 def bundled_keepmap() -> KeepMap:
@@ -354,6 +356,19 @@ def load_presets(opener: Opener) -> Tuple[List[Preset], str, str]:
     if presets is None:
         return [], text(S.UNREACHABLE), fetch_error
     return presets, "", fetch_error
+
+
+def load_dns_help(opener: Opener) -> DnsHelp:
+    """The DNS check's per-platform help: the published copy (DNS_HELP_URL) when it can be fetched and parses (then
+    kept in the wizard's cache), else the copy fetched last time, else the bundled resources/dns-help.json
+    (remote.load_document)."""
+    doc, source, fetch_error = load_document(
+        KodiFS(), lambda: fetch_bytes(DNS_HELP_URL, opener), parse_dns_help, _cache_file("dns-help.json"),
+        BUNDLED_DNS_HELP,
+    )  # fmt: skip
+    if fetch_error:
+        log("the DNS help could not be fetched (%s): using the %s copy" % (fetch_error, source or "bundled"))
+    return doc if doc is not None else parse_dns_help(KodiFS().read_bytes(BUNDLED_DNS_HELP))  # it always parses
 
 
 # ---- the checklist ---------------------------------------------------------------------------------

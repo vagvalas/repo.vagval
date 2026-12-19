@@ -2,26 +2,34 @@
 
 route(sys.argv) runs one plugin call: argv is [base_url, handle, "?action=...&..."]. A screen (home, presets, backups,
 maintenance, about) is a directory listing; every other action is what a clicked item does (Kodi runs it
-with handle -1) and shows dialogs. service_main() runs once at Kodi start: it finishes a pending install and returns.
+with handle -1) and shows dialogs. service_main() runs once at Kodi start: it finishes a pending install, runs Phase B
+of a waiting preset (after a smart reset, or an On top setup Kodi stopped), checks for a preset update once a day,
+and returns.
 
 Installing a preset (the "preset" action, spec §6.3-6.4): the checklist (everything ticked), the mode question (On
 top or Smart reset), the question that says what will happen, then Phase A in a progress dialog. A smart reset closes
 Kodi and Phase B runs at the next start; On top runs Phase B at once and shows its result, whose retry question runs
-the parts that failed again (the "retry" action does the same from Home).
+the parts that failed again (the "retry" action does the same from Home). Maintenance -> Finish setup runs a waiting
+preset's Phase B in front, like On top.
+
+FULL reset asks twice (the first question says what goes and that Kodi closes), then runs behind its automatic backup
+and closes Kodi. The DNS check asks bash.ws which resolvers answer: all public says OK; otherwise (the provider's, or
+a check that could not tell, never OK) the help for this device in a text viewer, then "Check again?".
 
 What the core does not expect (a bug, a device that answers oddly) never reaches the user as a traceback: route and
 service_main log it with xbmc.LOGERROR and show one generic message.
 
 One thing changes the Kodi home at a time: a busy lock on the home window (FIRSTRUN_PROPERTY) says who holds it,
-first-start setup (the service, or Maintenance -> Finish setup) or an install, restore or backup. Each of them
-refuses to start while it is set, holds it while it runs and clears it at the end; the service skips first start.
+first-start setup (the service, or Maintenance -> Finish setup) or an install, FULL reset, restore or backup. Each of
+them refuses to start while it is set, holds it while it runs and clears it at the end; the service skips first start.
+A retry a setup's result asks for runs under the lock that setup holds.
 """
 
 import dataclasses
 import datetime
 import os
 import re
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, TypeVar
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple, TypeVar
 from urllib.parse import parse_qsl
 
 import xbmc
@@ -29,11 +37,20 @@ import xbmcgui
 import xbmcplugin
 
 from vagval import VERSION
-from vagval.core.firstrun import GAVE_UP_FILE, UnfinishedApply, retry_setup, run_first_start, setup_unfinished
+from vagval.core.dns import BashWsProbe, DnsProbeError, DnsVerdict, classify, help_platform, help_text
+from vagval.core.download import Opener
+from vagval.core.firstrun import (
+    GAVE_UP_FILE,
+    UnfinishedApply,
+    apply_unfinished,
+    retry_setup,
+    run_first_start,
+    setup_unfinished,
+)
 from vagval.core.fs import FS
-from vagval.core.installer import make_backup, restore_backup, start_preset
+from vagval.core.installer import full_reset, hand_preset_logins_to_retry, make_backup, restore_backup, start_preset
 from vagval.core.keepmap import KeepMap
-from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails
+from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails, should_check_updates
 from vagval.core.package import PackageError
 from vagval.core.presetrun import REPOSITORY_ID, SetupResult, replaced_addons, run_preset_setup
 from vagval.core.presets import (
@@ -50,7 +67,17 @@ from vagval.core.presets import (
     select_parts,
     ticked_from_rows,
 )
-from vagval.core.record import InstallRecord, WizardPaths, read_pending, read_record, write_record
+from vagval.core.record import (
+    InstallRecord,
+    WizardPaths,
+    clear_preset_marker,
+    read_json,
+    read_pending,
+    read_preset_marker,
+    read_record,
+    write_json,
+    write_record,
+)
 from vagval.core.reset import installed_addons, keep_choice_for, smart_keep, smart_preview
 from vagval.core.versions import in_range, kodi_major
 from vagval.kodi import env as kodi
@@ -62,14 +89,19 @@ HOME_WINDOW = 10000
 # The busy lock: a home window property whose value says who holds it (see the module docstring).
 FIRSTRUN_PROPERTY = "vagval.firstrun"
 HOLDER_FIRSTRUN = "firstrun"  # first-start setup: the service's Phase B, or Finish setup
-HOLDER_INSTALL = "install"  # an install, a restore or a backup
+HOLDER_INSTALL = "install"  # an install, a FULL reset, a restore or a backup
 LOG_LINES = 300  # the lines of the Kodi log View the Kodi log shows
 HOME_FETCH_TIMEOUT_S = 5  # Home's catalog fetch (the update row): a stuck network must not hold Home for 30 s
 _BROWSE_WRITABLE_FOLDER = 3  # Dialog().browse type: ShowAndGetWriteableDirectory
 _BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what installer.make_backup names a backup
 _PLATFORM_NAMES = {
     "windows": "Windows", "osx": "macOS", "tvos": "tvOS", "ios": "iOS", "android": "Android", "linux": "Linux",
+    "libreelec": "LibreELEC", "coreelec": "CoreELEC",
 }  # fmt: skip
+# The DNS help speaks of the device the user changes (About keeps Kodi's own platform names).
+_DNS_PLATFORM_NAMES = dict(_PLATFORM_NAMES, tvos="Apple TV", ios="iPhone / iPad")
+OWNER_NAME_MAX = 60  # the longest resolver owner name the DNS check shows (bash.ws reports them)
+_LABEL_MARKUP = re.compile(r"\[/?[A-Za-z]+[^\[\]]*\]")  # [COLOR red], [/COLOR], [B], [CR], ...
 SEPARATOR = "\u2014" * 12  # sets FULL reset apart, last on Home
 _MODES = (("on_top", S.MODE_ON_TOP), ("smart", S.MODE_SMART))  # the mode question's answers (installer.PRESET_MODES)
 
@@ -288,6 +320,87 @@ def _restore_now(path: str) -> None:
         _restore_with(path)
 
 
+def _full_reset(params: Params) -> None:
+    _while_holding(HOLDER_INSTALL, _full_reset_now)
+
+
+def _full_reset_now() -> None:
+    """Ask twice (the first question says what goes and that Kodi closes), then the FULL reset in a progress dialog
+    and how it went: Kodi closes at once when it went through."""
+    if not ui.yesno(ui.with_closing_note(text(S.CONFIRM_FULL_RESET))):
+        return
+    if not ui.yesno(text(S.CONFIRM_FULL_RESET_AGAIN)):
+        return
+    ui.show_outcome(ui.with_progress(lambda progress: full_reset(ui.make_install_env(progress))))
+
+
+# ---- the DNS check ---------------------------------------------------------------------------------
+
+
+def _plain_name(name: str) -> str:
+    """A resolver owner's name as bash.ws reports it, made safe to show: Kodi label markup ([COLOR red], [B], [CR], ...)
+    and any other square bracket removed, the spaces made single, cut to OWNER_NAME_MAX characters ("?" when nothing
+    is left)."""
+    plain = " ".join(_LABEL_MARKUP.sub("", name).replace("[", "").replace("]", "").split())
+    if len(plain) > OWNER_NAME_MAX:
+        plain = plain[:OWNER_NAME_MAX - 1].rstrip() + "\u2026"
+    return plain or "?"
+
+
+def _shown_names(names: Iterable[str]) -> str:
+    """The resolver names of a verdict as the DNS texts show them: each made plain, each once, the list capped."""
+    return ", ".join(ui.capped(list(dict.fromkeys(_plain_name(name) for name in names))))
+
+
+def _dns(params: Params) -> None:
+    """The DNS check: OK (all public) ends it; otherwise the advice and the help for this device, then "Check
+    again?", whose yes checks again."""
+    while True:
+        verdict, advice = _check_dns()
+        if verdict.status == "ok":
+            ui.ok(text(S.DNS_OK, names=_shown_names(verdict.public)))
+            return
+        xbmcgui.Dialog().textviewer(text(S.DNS_CHECK), advice)
+        if not ui.yesno(text(S.DNS_AGAIN)):
+            return
+
+
+def _check_dns() -> Tuple[DnsVerdict, str]:
+    """(verdict, advice), found with a progress dialog on screen: which resolvers answer for this connection
+    (dns.BashWsProbe), and unless they are all public, what to tell the user with the help for this device. A probe
+    that cannot tell (bash.ws down or blocked, an unexpected answer, no DNS rows) is status "unknown", never "ok"."""
+    opener = kodi.make_kodi_opener()
+    dialog = xbmcgui.DialogProgress()
+    dialog.create(text(S.TITLE), text(S.DNS_CHECKING))
+    try:
+        try:
+            verdict = classify(BashWsProbe(opener, kodi.lookup_host).resolvers())
+        except DnsProbeError as exc:
+            ui.log("the DNS check could not run: %s" % exc, xbmc.LOGWARNING)
+            verdict = DnsVerdict("unknown", (), ())
+        else:
+            if verdict.status == "unknown":
+                ui.log("the DNS check could not tell: bash.ws reported no DNS resolver", xbmc.LOGWARNING)
+        if verdict.status == "ok":
+            return verdict, ""
+        return verdict, _dns_advice(verdict, opener)
+    finally:
+        dialog.close()
+
+
+def _dns_advice(verdict: DnsVerdict, opener: Opener) -> str:
+    """S.DNS_PROVIDER (the provider's resolvers) or S.DNS_FAILED (the check could not tell), naming this device, then
+    the help for it: LibreELEC and CoreELEC told from other Linux by /etc/os-release, in Kodi's language."""
+    platform = kodi.detect_platform()
+    where = help_platform(platform, kodi.read_os_release() if platform == "linux" else "")
+    name = _DNS_PLATFORM_NAMES.get(where, where)
+    if verdict.status == "provider":
+        lead = text(S.DNS_PROVIDER, names=_shown_names(verdict.providers), platform=name)
+    else:
+        lead = text(S.DNS_FAILED, platform=name)
+    return lead + "\n\n" + help_text(ui.load_dns_help(opener), where, kodi.ui_language())
+
+
 # ---- installing a preset ---------------------------------------------------------------------------
 
 
@@ -389,6 +502,28 @@ def _run_setup(ops: KodiPlatformOps, km: KeepMap, setup_ui: Callable[[], ui.Dial
 def _show_result(result: Optional[SetupResult]) -> bool:
     """Show a setup's result (none when no setup ran); True when the user wants the failed parts retried now."""
     return result is not None and ui.show_setup_result(result)
+
+
+def _setup_then_retry(preset_id: str, ops: KodiPlatformOps, km: KeepMap,
+                      setup_ui: Callable[[], ui.DialogSetupUI]) -> None:  # fmt: skip
+    """Phase B of the waiting preset (preset_id) in setup_ui(), then its result; a yes to the result's retry question
+    runs the failed parts again (_retry_now), under the lock the caller holds. An aborted setup shows nothing."""
+    if _show_result(_run_setup(ops, km, setup_ui)):
+        _retry_now(preset_id)
+
+
+def _drop_damaged_marker(fs: FS, paths: WizardPaths) -> None:
+    """A preset marker that is there but does not read as one (damaged) can never run, and would keep Finish setup
+    waiting for good: it is removed (logged at LOGWARNING), and the logins a smart reset saved for its Phase B go to
+    the login retry first (never orphaned). One that cannot be read at all is left for the next try."""
+    try:
+        if not fs.exists(paths.preset_marker) or read_preset_marker(fs, paths) is not None:
+            return
+        ui.log("%s is damaged and can never run: removing it" % paths.preset_marker, xbmc.LOGWARNING)
+        hand_preset_logins_to_retry(fs, paths)
+        clear_preset_marker(fs, paths)
+    except OSError as exc:
+        ui.log("cannot remove the damaged preset marker: %s" % ui.describe(exc), xbmc.LOGWARNING)
 
 
 def _retry(params: Params) -> None:
@@ -501,8 +636,19 @@ def _finish_setup() -> None:
 
 
 def _finish_setup_now() -> bool:
-    """Run Finish setup; True when it ran (the screens may have changed)."""
+    """Run Finish setup; True when it ran (the screens may have changed). A waiting preset runs its Phase B in front
+    (refused while a reset is unfinished: the next Kodi start offers its backup), with its result and the retry the
+    result asks for, under the lock Finish setup holds; otherwise v2's retry_setup runs."""
     fs, paths = KodiFS(), ui.wizard_paths()
+    _drop_damaged_marker(fs, paths)
+    marker = read_preset_marker(fs, paths)
+    if marker is not None:
+        if apply_unfinished(fs, paths):
+            ui.ok(text(S.UNFINISHED_INSTALL))
+            return False
+        _setup_then_retry(marker.preset_id, KodiPlatformOps(), ui.load_keepmap(kodi.make_kodi_opener()),
+                          ui.ProgressSetupUI)  # fmt: skip
+        return True
     # Decided before the run: a ValueError from inside it is a failure of the run, for the route boundary.
     if _nothing_to_finish(fs, paths):
         ui.ok(text(S.NOTHING_TO_FINISH))
@@ -552,6 +698,8 @@ _ACTIONS = {
     "retry": _retry,
     "backup_now": _backup_now,
     "restore": _restore,
+    "full_reset": _full_reset,
+    "dns": _dns,
     "maint": _maint,
     "noop": _noop,
 }  # type: Dict[str, Callable[[Params], None]]
@@ -602,11 +750,14 @@ def route(argv: List[str]) -> None:
 
 
 def _setup_work(fs: FS, paths: WizardPaths) -> bool:
-    """True when first start has something to do (an install to finish, or logins waiting for their addon)."""
-    return any(fs.exists(path) for path in (paths.applying, paths.pending, paths.pending_logins))
+    """True when first start has something to do (an install to finish, a preset's Phase B, or logins waiting for
+    their addon)."""
+    return any(fs.exists(path) for path in (paths.applying, paths.pending, paths.pending_logins, paths.preset_marker))
 
 
 def _first_start() -> None:
+    """Holding the busy lock: v2's first start (an install or restore to finish, an interrupted change to offer the
+    backup of), then, unless that found an interrupted change, Phase B of a waiting preset in the background."""
     window = xbmcgui.Window(HOME_WINDOW)
     holder = window.getProperty(FIRSTRUN_PROPERTY)
     if holder:
@@ -621,14 +772,59 @@ def _first_start() -> None:
         def restore(backup_zip: str) -> None:
             _restore_with(backup_zip, km)
 
-        run_first_start(fs, paths, KodiPlatformOps(), km, restore=restore)
+        _drop_damaged_marker(fs, paths)
+        ops = KodiPlatformOps()
+        first = run_first_start(fs, paths, ops, km, restore=restore)
+        if first is not None and first.status == "interrupted":
+            return  # the waiting preset was forgotten with the change it belonged to
+        marker = read_preset_marker(fs, paths)
+        if marker is not None:
+            _setup_then_retry(marker.preset_id, ops, km, ui.BackgroundSetupUI)
     finally:
         window.clearProperty(FIRSTRUN_PROPERTY)
 
 
+def _read_state(fs: FS, paths: WizardPaths) -> Dict[str, Any]:
+    try:
+        return read_json(fs, paths.settings_state) or {}
+    except OSError as exc:
+        ui.log("cannot read %s: %s" % (paths.settings_state, ui.describe(exc)), xbmc.LOGWARNING)
+        return {}
+
+
+def _update_check() -> None:
+    """Once a day: a notification when the catalog has a newer version of the installed preset for this Kodi. Not
+    while Kodi is shutting down."""
+    if xbmc.Monitor().abortRequested():
+        return
+    fs, paths = KodiFS(), ui.wizard_paths()
+    record = _record(fs, paths)
+    if record is None:
+        return
+    state = _read_state(fs, paths)
+    last = state.get("last_update_check")
+    now = datetime.datetime.now().replace(microsecond=0).isoformat()
+    if not should_check_updates(last if isinstance(last, str) else "", now):
+        return
+    state["last_update_check"] = now  # an attempt counts, online or not: never more than once a day
+    try:
+        write_json(fs, paths.settings_state, state)
+    except OSError as exc:
+        ui.log("cannot write %s: %s" % (paths.settings_state, ui.describe(exc)), xbmc.LOGWARNING)
+    catalog = ui.load_presets(kodi.make_kodi_opener())[0]
+    update = find_update(presets_for_kodi(catalog, kodi.kodi_version()), record.build_id, record.version)
+    if update is not None:
+        ui.notify(text(S.UPDATE_NOTICE, name=update.name, version=update.version))
+
+
 def service_main() -> None:
-    """Kodi start: finish a pending install; then return (not a monitor loop)."""
+    """Kodi start: finish a pending install and a waiting preset's setup, then the daily update check; then return
+    (not a monitor loop). A failure of the first never stops the second."""
     try:
         _first_start()
     except Exception:
         ui.show_unexpected("first start")
+    try:
+        _update_check()
+    except Exception:  # a background check: logged, never shown
+        ui.log_exception("the update check")

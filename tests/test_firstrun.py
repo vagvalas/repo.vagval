@@ -964,6 +964,41 @@ def test_setup_unfinished_when_a_preset_marker_waits(paths):
     assert setup_unfinished(fs, paths)
 
 
+def test_a_damaged_preset_marker_is_no_unfinished_setup(paths):
+    fs.write_bytes(paths.preset_marker, b"{not json")  # nothing can run from it: Home must not offer Finish setup
+    assert not setup_unfinished(fs, paths)
+
+
+PRESET_LOGINS = {"plugin.video.seren": {"trakt.auth": "T"}}
+
+
+@pytest.mark.parametrize("answer, with_backup", [(False, True), (True, True), (False, False)])
+def test_an_interrupted_smart_reset_hands_its_saved_logins_to_the_login_retry(paths, answer, with_backup):
+    backup = backup_zip(paths) if with_backup else ""
+    write_applying(fs, paths, Applying("confluence-gr", "1.0.0", backup, S))
+    write_preset_marker(fs, paths, marker(applied_at=""))
+    write_json(fs, os.path.join(paths.keep, "preset_logins.json"), PRESET_LOGINS)
+    write_json(fs, paths.pending_logins, {"plugin.video.fen": {"trakt.token": "F"}})
+    restored = []
+    r = run_first_start(fs, paths, FakeOps(answer_restore=answer), KM, restored.append)
+    assert r.status == "interrupted" and restored == ([backup] if answer else [])
+    assert read_preset_marker(fs, paths) is None and not os.path.exists(paths.preset_marker)
+    assert read_json(fs, paths.pending_logins) == dict(PRESET_LOGINS, **{"plugin.video.fen": {"trakt.token": "F"}})
+    assert not os.path.exists(os.path.join(paths.keep, "preset_logins.json"))  # never orphaned
+
+
+@pytest.mark.parametrize("state, unfinished", [
+    ("none", False), ("damaged", True), ("interrupted", True), ("finished_smart_reset", False),
+])  # fmt: skip
+def test_apply_unfinished(paths, state, unfinished):
+    if state == "damaged":
+        fs.write_bytes(paths.applying, b"{not json")
+    elif state != "none":
+        write_applying(fs, paths, Applying("confluence-gr", "1.0.0", "", S))
+        write_preset_marker(fs, paths, marker(applied_at=S if state == "finished_smart_reset" else ""))
+    assert firstrun.apply_unfinished(fs, paths) is unfinished
+
+
 def test_interrupted_full_reset_is_named_full_reset(paths):
     write_applying(fs, paths, Applying("full-reset", "20261219-100000", backup_zip(paths), S))
     ops = FakeOps()

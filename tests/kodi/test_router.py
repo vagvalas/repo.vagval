@@ -938,4 +938,4 @@ def test_router_has_no_build_screens():
     assert not {"builds", "build"} & set(router._SCREENS) and {"home", "backups", "maintenance", "about"} <= set(router._SCREENS)
     assert not {"install", "changelog", "savedata"} & set(router._ACTIONS)
     assert set(router._SCREENS) == {"home", "presets", "backups", "maintenance", "about"}
-    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop", "preset", "retry"}
+    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop", "preset", "retry", "full_reset", "dns"}

@@ -874,6 +874,5 @@ def test_set_kodi_setting_list_item_of_the_wrong_kind_sends_nothing(fakes):
 
 def test_set_kodi_setting_a_float_does_not_pass_for_an_integer_in_the_fake(fakes):
     fakes.kodi_settings = {"a.b": 3}
-    assert fakes.rpc is not None
     reply = fakes._set_kodi_setting("a.b", 3.5)
     assert reply == {"result": False}

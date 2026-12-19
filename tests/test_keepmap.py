@@ -15,12 +15,15 @@ from vagval.core.keepmap import (
     KeepmapError,
     StoreUnreadableError,
     collect_logins,
+    credential_problems,
     find_filled,
     load_keepmap,
+    merge_settings_xml,
     restore_logins,
     scrub_settings_db,
     scrub_settings_xml,
     settings_db_members,
+    without_logins,
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -657,3 +660,50 @@ def test_restore_does_not_modify_its_input(tmp_path):
     pending = restore_logins(LocalFS(), str(tmp_path), saved, KM)
     pending["plugin.video.fenlight"]["rd.token"] = "changed"
     assert saved == {"plugin.video.fenlight": {"rd.token": "abc"}}
+
+
+# ---- logins in a preset (layouts, the preset maker) -----------------------------------------------
+
+
+def test_without_logins_drops_keepmap_ids():
+    assert without_logins("plugin.video.seren", {"trakt.auth": "T", "general.playstyle": "1"}, KM) == {"general.playstyle": "1"}
+
+
+def test_without_logins_keeps_everything_of_an_addon_the_keepmap_does_not_list():
+    assert without_logins("plugin.video.umbrella", {"trakt.token": "abc"}, KM) == {"trakt.token": "abc"}
+
+
+def test_credential_problems_lists_keepmap_and_suspect_settings():
+    assert credential_problems("plugin.video.seren", {"trakt.auth": "T"}, KM) == ["plugin.video.seren:trakt.auth"]
+    assert credential_problems("plugin.video.umbrella", {"trakt.token": "abc123", "realdebridtoken": "zz",
+        "sources.timeout": "30", "auth.enabled": "true", "api_key": ""}, KM) == [
+        "plugin.video.umbrella:realdebridtoken", "plugin.video.umbrella:trakt.token"]
+
+
+def test_credential_problems_skips_blank_logins_and_numbers():
+    assert credential_problems("plugin.video.seren", {"trakt.auth": "  ", "trakt.expires": "1700000000",
+                                                      "cache.refresh": "-1.5"}, KM) == ["plugin.video.seren:trakt.expires"]
+
+
+def test_a_switch_is_never_a_login():
+    assert credential_problems("plugin.video.umbrella", {"autorefresh": True}, KM) == []
+    assert credential_problems("plugin.video.seren", {"trakt.refresh": False}, KM) == []
+    assert without_logins("plugin.video.seren", {"trakt.refresh": True, "trakt.auth": "T"}, KM) == {"trakt.refresh": True}
+
+
+def test_merge_settings_xml_sets_values_and_drops_default_marks():
+    out = ET.fromstring(merge_settings_xml(b'<settings version="2"><setting id="a" default="true">0</setting></settings>',
+                                           {"a": "1", "b": "x"}))
+    assert [(s.get("id"), s.text, s.get("default")) for s in out] == [("a", "1", None), ("b", "x", None)]
+
+
+def test_merge_settings_xml_honours_a_value_attribute():
+    out = ET.fromstring(merge_settings_xml(b'<settings><setting id="a" value="0" /></settings>', {"a": "1"}))
+    assert [(s.get("id"), s.get("value"), s.text) for s in out] == [("a", "1", None)]
+
+
+@pytest.mark.parametrize("existing", [None, b"<settings><broken", b""])
+def test_merge_settings_xml_starts_a_new_file_for_a_missing_or_corrupt_one(existing):
+    out = ET.fromstring(merge_settings_xml(existing, {"b": "Ελληνικά"}))
+    assert out.tag == "settings" and out.get("version") == "2"
+    assert [(s.get("id"), s.text) for s in out] == [("b", "Ελληνικά")]

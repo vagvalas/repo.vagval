@@ -65,6 +65,7 @@ from .record import (  # FULL_RESET_ID is record's, also read as installer.FULL_
     PresetMarker,
     WizardPaths,
     clear_applying,
+    clear_preset_marker,
     full_reset_done_path,
     gave_up_path,
     read_applying,
@@ -340,15 +341,17 @@ def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     made with no build installed) install.json is removed, so Home shows no build. No keep data is collected:
     the backup holds the user's own files and logins. The logins saved beside it (<zip>LOGINS_SUFFIX, those the
     wizard kept outside the home) are merged into keep/pending_logins.json, where what waits now wins (it is newer),
-    so first start's login retry puts them back. applying.json names backup_zip while the restore runs, so an
-    interrupted or failed restore is offered again at first start. The backup zip itself is never deleted.
+    so first start's login retry puts them back. A preset whose Phase B still waits is forgotten (its marker removed,
+    the logins its smart reset saved handed to the login retry: hand_preset_logins_to_retry), so Phase B never runs
+    over the restored home. applying.json names backup_zip while the restore runs, so an interrupted or failed
+    restore is offered again at first start. The backup zip itself is never deleted.
     """
     return _restore_backup(env, backup_zip, saved_logins=True)
 
 
 def _restore_backup(env: InstallEnv, backup_zip: str, saved_logins: bool) -> InstallOutcome:
-    """restore_backup; without saved_logins the logins sidecar is left alone (_roll_back: the change that failed put
-    the wizard's own files back itself)."""
+    """restore_backup; without saved_logins the logins sidecar and a waiting preset are left alone (_roll_back: the
+    change that failed put the wizard's own files back itself)."""
     try:
         return _restore(env, backup_zip, saved_logins)
     finally:
@@ -387,6 +390,9 @@ def _restore(env: InstallEnv, backup_zip: str, saved_logins: bool) -> InstallOut
             raise OSError("cannot remove %s" % paths.record)
         if _merge_logins(sidecar):
             write_json(fs, paths.pending_logins, _merge_logins(sidecar, read_json(fs, paths.pending_logins)))
+        if saved_logins:  # a restore the user chose: a waiting preset no longer fits the home
+            hand_preset_logins_to_retry(fs, paths)
+            clear_preset_marker(fs, paths)
         write_pending(fs, paths, Pending(
             build_id=manifest.id, name="Backup", version=manifest.version, mode="restore", skin=manifest.skin,
             binary_addons=list(manifest.binary_addons), enable=_enable(manifest), applied_at=started_at,
@@ -480,10 +486,11 @@ def _save_preset_logins(fs: FS, paths: WizardPaths, saved: SavedLogins) -> None:
     write_json(fs, _preset_logins(paths), _merge_logins(read_json(fs, _preset_logins(paths)), saved))
 
 
-def _hand_preset_logins_to_retry(fs: FS, paths: WizardPaths) -> None:
-    """On top replaces a waiting smart reset's marker: the logins that reset saved for its Phase B move into
-    keep/pending_logins.json (theirs win), where first start's login retry puts them back, instead of staying
-    orphaned. Nothing to do when there are none. Raises OSError when they cannot be moved."""
+def hand_preset_logins_to_retry(fs: FS, paths: WizardPaths) -> None:
+    """The logins a smart reset saved for its Phase B (keep/PRESET_LOGINS) move into keep/pending_logins.json (theirs
+    win), where first start's login retry puts them back, instead of staying orphaned: On top and a restore do this to
+    a waiting smart reset, Phase B to what it could not restore or when it gives up. Nothing to do when there are none.
+    Raises OSError when they cannot be moved."""
     if not fs.exists(_preset_logins(paths)):
         return
     preset = read_json(fs, _preset_logins(paths))
@@ -534,7 +541,7 @@ def start_preset(
 
 
 def _on_top(env: InstallEnv, marker: PresetMarker) -> InstallOutcome:
-    """On top, Phase A: the logins a waiting smart reset saved go to the login retry (_hand_preset_logins_to_retry),
+    """On top, Phase A: the logins a waiting smart reset saved go to the login retry (hand_preset_logins_to_retry),
     then the marker is written over any older one. save_failed puts the wizard's files back as they were."""
     fs, paths = env.fs, env.paths
     try:
@@ -542,7 +549,7 @@ def _on_top(env: InstallEnv, marker: PresetMarker) -> InstallOutcome:
     except OSError as exc:
         return InstallOutcome(False, "save_failed", _describe(exc))
     try:
-        _hand_preset_logins_to_retry(fs, paths)
+        hand_preset_logins_to_retry(fs, paths)
         write_preset_marker(fs, paths, marker)
     except OSError as exc:
         _put_back_all(fs, before)

@@ -7,7 +7,8 @@ keepmap.json lists, per addon, where its logins live:
 
 Two directions use it. The build maker and the package check use find_filled / scrub_* so no build zip carries
 the owner's own logins. The installer uses collect_logins / restore_logins to carry a user's logins across an
-install. Pure Python, no Kodi imports; Kodi-visible I/O goes through the FS passed in, sqlite files through
+install. Presets use without_logins (a layout never writes a login) and credential_problems (the preset maker
+refuses one). Pure Python, no Kodi imports; Kodi-visible I/O goes through the FS passed in, sqlite files through
 sqlite3 on a real path.
 """
 
@@ -21,7 +22,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
 
 from .fs import FS
 from .rules import is_safe_member
@@ -32,6 +33,10 @@ STORES = ("xml", "db", "file")
 _DECLARATION = b'<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'
 _SAFE_ADDON_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
 _SQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+# A setting id that names some kind of login, and a value that is a switch or a number rather than one (v2's build
+# maker's patterns).
+_SUSPECT_SETTING_ID = re.compile(r"token|secret|passw|apikey|api_key|auth|refresh|cookie|session", re.IGNORECASE)
+_NOT_A_LOGIN_VALUE = re.compile(r"(true|false|[+-]?\d+(\.\d+)?)\Z", re.IGNORECASE)
 
 
 class KeepmapError(Exception):
@@ -63,6 +68,8 @@ class KeepEntry:
 KeepMap = Dict[str, KeepEntry]
 # addon id -> {setting id -> value}; for a file store, {file name -> base64 of the file}.
 SavedLogins = Dict[str, Dict[str, str]]
+# A preset's setting values: text, or true/false (a skin switch). A true/false value is never a login.
+PresetValues = Mapping[str, Union[str, bool]]
 
 
 # ---- the data file ---------------------------------------------------------------------------------
@@ -392,21 +399,24 @@ def collect_logins(fs: FS, home: str, km: KeepMap, skipped: Optional[List[str]] 
 # ---- restore ---------------------------------------------------------------------------------------
 
 
-def _restore_xml(fs: FS, home: str, entry: KeepEntry, items: Dict[str, str]) -> Dict[str, str]:
-    path = _path(home, entry, "settings.xml")
+def merge_settings_xml(existing: Optional[bytes], values: Dict[str, str]) -> bytes:
+    """An addon's settings.xml (existing; None when there is none) with each of values set: an existing
+    <setting id> loses its default="true" mark and gets the value (in its value= attribute when it has one), a
+    missing one is added. A corrupt or empty file is replaced by a new <settings version="2">, since Kodi would not
+    read it either."""
     root = None  # type: Optional[ET.Element]
-    if fs.exists(path):
+    if existing is not None:
         try:
-            root = _parse_xml(fs.read_bytes(path), "settings.xml")
+            root = _parse_xml(existing, "settings.xml")
         except KeepmapError:
-            root = None  # Kodi would not read a corrupt file either, so it is replaced
+            root = None
     if root is None:
         root = ET.Element("settings", {"version": "2"})
-    existing = {}  # type: Dict[str, List[ET.Element]]
+    found = {}  # type: Dict[str, List[ET.Element]]
     for setting in root.iter("setting"):
-        existing.setdefault(setting.get("id", ""), []).append(setting)
-    for setting_id, value in items.items():
-        elements = existing.get(setting_id)
+        found.setdefault(setting.get("id", ""), []).append(setting)
+    for setting_id, value in values.items():
+        elements = found.get(setting_id)
         if not elements:
             ET.SubElement(root, "setting", {"id": setting_id}).text = value
             continue
@@ -416,7 +426,12 @@ def _restore_xml(fs: FS, home: str, entry: KeepEntry, items: Dict[str, str]) -> 
                 setting.set("value", value)
             else:
                 setting.text = value
-    fs.write_bytes(path, _serialize(root))
+    return _serialize(root)
+
+
+def _restore_xml(fs: FS, home: str, entry: KeepEntry, items: Dict[str, str]) -> Dict[str, str]:
+    path = _path(home, entry, "settings.xml")
+    fs.write_bytes(path, merge_settings_xml(fs.read_bytes(path) if fs.exists(path) else None, items))
     return {}
 
 
@@ -477,3 +492,35 @@ def restore_logins(fs: FS, home: str, saved: SavedLogins, km: KeepMap) -> SavedL
         if waiting:
             pending[entry.addon_id] = waiting
     return pending
+
+
+# ---- logins in a preset ----------------------------------------------------------------------------
+
+
+def _listed(addon_id: str, km: KeepMap) -> Set[str]:
+    entry = km.get(addon_id)
+    return set(entry.settings) if entry is not None else set()
+
+
+def without_logins(addon_id: str, values: PresetValues, km: KeepMap) -> Dict[str, Union[str, bool]]:
+    """values without the text values of the setting ids the keepmap lists as that addon's logins: what a preset
+    may write into the addon's settings (a layout never overwrites a login)."""
+    listed = _listed(addon_id, km)
+    return {k: v for k, v in values.items() if isinstance(v, bool) or k not in listed}
+
+
+def credential_problems(addon_id: str, values: PresetValues, km: KeepMap) -> List[str]:
+    """The settings of one addon in values that hold a login, as sorted "addon_id:setting" entries (never a value):
+    every id the keepmap lists for the addon with a value that is not blank, and every id that names some kind of
+    login (token, secret, passw, apikey, api_key, auth, refresh, cookie, session; any case) whose value is not blank,
+    not true/false and not a number."""
+    listed = _listed(addon_id, km)
+    found = []  # type: List[str]
+    for setting_id, value in values.items():
+        if isinstance(value, bool) or not value.strip():
+            continue
+        if setting_id in listed or (
+            _SUSPECT_SETTING_ID.search(setting_id) and not _NOT_A_LOGIN_VALUE.match(value.strip())
+        ):
+            found.append("%s:%s" % (addon_id, setting_id))
+    return sorted(found)

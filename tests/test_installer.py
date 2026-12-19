@@ -22,13 +22,16 @@ from vagval.core.record import (
     PRESET_LOGINS,
     Applying,
     InstallRecord,
+    PresetMarker,
     WizardPaths,
     read_applying,
     read_json,
     read_pending,
+    read_preset_marker,
     read_record,
     write_applying,
     write_json,
+    write_preset_marker,
     write_record,
 )
 
@@ -407,6 +410,48 @@ def test_a_roll_back_leaves_the_waiting_logins_to_the_change_that_failed(tmp_pat
     saved_logins(env, pending={"script.trakt": {"user": "u"}})  # the failed change put its own state back already
     assert _roll_back(env, b, None, OSError("x")).reason == "apply_failed_restored"
     assert read_json(env.fs, env.paths.pending_logins) == {"script.trakt": {"user": "u"}}
+
+
+WAITING_PRESET = PresetMarker("confluence-gr", "Confluence GR", "1.0.0", "smart", ["skin"], {})  # its Phase B waits
+
+
+def test_a_restore_forgets_a_waiting_preset_and_hands_its_logins_to_the_login_retry(tmp_path):
+    env = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    saved_logins(env, pending={"plugin.video.seren": {"trakt.auth": "P", "trakt.username": "U"}},
+                 preset={"plugin.video.seren": {"trakt.auth": "S"}, "script.trakt": {"user": "u"}})  # fmt: skip
+    write_preset_marker(env.fs, env.paths, WAITING_PRESET)
+    assert restore_backup(env, b).ok
+    assert read_preset_marker(env.fs, env.paths) is None  # Phase B never runs over the restored home
+    assert read_json(env.fs, env.paths.pending_logins) == {  # the preset's saved logins win
+        "plugin.video.seren": {"trakt.auth": "S", "trakt.username": "U"}, "script.trakt": {"user": "u"},
+    }  # fmt: skip
+    assert not os.path.exists(os.path.join(env.paths.keep, PRESET_LOGINS))
+
+
+def test_a_restore_whose_waiting_preset_cannot_be_forgotten_fails(tmp_path):
+    class StuckMarkerFS(LocalFS):
+        def delete(self, p):
+            return False if os.path.basename(p) == "preset_pending.json" else super().delete(p)
+
+    env = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    write_preset_marker(env.fs, env.paths, WAITING_PRESET)
+    env.fs = StuckMarkerFS()
+    out = restore_backup(env, b)
+    assert out.reason == "apply_failed" and "preset_pending.json" in out.detail
+    assert read_applying(env.fs, env.paths).backup == b  # first start forgets the marker and offers the backup again
+
+
+def test_a_roll_back_leaves_a_waiting_preset_to_the_change_that_failed(tmp_path):
+    env = env_for(tmp_path)
+    b = make_backup(env, "manual")
+    saved_logins(env, preset={"plugin.video.seren": {"trakt.auth": "S"}})
+    write_preset_marker(env.fs, env.paths, WAITING_PRESET)  # the failed change put the older preset's state back
+    assert _roll_back(env, b, None, OSError("x")).reason == "apply_failed_restored"
+    assert read_preset_marker(env.fs, env.paths) == WAITING_PRESET
+    assert read_json(env.fs, os.path.join(env.paths.keep, PRESET_LOGINS)) == {"plugin.video.seren": {"trakt.auth": "S"}}
+    assert not os.path.exists(env.paths.pending_logins)
 
 
 def test_backup_without_an_install_record_restores_to_no_record(tmp_path):

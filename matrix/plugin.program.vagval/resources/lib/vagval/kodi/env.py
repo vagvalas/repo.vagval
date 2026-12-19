@@ -237,8 +237,12 @@ def certifi_path() -> Optional[str]:
         return None
 
 
-def make_kodi_opener() -> Opener:
-    return make_opener(certifi_path())
+def make_kodi_opener(timeout: Optional[float] = None) -> Opener:
+    """The wizard's opener (download.make_opener with the certifi bundle). timeout: seconds without a byte before a
+    request fails; None keeps download's default."""
+    if timeout is None:
+        return make_opener(certifi_path())
+    return make_opener(certifi_path(), timeout=timeout)
 
 
 def force_close() -> None:

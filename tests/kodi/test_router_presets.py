@@ -128,6 +128,24 @@ def test_home_offers_no_update_when_the_catalog_has_the_same_version(fakes):
     assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Presets"]
 
 
+def test_home_fetches_the_catalog_with_a_short_timeout(fakes):
+    write_rec()
+    ITEMS()
+    assert fakes.opener_timeouts == [5]  # never the 30 s default: Home must not hang on a stuck network
+    route([BASE, "1", "?action=presets"])
+    assert fakes.opener_timeouts == [5, None]  # the Presets screen keeps the normal opener
+
+
+def test_home_uses_the_cached_catalog_when_the_fetch_times_out(fakes):
+    write_rec()
+    fakes.opener.fail(PRESETS_URL, TimeoutError("timed out"))
+    cache = os.path.join(paths().cache, "presets.json")
+    os.makedirs(os.path.dirname(cache))
+    with open(cache, "wb") as fh:
+        fh.write(doc(preset_dict(version="1.0.1")))
+    assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Preset Confluence GR has updates (v1.0.1)"]
+
+
 def test_home_offers_retry_when_parts_failed(fakes):
     write_rec(failed_parts=["addon:plugin.video.umbrella"])
     assert ITEMS()[:3] == ["Installed preset: Confluence GR v1.0.0", "Retry what failed in Confluence GR", "Presets"]
@@ -245,6 +263,7 @@ def test_on_top_subtitles_only_applies_only_subtitle_settings(fakes):
     install_preset()
     assert messages("yesno") == ["Installs 0 addons and applies the ticked settings. Nothing is removed. Continue?"]
     assert set_ids() == SUBTITLE_SETTINGS
+    assert fakes.opener_timeouts == [None]  # the preset flow keeps the normal opener
     assert not installs() and not fakes.force_closed
     assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
     assert "Installed:" not in fakes.dialogs[-1]["message"]  # nothing was installed: no such line

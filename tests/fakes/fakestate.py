@@ -104,6 +104,7 @@ class FakeKodi:
         # the wizard's own seams (patched in by the router tests)
         self.force_closed = False
         self.opener = FakeOpener()
+        self.opener_timeouts = []  # type: List[Any]  # the timeout of each make_kodi_opener call (None: the default)
 
         # xbmcvfs
         self.vfs_writes = []  # type: List[str]  # the path of every File(...).write(...)

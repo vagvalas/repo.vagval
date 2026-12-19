@@ -101,6 +101,14 @@ def test_make_kodi_opener_passes_the_certifi_bundle(monkeypatch):
     assert seen == ["/ca/cacert.pem"]
 
 
+def test_make_kodi_opener_passes_a_timeout_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(env, "certifi_path", lambda: "/ca/cacert.pem")
+    monkeypatch.setattr(env, "make_opener", lambda cafile, timeout=30.0: seen.append((cafile, timeout)) or "opener")
+    assert env.make_kodi_opener(timeout=5) == "opener"
+    assert seen == [("/ca/cacert.pem", 5)]
+
+
 def test_force_close_is_exit_1(monkeypatch):
     codes = []
     monkeypatch.setattr(os, "_exit", codes.append)

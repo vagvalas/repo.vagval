@@ -63,6 +63,7 @@ FIRSTRUN_PROPERTY = "vagval.firstrun"
 HOLDER_FIRSTRUN = "firstrun"  # first-start setup: the service's Phase B, or Finish setup
 HOLDER_INSTALL = "install"  # an install, a restore or a backup
 LOG_LINES = 300  # the lines of the Kodi log View the Kodi log shows
+HOME_FETCH_TIMEOUT_S = 5  # Home's catalog fetch (the update row): a stuck network must not hold Home for 30 s
 _BROWSE_WRITABLE_FOLDER = 3  # Dialog().browse type: ShowAndGetWriteableDirectory
 _BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what installer.make_backup names a backup
 _PLATFORM_NAMES = {
@@ -165,14 +166,16 @@ def _while_holding(holder: str, work: Callable[[], _T]) -> Optional[_T]:
 def _home(listing: Listing, params: Params) -> None:
     """Finish setup (when there is setup to finish), the installed preset with its update and its retry, then
     Presets, DNS check, Backup / Restore, Maintenance, About and, set apart, FULL reset. The catalog is fetched only
-    when a preset is installed, to compare versions."""
+    when a preset is installed, to compare versions, with a short timeout (HOME_FETCH_TIMEOUT_S); when that fails
+    the cached or bundled copy is compared instead."""
     fs, paths = KodiFS(), ui.wizard_paths()
     if _setup_unfinished(fs, paths):
         listing.add(text(S.FINISH_SETUP), "maint", op="finish_setup")
     record = _record(fs, paths)
     if record is not None:
         listing.add(text(S.INSTALLED_PRESET, name=record.name, version=record.version))
-        presets = presets_for_kodi(ui.load_presets(kodi.make_kodi_opener())[0], kodi.kodi_version())
+        opener = kodi.make_kodi_opener(timeout=HOME_FETCH_TIMEOUT_S)
+        presets = presets_for_kodi(ui.load_presets(opener)[0], kodi.kodi_version())
         update = find_update(presets, record.build_id, record.version)
         if update is not None:
             listing.add(text(S.PRESET_UPDATE, name=update.name, version=update.version), "preset", id=update.id)

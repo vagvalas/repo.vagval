@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "base_url": "https://vagval.com/repo.vagval/hub",
+  "tiers": [
+    {"name": "nexus", "minversion": "19.90.0", "maxversion": "20.89.99", "official": "https://mirrors.kodi.tv/addons/nexus/addons.xml.gz"},
+    {"name": "omega", "minversion": "20.90.0", "maxversion": "21.89.99", "official": "https://mirrors.kodi.tv/addons/omega/addons.xml.gz"},
+    {"name": "piers", "minversion": "21.90.0", "official": "https://mirrors.kodi.tv/addons/piers/addons.xml.gz"}
+  ],
+  "owners": {"script.module.resolveurl": "umbrella"},
+  "overrides": [],
+  "sources": [
+    {
+      "name": "umbrella", "kind": "feed",
+      "pick": ["plugin.video.umbrella"], "exclude": ["plugin.video.youtube"],
+      "dirs": [
+        {"name": "nexus", "info": "https://example.org/nexus/zips/addons.xml", "datadir": "https://example.org/nexus/zips/", "minversion": "19.8.0", "maxversion": "20.89.0"},
+        {"name": "omega", "info": "https://example.org/omega/zips/addons.xml", "datadir": "https://example.org/omega/zips/", "minversion": "20.90.0"}
+      ]
+    },
+    {
+      "name": "tikipeter", "kind": "folder",
+      "pick": ["plugin.video.fen"], "github": "Tikipeter/Tikipeter.github.io", "folder": "packages",
+      "dirs": [{"name": "main", "datadir": "https://tikipeter.github.io/packages/"}]
+    }
+  ]
+}

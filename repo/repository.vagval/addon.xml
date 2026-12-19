@@ -1,26 +1,286 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="repository.vagval" name="VagVal's repo" version="1.4" provider-name="vagvalas">
-    <extension point="xbmc.addon.repository" name="VagVal Repository">
-    <dir>
-<info compressed="false">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/repo/zips/addons.xml</info>
-<checksum>https://raw.githubusercontent.com/vagvalas/repo.vagval/master/repo/zips/addons.xml.md5</checksum>
-<datadir zip="true">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/repo/zips/</datadir>
-</dir>
+<addon id="repository.vagval" name="VagVal Hub" version="1.5" provider-name="vagvalas">
+    <extension point="xbmc.addon.repository" name="VagVal Hub">
+        <dir>
+            <info compressed="false">https://vagval.com/repo.vagval/repo/zips/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/repo/zips/addons.xml.md5</checksum>
+            <datadir zip="true">https://vagval.com/repo.vagval/repo/zips/</datadir>
+        </dir>
         <dir minversion="18.0.0" maxversion="18.9.9">
-<info compressed="false">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/leia/zips/addons.xml</info>
-<checksum>https://raw.githubusercontent.com/vagvalas/repo.vagval/master/leia/zips/addons.xml.md5</checksum>
-<datadir zip="true">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/leia/zips/</datadir>
-</dir>
-<dir minversion="19.0.0">
-<info compressed="false">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/matrix/zips/addons.xml</info>
-<checksum>https://raw.githubusercontent.com/vagvalas/repo.vagval/master/matrix/zips/addons.xml.md5</checksum>
-<datadir zip="true">https://raw.githubusercontent.com/vagvalas/repo.vagval/master/matrix/zips/</datadir>
-</dir>
+            <info compressed="false">https://vagval.com/repo.vagval/leia/zips/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/leia/zips/addons.xml.md5</checksum>
+            <datadir zip="true">https://vagval.com/repo.vagval/leia/zips/</datadir>
+        </dir>
+        <dir minversion="19.0.0">
+            <info compressed="false">https://vagval.com/repo.vagval/matrix/zips/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/matrix/zips/addons.xml.md5</checksum>
+            <datadir zip="true">https://vagval.com/repo.vagval/matrix/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.0">
+            <info>https://vagval.com/repo.vagval/hub/umbrella-nexus-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/umbrella-nexus-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/nexus/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/umbrella-omega-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/umbrella-omega-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/omega/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/umbrella-omega-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/umbrella-omega-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/umbrellaplug/umbrellaplug.github.io/master/omega/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/kodifitzwell-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/kodifitzwell-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://kodifitzwell.github.io/repo/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/kodifitzwell-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/kodifitzwell-main-omega/addons.xml.md5</checksum>
+            <datadir>https://kodifitzwell.github.io/repo/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/kodifitzwell-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/kodifitzwell-main-piers/addons.xml.md5</checksum>
+            <datadir>https://kodifitzwell.github.io/repo/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/coco-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/coco-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/coco-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/coco-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/coco-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/coco-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/prism-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/prism-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/prism-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/prism-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/prism-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/prism-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-repo-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.9.1" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/omega/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/omega/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-omega-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/omega/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.901">
+            <info>https://vagval.com/repo.vagval/hub/jurialmunkey-piers-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jurialmunkey-piers-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/piers/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/a4ksubs-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/a4ksubs-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://github.com/newt-sc/a4kSubtitles/archive</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/a4ksubs-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/a4ksubs-main-omega/addons.xml.md5</checksum>
+            <datadir>https://github.com/newt-sc/a4kSubtitles/archive</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/a4ksubs-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/a4ksubs-main-piers/addons.xml.md5</checksum>
+            <datadir>https://github.com/newt-sc/a4kSubtitles/archive</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jacktook-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jacktook-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Sam-Max/repository.jacktook/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/jacktook-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jacktook-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Sam-Max/repository.jacktook/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/jacktook-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/jacktook-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Sam-Max/repository.jacktook/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/otaku-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/otaku-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/otaku-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/otaku-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/otaku-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/otaku-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-libs-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-libs-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0.libs/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-libs-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-libs-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0.libs/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/twilight0-libs-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/twilight0-libs-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Twilight0/repository.twilight0.libs/master/repo_dir/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/smrzips-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/smrzips-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Gujal00/smrzips/master/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/smrzips-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/smrzips-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Gujal00/smrzips/master/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/smrzips-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/smrzips-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/Gujal00/smrzips/master/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/bugatsinho-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/bugatsinho-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/_zips</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/bugatsinho-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/bugatsinho-main-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/_zips</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/bugatsinho-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/bugatsinho-main-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/_zips</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/peno64-repo-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-repo-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/peno64-repo-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-repo-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/peno64-repo-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-repo-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/peno64-matrix-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-matrix-nexus/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/matrix/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/peno64-matrix-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-matrix-omega/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/matrix/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/peno64-matrix-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/peno64-matrix-piers/addons.xml.md5</checksum>
+            <datadir>https://raw.githubusercontent.com/peno64/repository.peno64/master/matrix/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/seriesly-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/seriesly-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://hermesgr.github.io/SerieslyGR/repo/zips/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/seriesly-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/seriesly-main-omega/addons.xml.md5</checksum>
+            <datadir>https://hermesgr.github.io/SerieslyGR/repo/zips/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/seriesly-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/seriesly-main-piers/addons.xml.md5</checksum>
+            <datadir>https://hermesgr.github.io/SerieslyGR/repo/zips/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/tikipeter-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/tikipeter-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://tikipeter.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/tikipeter-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/tikipeter-main-omega/addons.xml.md5</checksum>
+            <datadir>https://tikipeter.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/tikipeter-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/tikipeter-main-piers/addons.xml.md5</checksum>
+            <datadir>https://tikipeter.github.io/packages/</datadir>
+        </dir>
     </extension>
     <extension point="xbmc.addon.metadata">
-        <summary>VagVal Repo</summary>
+        <summary>VagVal Hub</summary>
         <description>Ta panta ola</description>
-        <disclaimer></disclaimer>
+        <disclaimer />
         <platform>all</platform>
         <assets>
             <icon>icon.png</icon>

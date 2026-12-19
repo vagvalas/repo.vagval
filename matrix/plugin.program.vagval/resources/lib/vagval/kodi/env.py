@@ -255,7 +255,7 @@ _DIALOG = "Window.IsActive(yesnodialog)"
 _CONFIRM = "SendClick(yesnodialog,11)"  # button 11 of the yes/no dialog is "Yes"
 _SKIN_SETTING = "lookandfeel.skin"
 # What ask_restore adds, as the wizard's own restore question says it (strings.po 30061 and 30053).
-_CLOSES_ITSELF = "Kodi will close by itself when the install finishes."
+_CLOSES_ITSELF = "Kodi will close by itself when it finishes."
 _REOPEN = "Open Kodi again to finish."
 _REOPEN_PLATFORMS = ("tvos", "ios")
 

@@ -733,14 +733,14 @@ def test_ask_restore(fakes):
     ask = fakes.dialogs[0]
     assert ask["kind"] == "yesno" and ask["heading"] == WIZARD_TITLE
     assert "Seren Lite" in ask["message"]
-    assert ask["message"].endswith("[CR]Kodi will close by itself when the install finishes.")
+    assert ask["message"].endswith("[CR]Kodi will close by itself when it finishes.")
 
 
 def test_ask_restore_on_tvos_also_says_to_reopen_kodi(fakes, fake_conditions):
     fake_conditions({"System.Platform.TVOS"})
     KodiPlatformOps().ask_restore("Main")
     assert fakes.dialogs[0]["message"].endswith(
-        "[CR]Kodi will close by itself when the install finishes. Open Kodi again to finish."
+        "[CR]Kodi will close by itself when it finishes. Open Kodi again to finish."
     )
 
 

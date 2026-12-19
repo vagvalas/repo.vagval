@@ -39,11 +39,10 @@ MB = 1024 * 1024
 BASE = "plugin://plugin.program.vagval/"
 ADDON_XML = os.path.join(ADDON_DIR, "addon.xml")
 GENERIC = "Something went wrong. The details are in the Kodi log."
-CLOSES = "[CR]Kodi will close by itself when the install finishes."  # what every install or restore question adds
+CLOSES = "[CR]Kodi will close by itself when it finishes."  # what every install or restore question adds
 REOPEN = " Open Kodi again to finish."
 RESTORE_QUESTION = "Restore this backup? Your current setup is replaced." + CLOSES
-UNFINISHED = "The last install didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
-KEEP_LOGINS_HINT = "Turn off Save data \u2192 Keep logins to install without saving them."
+UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +126,7 @@ def errors_logged():
 def test_home_shows_finish_setup_when_incomplete(fakes):
     write_rec(complete=False)
     route(argv(""))
-    assert fakes.items[0] == "Finish build setup"
+    assert fakes.items[0] == "Finish setup"
 
 
 def test_bundled_keepmap_used_when_offline(fakes):
@@ -225,8 +224,8 @@ def test_service_py_runs_the_service(monkeypatch):
 def test_home_finish_setup_links_to_maintenance(fakes):
     put(wizard_paths().pending, b"{}")
     route(argv(""))
-    assert fakes.items[0] == "Finish build setup"
-    assert params_of(item("Finish build setup")["url"]) == {"action": "maint", "op": "finish_setup"}
+    assert fakes.items[0] == "Finish setup"
+    assert params_of(item("Finish setup")["url"]) == {"action": "maint", "op": "finish_setup"}
 
 
 @pytest.mark.parametrize("state", ["gave_up", "failed_binaries"])
@@ -237,13 +236,13 @@ def test_home_finish_setup_for_a_given_up_or_partial_setup(fakes, state):
     else:
         write_rec(failed_binaries=["inputstream.adaptive"])
     route(argv(""))
-    assert fakes.items[0] == "Finish build setup"
+    assert fakes.items[0] == "Finish setup"
 
 
 def test_home_has_no_finish_setup_when_complete(fakes):
     write_rec()
     route(argv(""))
-    assert "Finish build setup" not in fakes.items
+    assert "Finish setup" not in fakes.items
 
 
 # ---- the install environment and how an outcome is told ---------------------------------------------
@@ -297,14 +296,14 @@ def test_the_progress_ui(fakes, monkeypatch):
 
 REASONS = [
     ("unfinished_install", UNFINISHED),
-    ("kodi_version", "This build isn't made for your Kodi version."),
-    ("no_space", "There isn't enough free space for this build."),
-    ("cancelled", "Install cancelled. Nothing was changed."),
-    ("backup_failed", "The automatic backup couldn't be made, so nothing was installed."),
-    ("logins_unreadable", "A login store couldn't be read. " + KEEP_LOGINS_HINT),
+    ("kodi_version", "This preset isn't made for your Kodi version."),
+    ("no_space", "There isn't enough free space for the backup."),
+    ("cancelled", "Cancelled. Nothing was changed."),
+    ("backup_failed", "The automatic backup couldn't be made, so nothing was changed."),
+    ("logins_unreadable", "A login store couldn't be read, so nothing was changed. Try again in a moment."),
     ("save_failed", "The wizard couldn't save its own data, so nothing was changed."),
     ("invalid_backup", "This backup can't be restored on this Kodi."),
-    ("brand_new_reason", "The install failed (brand_new_reason)."),
+    ("brand_new_reason", "It failed (brand_new_reason)."),
 ]
 
 
@@ -319,7 +318,7 @@ def test_every_failure_reason_has_a_sentence_and_shows_the_detail(fakes, monkeyp
 def test_a_failure_without_detail_is_the_sentence_alone(fakes, monkeypatch):
     capture_restore(monkeypatch, InstallOutcome(False, "cancelled"))
     run_restore()
-    assert messages() == ["Install cancelled. Nothing was changed."]
+    assert messages() == ["Cancelled. Nothing was changed."]
 
 
 @pytest.mark.parametrize("detail, addon", [
@@ -330,7 +329,7 @@ def test_a_failure_without_detail_is_the_sentence_alone(fakes, monkeypatch):
 def test_unreadable_logins_name_the_addon(fakes, monkeypatch, detail, addon):
     capture_restore(monkeypatch, InstallOutcome(False, "logins_unreadable", detail, backup="/b/auto.zip"))
     run_restore()
-    assert messages() == ["The logins of %s couldn't be read. %s[CR]%s" % (addon, KEEP_LOGINS_HINT, detail)]
+    assert messages() == ["The logins of %s couldn't be read, so nothing was changed. Close %s and try again.[CR]%s" % (addon, addon, detail)]
 
 
 def test_a_long_detail_is_cut_to_ten_lines(fakes, monkeypatch):
@@ -368,7 +367,7 @@ def test_success_without_warnings_only_closes(fakes, monkeypatch):
 
 @pytest.mark.parametrize("outcome, sentence", [
     (InstallOutcome(False, "apply_failed_restored", "OSError: locked", backup="/b/auto.zip"),
-     "The install failed, so your previous setup was put back. Kodi will now close to finish restoring it."),
+     "The reset failed, so your previous setup was put back. Kodi will now close to finish restoring it."),
     (InstallOutcome(False, "apply_failed", "OSError: locked", backup="/b/auto.zip"),
      "The backup couldn't be restored. Kodi will now close; when it starts again it will offer the backup again."),
 ])  # fmt: skip
@@ -534,7 +533,7 @@ def test_maintenance_items(fakes):
     route(argv("maintenance"))
     assert fakes.items == [
         "Clear cache", "Clear packages", "Clear thumbnails (closes Kodi)", "View the Kodi log", "Copy the Kodi log",
-        "Finish build setup",
+        "Finish setup",
     ]  # fmt: skip
     ops = [params_of(entry["url"]) for entry in fakes.listing]
     assert ops == [{"action": "maint", "op": op} for op in (
@@ -625,7 +624,7 @@ def fake_retry(monkeypatch, effect=None):
     return calls
 
 
-NOTHING_TO_FINISH = "There's no build to finish setting up."
+NOTHING_TO_FINISH = "There's nothing to finish setting up."
 
 
 def test_finish_setup_runs_retry_setup_under_the_lock(fakes, monkeypatch):
@@ -715,7 +714,7 @@ def test_finish_setup_end_to_end(fakes):
     write_pending(LocalFS(), wizard_paths(), pending)
     run("maint", op="finish_setup")
     assert [d["heading"] for d in dialogs("ok")] == ["Main v2.0.0 ready"]  # the summary retry_setup shows
-    assert messages("notification") == ["Finishing build setup\u2026"]
+    assert messages("notification") == ["Finishing setup\u2026"]
     assert read_record(LocalFS(), wizard_paths()).complete is True
     assert not os.path.exists(wizard_paths().pending)
 
@@ -728,7 +727,7 @@ def test_an_unknown_maintenance_op_does_nothing(fakes):
 # ---- the busy lock ---------------------------------------------------------------------------------
 
 LOCK = (10000, "vagval.firstrun")
-SETUP_RUNNING = "Build setup is already running \u2014 wait for it to finish."
+SETUP_RUNNING = "Setup is already running \u2014 wait for it to finish."
 BUSY = "The wizard is busy \u2014 wait for it to finish."
 
 
@@ -810,7 +809,7 @@ def test_about(fakes, fake_conditions):
     fakes.kodi_version("21.2.0")
     route(argv("about"))
     assert fakes.items == [
-        "VAGVAL Wizard v2.0.0", "Kodi 21 (21.2.0) on Windows", "Builds and source: github.com/vagvalas/repo.vagval",
+        "VAGVAL Wizard v2.0.0", "Kodi 21 (21.2.0) on Windows", "Presets and source: github.com/vagvalas/repo.vagval",
     ]  # fmt: skip
 
 

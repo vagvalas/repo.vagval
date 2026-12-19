@@ -2,7 +2,7 @@
 """VagVal Hub: write hub/<dir>/addons.xml indexes that link other developers' addons.
 
     python tools/make_hub.py update --sources hub/sources.json --hub hub --repo-root .
-    python tools/make_hub.py release --sources hub/sources.json \\
+    python tools/make_hub.py release --sources hub/sources.json [--hub hub] \\
         --addon repo/repository.vagval/addon.xml --version 1.5 [--base-url URL] [--output PATH]
 
 `update` writes only under the hub folder. A source that misbehaves keeps its last
@@ -10,10 +10,11 @@ good index; problems and failing sources are reported, not fatal (exit 0). A con
 error or an unreadable official Kodi index exits 2, the latter before anything is
 written.
 
-`release` is run by hand: it rewrites repository.vagval's addon.xml with one hub
-<dir> per hub dir and the given version (in place, or to --output). --base-url
-writes a local-test variant whose vagval.com URLs point at that server instead.
-Afterwards run _repo_generator.py and review the diff.
+`release` is run by hand, after `update`: it rewrites repository.vagval's addon.xml
+with one hub <dir> per hub dir and the given version (in place, or to --output).
+It refuses (exit 2, nothing written) unless every hub dir has a valid index and
+md5 under --hub. --base-url writes a local-test variant whose vagval.com URLs
+point at that server instead. Afterwards run _repo_generator.py and review the diff.
 """
 import argparse
 import os
@@ -28,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hublib.config import Config, ConfigError, HubDir, Source, hub_dirs, load_config  # noqa: E402
 from hublib.feeds import (AddonEntry, FeedError, Net, addon_xml_from_zip,  # noqa: E402
                           newest_zip, parse_addon_xml, parse_index)
-from hublib.index import (InvalidIndex, read_index, render_index,  # noqa: E402
+from hublib.index import (InvalidIndex, md5_hex, read_index, render_index,  # noqa: E402
                           validate_index, write_index)
 from hublib.repoaddon import render_repository_addon  # noqa: E402
 from hublib.kodiversion import at_least, compare  # noqa: E402
@@ -372,12 +373,50 @@ def _write_text(path: str, text: str) -> None:
         f.write(text)
 
 
-def run_release(config: Config, addon_path: str, version: str,
+class ReleaseRefused(Exception):
+    pass
+
+
+def unready_dirs(hub_root: str, dirs: List[HubDir]) -> List[str]:
+    """'{dir}: why' for every hub dir without a valid index and a matching md5."""
+    out = []  # type: List[str]
+    for d in dirs:
+        path = os.path.join(hub_root, d.name, "addons.xml")
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            out.append("%s: no addons.xml" % d.name)
+            continue
+        try:
+            validate_index(data)
+        except InvalidIndex as e:
+            out.append("%s: %s" % (d.name, e))
+            continue
+        try:
+            with open(path + ".md5", "r", encoding="ascii", errors="replace") as f:
+                digest = f.read().strip()
+        except OSError:
+            out.append("%s: no addons.xml.md5" % d.name)
+            continue
+        if digest != md5_hex(data):
+            out.append("%s: addons.xml.md5 does not match addons.xml" % d.name)
+    return out
+
+
+def run_release(config: Config, hub_root: str, addon_path: str, version: str,
                 output: Optional[str] = None, local_base: Optional[str] = None) -> int:
-    """Rewrite the repository addon.xml with this config's hub dirs. Returns the dir count."""
+    """Rewrite the repository addon.xml with this config's hub dirs. Returns the dir count.
+
+    Raises ReleaseRefused, writing nothing, unless every hub dir already has a valid
+    index and md5 under hub_root: Kodi refreshes all of a repository's dirs at once,
+    so one dir without them would stop every update from repository.vagval."""
+    dirs = hub_dirs(config)
+    unready = unready_dirs(hub_root, dirs)
+    if unready:
+        raise ReleaseRefused("; ".join(unready))
     with open(addon_path, "rb") as f:
         current = f.read()
-    dirs = hub_dirs(config)
     data = render_repository_addon(current, dirs, config.base_url, version, local_base)
     with open(output or addon_path, "wb") as f:
         f.write(data)
@@ -402,6 +441,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     rel.add_argument("--base-url",
                      help="local-test variant: replace https://vagval.com/repo.vagval/ with this")
     rel.add_argument("--output", help="write here instead of rewriting --addon in place")
+    rel.add_argument("--hub", default="hub",
+                     help="hub folder; every hub dir needs a valid index there (run update first)")
     args = parser.parse_args(argv)
 
     try:
@@ -415,7 +456,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             local_base += "/"
         target = args.output or args.addon
         try:
-            count = run_release(config, args.addon, args.version, args.output, local_base)
+            count = run_release(config, args.hub, args.addon, args.version, args.output,
+                                local_base)
+        except ReleaseRefused as e:
+            print("make_hub: release refused, run update first (every hub dir needs a "
+                  "valid index and md5 in %s): %s" % (args.hub, e), file=sys.stderr)
+            return 2
         except (OSError, ValueError, ET.ParseError) as e:
             print("make_hub: release failed for %s: %s" % (args.addon, e), file=sys.stderr)
             return 2

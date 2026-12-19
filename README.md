@@ -33,12 +33,15 @@ The hub is only our own indexes under `hub/`. Kodi downloads each zip straight f
 Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change.
 
 ### Linking a new developer
-Add a source to `hub/sources.json`, then run by hand:
+Add a source to `hub/sources.json`, then run by hand, from the repository root:
 
 ```
+python tools/make_hub.py update --sources hub/sources.json --hub hub --repo-root .
 python tools/make_hub.py release --sources hub/sources.json --addon repo/repository.vagval/addon.xml --version <next>
 python _repo_generator.py
 ```
+
+`update` comes first because `release` refuses to run until every hub dir has a valid `addons.xml` and `addons.xml.md5` under `hub/`. If one dir is missing, Kodi stops refreshing the whole repository, the wizard included.
 
 Review the diff and commit. The bot never does this.
 

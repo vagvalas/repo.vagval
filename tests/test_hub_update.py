@@ -13,7 +13,7 @@ from hub_fakes import REPO, FakeNet, addon_xml, index_xml, make_zip
 import make_hub
 from hublib.config import hub_dirs, load_config
 from hublib.feeds import parse_index
-from hublib.index import InvalidIndex, md5_hex, render_index, validate_index
+from hublib.index import InvalidIndex, md5_hex, render_index, validate_index, write_index
 from make_hub import (UpdateReport, commit_message, main, own_ids, released_dirs,
                       render_summary, run_update)
 
@@ -602,10 +602,18 @@ def repo_dirs(data):
     return root, root.find("extension[@point='xbmc.addon.repository']").findall("dir")
 
 
+def ready_hub(tmp_path):
+    """tmp_path/hub with a valid index and md5 for every hub dir of SMALL_SOURCES."""
+    hub = str(tmp_path / "hub")
+    for d in hub_dirs(load_config(SMALL_SOURCES)):
+        write_index(hub, d.name, render_index([]))
+    return hub
+
+
 def test_release_rewrites_addon_in_place(tmp_path, capsys):
     addon = release_addon(tmp_path)
     rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
-               "--version", "1.5"])
+               "--version", "1.5", "--hub", ready_hub(tmp_path)])
     assert rc == 0
     root, dirs = repo_dirs(addon.read_bytes())
     assert root.get("version") == "1.5"
@@ -628,7 +636,8 @@ def test_release_output_and_base_url(tmp_path):
     before = addon.read_bytes()
     out = tmp_path / "other.xml"
     rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
-               "--version", "1.5", "--output", str(out), "--base-url", LOCAL])
+               "--version", "1.5", "--output", str(out), "--base-url", LOCAL,
+               "--hub", ready_hub(tmp_path)])
     assert rc == 0
     assert addon.read_bytes() == before
     root, dirs = repo_dirs(out.read_bytes())
@@ -652,11 +661,62 @@ def test_release_config_error_returns_2_and_leaves_addon(tmp_path, capsys):
     assert addon.read_bytes() == before
 
 
+# I5: release refuses unless every hub dir has a valid index with a matching md5
+
+@pytest.mark.parametrize("damage, reason", [
+    ("missing index", "tikipeter-main-omega: no addons.xml"),
+    ("md5 mismatch", "tikipeter-main-omega: addons.xml.md5 does not match"),
+    ("missing md5", "tikipeter-main-omega: no addons.xml.md5"),
+    ("invalid index", "tikipeter-main-omega: index does not parse"),
+])
+@pytest.mark.parametrize("output", [False, True])
+def test_release_refuses_without_valid_hub_indexes(tmp_path, capsys, damage, reason, output):
+    addon = release_addon(tmp_path)
+    before = addon.read_bytes()
+    hub = ready_hub(tmp_path)
+    path = os.path.join(hub, "tikipeter-main-omega", "addons.xml")
+    if damage == "missing index":
+        os.remove(path)
+    elif damage == "md5 mismatch":
+        with open(path + ".md5", "w") as f:
+            f.write("0" * 32)
+    elif damage == "missing md5":
+        os.remove(path + ".md5")
+    else:
+        with open(path, "wb") as f:
+            f.write(b"<addons><addon")
+    out = tmp_path / "other.xml"
+    args = ["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+            "--version", "1.5", "--hub", hub]
+    if output:
+        args += ["--output", str(out), "--base-url", LOCAL]
+    rc = main(args)
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "refused" in err and "update" in err and reason in err
+    assert addon.read_bytes() == before
+    assert not out.exists()
+
+
+def test_release_hub_defaults_to_hub_in_the_current_directory(tmp_path, monkeypatch):
+    addon = release_addon(tmp_path)
+    before = addon.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    assert main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+                 "--version", "1.5"]) == 2
+    assert addon.read_bytes() == before
+    ready_hub(tmp_path)
+    assert main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
+                 "--version", "1.5"]) == 0
+    assert repo_dirs(addon.read_bytes())[0].get("version") == "1.5"
+
+
 def test_release_base_url_gets_trailing_slash(tmp_path):
     addon = release_addon(tmp_path)
     out = tmp_path / "other.xml"
     rc = main(["release", "--sources", SMALL_SOURCES, "--addon", str(addon),
-               "--version", "1.5", "--output", str(out), "--base-url", LOCAL.rstrip("/")])
+               "--version", "1.5", "--output", str(out), "--base-url", LOCAL.rstrip("/"),
+               "--hub", ready_hub(tmp_path)])
     assert rc == 0
     _, dirs = repo_dirs(out.read_bytes())
     assert dirs[0].findtext("info") == LOCAL + "repo/zips/addons.xml"

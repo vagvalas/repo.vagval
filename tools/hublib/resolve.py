@@ -3,10 +3,16 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
 from .config import Config, HubDir, Tier
-from .feeds import AddonEntry
+from .feeds import AddonEntry, Requirement
 from .kodiversion import at_least, compare
 
 _BUILTIN_PREFIXES = ("xbmc.", "kodi.")
+
+
+def left_to_kodi(req: Requirement, config: Config) -> bool:
+    """Optional imports, xbmc.* / kodi.* and Kodi-bundled ids are never resolved."""
+    return (req.optional or req.addon_id.startswith(_BUILTIN_PREFIXES)
+            or req.addon_id in config.builtin)
 
 # (hub dir name, entry, source name)
 _Found = Tuple[str, AddonEntry, str]
@@ -68,8 +74,7 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
             entry, parent = todo.pop()
             for req in entry.requires:
                 dep = req.addon_id
-                if (req.optional or dep.startswith(_BUILTIN_PREFIXES)
-                        or dep in config.builtin):
+                if left_to_kodi(req, config):
                     continue
                 # An explicit pick is a human choice over the official copy, for
                 # dependencies too: take it from its source (owners still breaks a

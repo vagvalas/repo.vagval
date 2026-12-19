@@ -30,7 +30,8 @@ from hublib.feeds import (AddonEntry, FeedError, Net, addon_xml_from_zip,  # noq
 from hublib.index import (InvalidIndex, read_index, render_index,  # noqa: E402
                           validate_index, write_index)
 from hublib.repoaddon import render_repository_addon  # noqa: E402
-from hublib.resolve import resolve_tier  # noqa: E402
+from hublib.kodiversion import at_least, compare  # noqa: E402
+from hublib.resolve import left_to_kodi, resolve_tier  # noqa: E402
 
 Entries = Dict[str, AddonEntry]
 
@@ -122,8 +123,7 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
-                status: Callable[[str], str], problems: List[str],
-                dropped: Set[str]) -> List[AddonEntry]:
+                status: Callable[[str], str], problems: List[str]) -> List[AddonEntry]:
     """Keep entries whose zip answers. An inconclusive check never drops or downgrades:
     it keeps the last good entry, or the new one when there is none. A missing zip
     falls back to the last good entry while that zip still answers, else drops."""
@@ -150,31 +150,46 @@ def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
                             % (entry.addon_id, entry.version, old.version,
                                "" if old_state == "ok" else " (its zip check inconclusive)"))
         else:
-            dropped.add(entry.addon_id)
             problems.append("%s: zip missing, dropped" % entry.addon_id)
     return kept
 
 
-def _check_tier(tier_dirs: List[HubDir], placed: Dict[str, List[AddonEntry]],
-                last: Dict[str, Entries], status: Callable[[str], str],
+def _unmet(entry: AddonEntry, have: Dict[str, str], official: Dict[str, str],
+           config: Config) -> Optional[str]:
+    """The first requirement of entry this tier can't satisfy, as 'needs ...', or None."""
+    for req in entry.requires:
+        if left_to_kodi(req, config):
+            continue
+        dep = req.addon_id
+        if dep in have:
+            if at_least(have[dep], req.version):
+                continue
+        elif dep in official and at_least(official[dep], req.version):
+            continue
+        return "needs %s >= %s" % (dep, req.version) if req.version else "needs %s" % dep
+    return None
+
+
+def _consistent(kept: Dict[str, List[AddonEntry]], fixed: Dict[str, List[AddonEntry]],
+                official: Dict[str, str], config: Config,
                 problems: List[str]) -> Dict[str, List[AddonEntry]]:
-    """Zip-check one tier's dirs, then drop whatever needs a dropped id, until stable."""
-    dropped = set()  # type: Set[str]
-    kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], status,
-                                problems, dropped)
-            for d in tier_dirs}
-    changed = bool(dropped)
+    """Drop, until nothing changes, every entry in kept with a requirement that neither
+    an entry of this tier (kept, or fixed: the files of failed sources, which stay as
+    they are) nor, for ids not listed in the tier, the official index satisfies."""
+    changed = True
     while changed:
         changed = False
-        for d in tier_dirs:
-            for entry in list(kept[d.name]):
-                need = [r.addon_id for r in entry.requires
-                        if not r.optional and r.addon_id in dropped]
-                if need:
-                    kept[d.name].remove(entry)
-                    dropped.add(entry.addon_id)
-                    problems.append("%s: dropped (needs %s, whose zip is missing)"
-                                    % (entry.addon_id, need[0]))
+        have = {}  # type: Dict[str, str]  # id -> highest version listed in the tier
+        for entries in list(kept.values()) + list(fixed.values()):
+            for e in entries:
+                if e.addon_id not in have or compare(e.version, have[e.addon_id]) > 0:
+                    have[e.addon_id] = e.version
+        for entries in kept.values():
+            for entry in list(entries):
+                why = _unmet(entry, have, official, config)
+                if why is not None:
+                    entries.remove(entry)
+                    problems.append("%s: dropped (%s, not available)" % (entry.addon_id, why))
                     changed = True
     return kept
 
@@ -255,9 +270,13 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
 
     final = {}  # type: Dict[str, List[AddonEntry]]
     for tier in config.tiers:
-        final.update(_check_tier([d for d in dirs if d.tier == tier.name
-                                  and d.source not in failed],
-                                 placed, last, url_status, problems))
+        tier_dirs = [d for d in dirs if d.tier == tier.name]
+        kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], url_status,
+                                    problems)
+                for d in tier_dirs if d.source not in failed}
+        fixed = {d.name: list(last[d.name].values())
+                 for d in tier_dirs if d.source in failed}
+        final.update(_consistent(kept, fixed, official[tier.name], config, problems))
 
     changes = set()  # type: Set[str]
     for source in config.sources:

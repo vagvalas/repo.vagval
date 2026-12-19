@@ -42,6 +42,14 @@ TIKIPETER = {"name": "tikipeter", "kind": "folder", "pick": [FEN],
 
 # ---------------------------------------------------------------- helpers
 
+LIB = "script.module.libz"
+LIBS_INFO = "https://libs.example/addons.xml"
+LIBS_DATA = "https://libs.example/zips/"
+LIBS_DIR = "libs-main-omega"
+LIBS = {"name": "libs", "kind": "feed", "pick": [LIB],
+        "dirs": [{"name": "main", "info": LIBS_INFO, "datadir": LIBS_DATA}]}
+
+
 def write_config(tmp_path, sources, tiers):
     raw = {"schema": 1, "base_url": HUB,
            "tiers": [{"name": t, "minversion": TIERS[t][0], "maxversion": TIERS[t][1],
@@ -296,7 +304,7 @@ def test_dropped_dependency_drops_dependents(tmp_path):
     report = run_update(cfg, hub, root, net)
     assert versions(hub, UMB_DIR) == {}
     assert "lib.x: zip missing, dropped" in report.problems
-    assert "plugin.video.umbrella: dropped (needs lib.x, whose zip is missing)" \
+    assert "plugin.video.umbrella: dropped (needs lib.x >= 1.0, not available)" \
         in report.problems
     assert report.changes == []
 
@@ -311,9 +319,9 @@ def test_cascade_repeats_and_ignores_optional_requirements(tmp_path):
                    missing={(lib, "1.0")})
     report = run_update(cfg, hub, root, net)
     assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
-    assert "script.module.mid: dropped (needs script.module.libx, whose zip is missing)" \
+    assert "script.module.mid: dropped (needs script.module.libx >= 1.0, not available)" \
         in report.problems
-    assert "plugin.video.q: dropped (needs script.module.mid, whose zip is missing)" \
+    assert "plugin.video.q: dropped (needs script.module.mid >= 1.0, not available)" \
         in report.problems
 
 
@@ -732,3 +740,73 @@ def test_missing_zip_is_still_dropped_when_previous_zip_is_missing_too(tmp_path)
     assert versions(hub, UMB_DIR) == {}
     assert "plugin.video.umbrella: zip missing, dropped" in report.problems
     assert report.changes == ["plugin.video.umbrella removed"]
+
+
+# I3: dependency consistency, to a fixed point, after the zip check
+
+def test_kept_older_dependency_below_requirement_drops_dependent(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03", [("lib.x", "1.0", False)]),
+                                              ("lib.x", "1.0"))))
+    net = make_net(feed=((UMB, "6.8.04", [("lib.x", "1.1", False)]), ("lib.x", "1.1")),
+                   missing={("lib.x", "1.1")})
+    net.ok_urls.add(umb_zip("lib.x", "1.0"))
+    report = run_update(cfg, hub, root, net)
+    assert "lib.x 1.1: zip missing, kept 1.0" in report.problems
+    assert "plugin.video.umbrella: dropped (needs lib.x >= 1.1, not available)" \
+        in report.problems
+    assert versions(hub, UMB_DIR) == {"lib.x": "1.0"}
+
+
+def test_kept_older_pick_whose_requirement_was_not_placed_is_dropped(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03", [("lib.old", None, False)]),
+                                              ("lib.old", "1.0"))))
+    net = make_net(feed=((UMB, "6.8.04"),), missing={(UMB, "6.8.04")})
+    net.ok_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)
+    assert "plugin.video.umbrella 6.8.04: zip missing, kept 6.8.03" in report.problems
+    assert "plugin.video.umbrella: dropped (needs lib.old, not available)" in report.problems
+    assert versions(hub, UMB_DIR) == {}
+
+
+def test_kept_older_pick_requirement_satisfied_by_official(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    req = [("script.module.requests", "2.19.1", False)]
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03", req),)))
+    net = make_net(feed=((UMB, "6.8.04"),), missing={(UMB, "6.8.04")})
+    net.ok_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.03"}
+    assert not any("dropped" in p for p in report.problems)
+
+
+def test_kept_older_pick_requirement_official_too_old_is_dropped(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    req = [("script.module.requests", "2.40.0", False)]
+    # Written by hand: the resolver would never place it, the old index could hold it.
+    os.makedirs(os.path.join(hub, UMB_DIR))
+    with open(index_path(hub, UMB_DIR), "wb") as f:
+        f.write(render_index(parse_index(index_xml(addon_xml(UMB, "6.8.03", req))).values()))
+    net = make_net(feed=((UMB, "6.8.04"),), missing={(UMB, "6.8.04")})
+    net.ok_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {}
+    assert "plugin.video.umbrella: dropped " \
+        "(needs script.module.requests >= 2.40.0, not available)" in report.problems
+
+
+def test_dependency_in_a_failed_sources_kept_index_counts_as_available(tmp_path):
+    cfg, _, root, hub = env(tmp_path, sources=(UMBRELLA, LIBS))
+    first = make_net(feed=((UMB, "6.8.03", [(LIB, "1.0", False)]),))
+    first.pages[LIBS_INFO] = index_xml(addon_xml(LIB, "1.0"))
+    first.ok_urls.add(LIBS_DATA + "%s/%s-1.0.zip" % (LIB, LIB))
+    run_update(cfg, hub, root, first)
+    assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
+    net = make_net(feed=((UMB, "6.8.04", [(LIB, "1.0", False)]),), missing={(UMB, "6.8.04")})
+    net.ok_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)  # libs feed gone: source fails
+    assert report.failed_sources == ["libs"]
+    assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.03"}
+    assert not any("dropped" in p for p in report.problems)

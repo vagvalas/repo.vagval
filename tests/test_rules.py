@@ -9,6 +9,7 @@ from vagval.core.rules import (
     addon_id,
     backup_path_violation,
     is_binary_addon,
+    is_device_setting,
     is_excluded_setting,
     is_repository_addon,
     is_safe_member,
@@ -171,6 +172,11 @@ def test_setting_pattern_constants():
         DEVICE_SETTING_PATTERNS
     )  # the older entries stay
 
+
+
+def test_is_device_setting_is_the_device_list_only():
+    assert all(is_device_setting(s) for s in ("audiooutput.audiodevice", "videoscreen.resolution", "subtitles.custompath"))
+    assert not any(is_device_setting(s) for s in ("services.webserver", "locale.language"))
 
 @pytest.mark.parametrize(
     "name",

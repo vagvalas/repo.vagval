@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from vagval.core.overlay import extract_overlay, merge_overlay
+from vagval.core.overlay import device_settings_only, extract_overlay, merge_overlay
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -135,3 +135,41 @@ def test_merge_rejects_unusable_device_file():
         merge_overlay(b"<settings", {"a.b": "c"})
     with pytest.raises(ValueError):
         merge_overlay(b'<addon id="x.y" />', {"a.b": "c"})
+
+
+def test_device_settings_only_keeps_device_entries_with_their_marks():
+    xml = (b'<settings version="2"><setting id="audiooutput.audiodevice">ALSA:hw</setting>'
+           b'<setting id="videoscreen.resolution" default="true">16</setting>'
+           b'<setting id="locale.language">resource.language.el_gr</setting>'
+           b'<setting id="services.webserver">true</setting></settings>')
+    out = ET.fromstring(device_settings_only(xml))
+    assert [(s.get("id"), s.text, s.get("default")) for s in out] == [
+        ("audiooutput.audiodevice", "ALSA:hw", None), ("videoscreen.resolution", "16", "true")]
+
+
+def test_device_settings_only_of_nothing_is_an_empty_settings_file():
+    root = ET.fromstring(device_settings_only(None)); assert (root.tag, root.get("version"), len(root)) == ("settings", "2", 0)
+
+
+def test_device_settings_only_refuses_unusable_xml():
+    with pytest.raises(ValueError): device_settings_only(b"<settings")
+
+
+def test_device_settings_only_of_nothing_is_exactly_the_declared_empty_file():
+    expected = b'<?xml version="1.0" encoding="utf-8"?>\n<settings version="2" />'
+    assert device_settings_only(None) == device_settings_only(b"  \n") == expected
+
+
+def test_device_settings_only_is_laid_out_like_merge_overlay():
+    device = (b'<settings version="3"><setting id="audiooutput.audiodevice" extra="1">ALSA:hw</setting>'
+              b'<setting id="locale.country">Greece</setting>'
+              b'<setting id="videoscreen.resolution" default="true">16</setting></settings>')
+    kept = (b'<settings version="3"><setting id="audiooutput.audiodevice" extra="1">ALSA:hw</setting>'
+            b'<setting id="videoscreen.resolution" default="true">16</setting></settings>')
+    assert device_settings_only(device) == merge_overlay(kept, {})
+    assert device_settings_only(device).splitlines()[3] == b'    <setting id="videoscreen.resolution" default="true">16</setting>'
+
+
+def test_device_settings_only_refuses_a_file_that_is_not_guisettings():
+    with pytest.raises(ValueError):
+        device_settings_only(b'<addon id="x.y" />')

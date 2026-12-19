@@ -6,7 +6,7 @@ A build never ships a whole guisettings.xml. Pure Python, no Kodi imports.
 import xml.etree.ElementTree as ET
 from typing import Dict, Optional
 
-from .rules import is_excluded_setting
+from .rules import is_device_setting, is_excluded_setting
 
 _DECLARATION = b'<?xml version="1.0" encoding="utf-8"?>\n'
 _INDENT = "\n    "
@@ -60,7 +60,32 @@ def merge_overlay(guisettings_xml: Optional[bytes], overlay: Dict[str, str]) -> 
         if setting_id not in seen:
             ET.SubElement(root, "setting", {"id": setting_id}).text = value
 
-    # One setting per line, like Kodi writes it. Only whitespace between elements changes, never a value.
+    return _serialise(root)
+
+
+def device_settings_only(guisettings_xml: Optional[bytes]) -> bytes:
+    """A guisettings.xml holding only the device's own settings (rules.is_device_setting), as they were.
+
+    What a FULL reset leaves: the audio output, screen and the other device entries keep their text, their
+    default="true" mark and every other attribute; Kodi fills in the defaults for the rest on its next start.
+    guisettings_xml is None (or blank) when the device has none: the result is an empty <settings version="2" />.
+    Raises ValueError when guisettings_xml is not a usable guisettings.xml.
+    """
+    if guisettings_xml is None or not guisettings_xml.strip():
+        return _serialise(ET.Element("settings", {"version": "2"}))
+    device = _parse_settings(guisettings_xml)
+    root = ET.Element(device.tag, dict(device.attrib))
+    for setting in device.findall("setting"):
+        if is_device_setting(setting.get("id") or ""):
+            root.append(setting)
+    return _serialise(root)
+
+
+def _serialise(root: ET.Element) -> bytes:
+    """guisettings.xml bytes: the declaration, then one setting per line, like Kodi writes it.
+
+    Only whitespace between elements changes, never a value.
+    """
     children = list(root)
     root.text = _INDENT if children else None
     for index, child in enumerate(children):

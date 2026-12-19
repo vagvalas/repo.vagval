@@ -7,7 +7,7 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallUI
@@ -127,6 +127,84 @@ def make_profile(root: Path) -> str:
 
     put("kodi.log", b"log line\n")
     return str(root)
+
+
+def _addon_xml(addon: str, *requires: str) -> bytes:
+    """A minimal addon.xml requiring the given ids; a required id ending in "?" is an optional import."""
+    imports = "".join(
+        '<import addon="%s" version="1.0.0"%s/>' % (r.rstrip("?"), ' optional="true"' if r.endswith("?") else "")
+        for r in requires
+    )
+    return ('<addon id="%s" version="1.0.0"><requires>%s</requires></addon>' % (addon, imports)).encode("utf-8")
+
+
+RESET_GUISETTINGS = (
+    b'<?xml version="1.0" encoding="utf-8"?>\n'
+    b'<settings version="2">\n'
+    b'    <setting id="audiooutput.audiodevice">ALSA:hw</setting>\n'
+    b'    <setting id="videoscreen.resolution" default="true">16</setting>\n'
+    b'    <setting id="locale.language">resource.language.el_gr</setting>\n'
+    b'    <setting id="lookandfeel.skin">skin.confluence</setting>\n'
+    b'    <setting id="services.webserver">true</setting>\n'
+    b"</settings>\n"
+)
+
+
+def make_reset_home(root: Path) -> Tuple[str, str]:
+    """A Kodi home for the smart and FULL reset tests in root/"home", and Kodi's temp folder in root/"temp".
+
+    The same layout FakeKodi.reset(root) uses. Returns (home, temp) as strings. Addons: the wizard, its repository and
+    certifi; a binary inputstream.adaptive; skin.confluence and its helper; a Greek language resource; AliveGR,
+    Umbrella and Seren with their modules; broken.addon (addon.xml cannot be parsed), no.addon.xml (no addon.xml) and
+    addons/packages/old.zip. Userdata: a guisettings.xml with device, language, skin and remote-access settings,
+    favourites, sources, a keymap, the library databases, a texture cache, and addon_data for some of the addons, a
+    leftover (plugin.video.gone) and the wizard. Seren's trakt.auth is "T".
+    """
+    root = Path(root)
+    home, temp = root / "home", root / "temp"
+    put = lambda rel, data: _put(home, rel, data)  # noqa: E731
+
+    for addon, requires in (
+        ("plugin.program.vagval", ("script.module.certifi",)),
+        ("script.module.certifi", ()),
+        ("skin.confluence", ("script.module.skinhelper",)),
+        ("script.module.skinhelper", ()),
+        ("resource.language.el_gr", ()),
+        ("plugin.video.alivegr", ("script.module.tulip", "resource.images.alivegr.artwork")),
+        ("script.module.tulip", ("script.module.six",)),
+        ("script.module.six", ()),
+        ("resource.images.alivegr.artwork", ()),
+        ("plugin.video.umbrella", ("xbmc.python", "script.module.requests", "script.module.cocoscrapers?")),
+        ("script.module.requests", ()),
+        ("script.module.cocoscrapers", ()),
+    ):
+        put("addons/%s/addon.xml" % addon, _addon_xml(addon, *requires))
+    put("addons/repository.vagval/addon.xml", _fixture("addon_xml/repository.vagval.xml"))
+    put("addons/inputstream.adaptive/addon.xml", _fixture("addon_xml/inputstream.adaptive.xml"))
+    put("addons/inputstream.adaptive/inputstream.adaptive.dll", b"MZ native")
+    put("addons/plugin.video.seren/addon.xml", _fixture("addon_xml/plugin.video.seren.xml"))
+    put("addons/broken.addon/addon.xml", b"<addon id=")
+    put("addons/no.addon.xml/readme.txt", b"not an addon\n")
+    put("addons/packages/old.zip", b"PK old package")
+
+    put("userdata/guisettings.xml", RESET_GUISETTINGS)
+    put("userdata/favourites.xml", b"<favourites />\n")
+    put("userdata/sources.xml", b"<sources />\n")
+    put("userdata/keymaps/keyboard.xml", b"<keymap />\n")
+    _sqlite(home / "userdata" / "Database" / "Addons33.db", [ADDONS_DB_SCHEMA])
+    put("userdata/Database/MyVideos131.db", b"my video library")
+    put("userdata/Database/MyMusic83.db", b"my music library")
+    put("userdata/Database/Textures13.db", b"texture cache")
+    put("userdata/Thumbnails/0/a.jpg", b"jpeg")
+    for addon in ("plugin.video.umbrella", "plugin.video.alivegr", "skin.confluence", "inputstream.adaptive",
+                  "plugin.video.gone"):
+        put("userdata/addon_data/%s/settings.xml" % addon, b'<settings version="2" />\n')
+    put("userdata/addon_data/plugin.video.seren/settings.xml", seren_xml(trakt_auth="T"))
+    put("userdata/addon_data/plugin.program.vagval/keep.txt", b"wizard data\n")
+
+    _put(temp, "cache.tmp", b"cached")
+    _put(temp, "kodi.log", b"log line\n")
+    return str(home), str(temp)
 
 
 # ---- a valid backup package, as the validator and staging tests need it ------------------------------

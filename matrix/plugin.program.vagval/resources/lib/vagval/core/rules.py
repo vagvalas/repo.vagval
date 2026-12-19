@@ -88,6 +88,11 @@ def is_binary_addon(addon_xml: bytes, file_names: Iterable[str]) -> bool:
     return any(_NATIVE_FILE.search(name) for name in file_names)
 
 
+def is_device_setting(setting_id: str) -> bool:
+    """True for a setting of this device's own (audio output, screen, local folders, ...): a FULL reset keeps it."""
+    return any(fnmatchcase(setting_id, p) for p in DEVICE_SETTING_PATTERNS)
+
+
 def is_excluded_setting(setting_id: str) -> bool:
     """True for device-specific and login/remote-access settings, which the overlay never carries."""
     return any(fnmatchcase(setting_id, p) for p in DEVICE_SETTING_PATTERNS + PRIVATE_SETTING_PATTERNS)

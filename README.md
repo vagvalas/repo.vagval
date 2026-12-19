@@ -14,3 +14,36 @@ TODO: Add a fanart and an icon pack for repo. blah...
 
 ## RELEASES = BUILDS
 In releases i host the build that my Wizard uses to download and extract
+
+
+## VagVal Hub
+
+VagVal Hub is a Kodi addon list that points to addons from other developers.
+
+### Install
+1. In Kodi open File manager → Add source and enter `https://vagval.com/repo.vagval/`.
+2. Go to Add-ons → Install from zip file and pick that source, then `repository.vagval.zip`.
+3. Go to Install from repository → "VagVal Hub" and install what you want.
+4. Updates arrive automatically.
+
+### What the hub is
+The hub is only our own indexes under `hub/`. Kodi downloads each zip straight from its developer, so we host no third-party code.
+
+### Adding or removing an addon from a developer that is already linked
+Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change.
+
+### Linking a new developer
+Add a source to `hub/sources.json`, then run by hand:
+
+```
+python tools/make_hub.py release --sources hub/sources.json --addon repo/repository.vagval/addon.xml --version <next>
+python _repo_generator.py
+```
+
+Review the diff and commit. The bot never does this.
+
+### The `HUB_ENABLED` switch
+The hourly job (`.github/workflows/hub.yml`) does nothing until the repository variable `HUB_ENABLED` is set to `true` (Settings → Secrets and variables → Actions → Variables).
+
+### Merging `wizard-v2` later
+`wizard-v2` also has a `repository.vagval` 1.5. When merging, keep main's (the hub's) `repo/repository.vagval/addon.xml`, `repo/zips/repository.vagval/repository.vagval-1.5.zip` and the root `repository.vagval.zip`. Then re-run `python _repo_generator.py` for the `*/zips/addons.xml(.md5)` files. The generator never overwrites an existing zip of the same version, which is why those zips must be taken from main explicitly.

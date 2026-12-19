@@ -1,0 +1,66 @@
+name: VagVal Hub
+
+on:
+  push:
+    paths:
+      - "tools/**"
+      - "tests/**"
+      - "hub/sources.json"
+      - ".github/workflows/hub.yml"
+  pull_request:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            py: "3.8"
+          - os: ubuntu-latest
+            py: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.py }}
+      - run: pip install pytest
+      - run: python -m pytest tests/test_hub_*.py -q
+
+  update:
+    # Does nothing until the repository variable HUB_ENABLED is set to "true".
+    if: github.ref == 'refs/heads/main' && vars.HUB_ENABLED == 'true' && github.event_name != 'pull_request'
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: hub-update
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Update hub indexes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python tools/make_hub.py update
+          --sources hub/sources.json --hub hub --repo-root .
+          --summary "$GITHUB_STEP_SUMMARY" --message "$RUNNER_TEMP/msg.txt"
+      - name: Commit and push changes under hub/
+        run: |
+          if [ -z "$(git status --porcelain hub)" ]; then
+            echo "No changes under hub/"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hub
+          git commit -F "$RUNNER_TEMP/msg.txt"
+          git push

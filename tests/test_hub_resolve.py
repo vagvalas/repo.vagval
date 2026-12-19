@@ -52,12 +52,14 @@ def test_resolve_official_dep_left_to_kodi():
 
 
 def test_resolve_official_too_old_drops_pick():
+    # Nobody picks script.module.resolveurl, so the official copy decides (goal 7).
     s = source("alive", ["plugin.video.alivegr"])
     d = hdir("alive")
     feeds = {d.name: feed(addon_xml("plugin.video.alivegr", "1",
                                     [("script.module.resolveurl", "5.1.210", False)]),
                           addon_xml("script.module.resolveurl", "5.1.210"))}
     r = resolve_tier(TIER, cfg(s), [d], feeds, {"script.module.resolveurl": "5.1.157"}, set())
+    assert all("script.module.resolveurl" not in src.pick for src in cfg(s).sources)
     assert r.placed == {}
     assert len(r.problems) == 1
     assert "dropped plugin.video.alivegr" in r.problems[0]
@@ -262,3 +264,52 @@ def test_resolve_builtin_dep_never_listed_even_if_a_source_has_it():
     r = resolve_tier(TIER, cfg(s, builtin=["script.module.pil"]), [d], feeds, {}, set())
     assert ids(r, d.name) == ["p"]
     assert r.problems == []
+
+
+def test_resolve_dep_picked_by_other_source_beats_older_official():
+    # A pick is a human choice over the official copy, for dependencies too.
+    a_feed = [addon_xml("pa", "1", [("x", "2.0", False)])]
+    b_feed = [addon_xml("x", "2.1")]
+    for order in ("ab", "ba"):
+        a, b = source("a", ["pa"]), source("b", ["x"])
+        da, db = hdir("a"), hdir("b")
+        feeds = {da.name: feed(*a_feed), db.name: feed(*b_feed)}
+        srcs = [a, b] if order == "ab" else [b, a]
+        r = resolve_tier(TIER, cfg(*srcs), [da, db], feeds, {"x": "1.0"}, set())
+        assert ids(r, da.name) == ["pa"]
+        assert [(e.addon_id, e.version) for e in r.placed[db.name]] == [("x", "2.1")]
+        assert r.problems == []
+
+
+def test_resolve_dep_picked_by_same_source_beats_older_official():
+    s = source("jm", ["plugin.tmdb", "script.module.jm"])
+    d = hdir("jm")
+    feeds = {d.name: feed(addon_xml("plugin.tmdb", "6", [("script.module.jm", "0.2.40", False),
+                                                         ("script.module.requests", None, False)]),
+                          addon_xml("script.module.jm", "0.2.41"),
+                          addon_xml("script.module.requests", "9.9"))}
+    official = {"script.module.jm": "0.2.28", "script.module.requests": "2.31.0"}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, official, set())
+    assert ids(r, d.name) == ["plugin.tmdb", "script.module.jm"]  # never their requests copy
+    assert r.problems == []
+
+
+def test_resolve_picked_dep_missing_from_its_picker_falls_back_to_official():
+    a, b = source("a", ["pa"]), source("b", ["x"])
+    da, db = hdir("a"), hdir("b")
+    feeds = {da.name: feed(addon_xml("pa", "1", [("x", "1.0", False)])), db.name: feed()}
+    r = resolve_tier(TIER, cfg(a, b), [da, db], feeds, {"x": "1.5"}, set())
+    assert ids(r, da.name) == ["pa"]
+    assert db.name not in r.placed
+    assert r.problems == ["omega: x not found in b"]
+
+
+def test_resolve_picked_dep_still_guarded():
+    a, b = source("a", ["pa"]), source("b", ["x"])
+    da, db = hdir("a"), hdir("b")
+    feeds = {da.name: feed(addon_xml("pa", "1", [("x", None, False)])),
+             db.name: feed(addon_xml("x", "2"))}
+    r = resolve_tier(TIER, cfg(a, b), [da, db], feeds, {"x": "1"}, {"x"})
+    assert r.placed == {}
+    assert r.problems == ["omega: x refused: served by repository.vagval",
+                          "omega: dropped pa (needs x, which is served by repository.vagval)"]

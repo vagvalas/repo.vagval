@@ -71,19 +71,32 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
                 if (req.optional or dep.startswith(_BUILTIN_PREFIXES)
                         or dep in config.builtin):
                     continue
-                if dep in official:
-                    if at_least(official[dep], req.version):
-                        continue
-                    raise _Drop("needs %s >= %s, official has %s"
-                                % (dep, req.version, official[dep]))
-                if guarded(dep):
-                    add_problem(refused(dep))
-                    raise _Drop("needs %s, which is served by repository.vagval" % dep)
-                supplier = config.owners.get(dep) or pick_owner.get(dep)
-                if supplier is None:
-                    if dep in sources[parent].exclude:
-                        raise _Drop("unresolvable dependency %s" % dep)
-                    supplier = parent
+                # An explicit pick is a human choice over the official copy, for
+                # dependencies too: take it from its source (owners still breaks a
+                # tie) before the official check, if that source offers it here.
+                supplier = None  # type: Optional[str]
+                if dep in pick_owner:
+                    supplier = config.owners.get(dep) or pick_owner[dep]
+                    if find(supplier, dep) is None:
+                        supplier = None
+                if supplier is not None:
+                    if guarded(dep):
+                        add_problem(refused(dep))
+                        raise _Drop("needs %s, which is served by repository.vagval" % dep)
+                else:
+                    if dep in official:
+                        if at_least(official[dep], req.version):
+                            continue
+                        raise _Drop("needs %s >= %s, official has %s"
+                                    % (dep, req.version, official[dep]))
+                    if guarded(dep):
+                        add_problem(refused(dep))
+                        raise _Drop("needs %s, which is served by repository.vagval" % dep)
+                    supplier = config.owners.get(dep) or pick_owner.get(dep)
+                    if supplier is None:
+                        if dep in sources[parent].exclude:
+                            raise _Drop("unresolvable dependency %s" % dep)
+                        supplier = parent
                 if dep in visited:
                     have, have_src = visited[dep], supplier
                 else:

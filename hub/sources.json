@@ -63,7 +63,8 @@
     },
     {
       "name": "jurialmunkey", "kind": "feed",
-      "pick": ["plugin.video.themoviedb.helper"],
+      "pick": ["plugin.video.themoviedb.helper", "script.module.jurialmunkey",
+               "script.module.infotagger"],
       "dirs": [
         {"name": "repo",
          "info": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/addons.xml",

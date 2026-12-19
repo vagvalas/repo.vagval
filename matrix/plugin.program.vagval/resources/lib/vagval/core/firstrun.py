@@ -34,15 +34,19 @@ from .fs import FS
 from .installer import KEEP_FILES_JSON, KEEP_LOGINS
 from .keepmap import KeepMap, restore_logins
 from .record import (
+    FULL_RESET_ID,
     Applying,
     InstallRecord,
     Pending,
     WizardPaths,
+    full_reset_done_path,
     clear_applying,
     clear_pending,
+    clear_preset_marker,
     read_applying,
     read_json,
     read_pending,
+    read_preset_marker,
     read_record,
     write_json,
     write_pending,
@@ -162,6 +166,13 @@ def _apply_finished(fs: FS, paths: WizardPaths, applying: Optional[Applying]) ->
     pending = read_pending(fs, paths)
     if pending is not None and pending.applied_at and pending.applied_at == applying.started_at:
         return True
+    marker = read_preset_marker(fs, paths)
+    if marker is not None and marker.applied_at and marker.applied_at == applying.started_at:
+        return True
+    if applying.build_id == FULL_RESET_ID:  # a FULL reset leaves a token with its started_at before it finishes
+        token = read_json(fs, full_reset_done_path(paths))
+        if token is not None and token.get("started_at") == applying.started_at:
+            return True
     rec = read_record(fs, paths)
     return rec is not None and _finished_by(rec, applying)
 
@@ -173,7 +184,9 @@ def _finished_applying(fs: FS, paths: WizardPaths) -> bool:
 
 def _display_name(applying: Applying) -> str:
     """What ask_restore calls the unfinished install: the build id, "Backup" for a restore (installer's naming)."""
-    return "Backup" if applying.build_id == "backup" else applying.build_id
+    if applying.build_id == "backup":
+        return "Backup"
+    return "FULL reset" if applying.build_id == FULL_RESET_ID else applying.build_id
 
 
 # ---- pending logins --------------------------------------------------------------------------------
@@ -241,10 +254,16 @@ def _interrupted(
     if _apply_finished(fs, paths, applying):
         # Only removing applying.json failed. Never offer the old backup over a finished apply; setup removes the
         # file again once it is done (and does not finish while it stays).
-        _quietly(lambda: clear_applying(fs, paths))
+        try:
+            clear_applying(fs, paths)
+        except OSError:  # the token stays too: it is what tells the next start this is a leftover
+            return None
+        _quietly(lambda: fs.delete(full_reset_done_path(paths)))
         return None
     # Any pending marker here is older than the unfinished apply (or damaged): it no longer fits the home.
     _quietly(lambda: clear_pending(fs, paths))
+    _quietly(lambda: clear_preset_marker(fs, paths))
+    _quietly(lambda: fs.delete(full_reset_done_path(paths)))
     # Removed before restore runs: a restore writes its own applying.json, which must stay if it fails too.
     _quietly(lambda: clear_applying(fs, paths))
     if applying is None or not applying.backup or not fs.exists(applying.backup):
@@ -327,6 +346,7 @@ def _run(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap, pending: Pending
         write_record(fs, paths, replace(rec, complete=True, failed_binaries=failed))
     if leftover:  # raises while it stays: the marker then stays too, and the attempts bound the reruns
         clear_applying(fs, paths)
+        _quietly(lambda: fs.delete(full_reset_done_path(paths)))
     clear_pending(fs, paths)
     _quietly(lambda: fs.delete(_gave_up_paths(paths).pending))
     _drop_keep_files(fs, paths)
@@ -395,7 +415,7 @@ def retry_setup(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap) -> FirstR
 def setup_unfinished(fs: FS, paths: WizardPaths) -> bool:
     """True when Finish build setup has work to do: a pending or given-up marker is there, or the install record
     is incomplete or lists binary addons that failed. Raises OSError when install.json cannot be read."""
-    if fs.exists(paths.pending) or fs.exists(_gave_up_paths(paths).pending):
+    if fs.exists(paths.pending) or fs.exists(_gave_up_paths(paths).pending) or fs.exists(paths.preset_marker):
         return True
     rec = read_record(fs, paths)
     return rec is not None and (not rec.complete or bool(rec.failed_binaries))

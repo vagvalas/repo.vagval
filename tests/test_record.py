@@ -9,7 +9,11 @@ from vagval.core.record import (
     Applying,
     InstallRecord,
     Pending,
+    PresetMarker,
     WizardPaths,
+    clear_preset_marker,
+    read_preset_marker,
+    write_preset_marker,
     clear_applying,
     clear_pending,
     read_applying,
@@ -189,3 +193,48 @@ def test_optional_fields_default_and_unknown_fields_are_ignored(tmp_path):
 def test_paths_name_the_cache_folder(tmp_path):
     h = str(tmp_path / "h")
     assert WizardPaths.from_home(h).cache == os.path.join(h, "userdata", "addon_data", "plugin.program.vagval", "cache")
+
+
+# ---- preset marker ---------------------------------------------------------------------------------
+
+
+def test_preset_marker_round_trip_keeps_greek_text(tmp_path):
+    fs, paths = LocalFS(), WizardPaths.from_home(str(tmp_path))
+    m = PresetMarker(
+        "confluence-gr", "Ελληνικό", "1.0.0", "smart", ["skin"], {"id": "confluence-gr", "name": "Ελληνικό"},
+        done=["repository"], failed=["install:x"], attempts=1, applied_at="2026-12-19 10:00:00",
+    )  # fmt: skip
+    write_preset_marker(fs, paths, m)
+    assert read_preset_marker(fs, paths) == m and "Ελληνικό".encode("utf-8") in read(paths.preset_marker)
+
+
+def test_marker_whose_preset_is_not_an_object_reads_as_none(tmp_path):
+    fs, paths = LocalFS(), WizardPaths.from_home(str(tmp_path))
+    write_json(fs, paths.preset_marker, {
+        "preset_id": "a", "name": "A", "version": "1", "mode": "smart", "parts": [], "preset": "x",
+    })  # fmt: skip
+    assert read_preset_marker(fs, paths) is None
+
+
+def test_clear_preset_marker_when_missing_is_fine(tmp_path):
+    fs, paths = LocalFS(), WizardPaths.from_home(str(tmp_path))
+    clear_preset_marker(fs, paths)
+    write_preset_marker(fs, paths, PresetMarker("a", "A", "1", "on_top", [], {}))
+    clear_preset_marker(fs, paths)
+    assert not os.path.exists(paths.preset_marker)
+
+
+def test_install_record_reads_v2_files_without_parts(tmp_path):
+    fs, paths = LocalFS(), WizardPaths.from_home(str(tmp_path))
+    write_json(fs, paths.record, {
+        "build_id": "main", "name": "M", "version": "2.0.0", "kodi_min": "21.0.0", "kodi_max": "21.89.99",
+        "addons": ["a"], "installed_at": NOW,
+    })  # fmt: skip
+    rec = read_record(fs, paths)
+    assert rec.parts == [] and rec.failed_parts == []
+
+
+def test_paths_name_the_marker(tmp_path):
+    from vagval import ADDON_ID
+
+    assert WizardPaths.from_home(str(tmp_path)).preset_marker.endswith(os.path.join(ADDON_ID, "preset_pending.json"))

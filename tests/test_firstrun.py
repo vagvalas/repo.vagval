@@ -25,8 +25,12 @@ from vagval.core.record import (
     Applying,
     InstallRecord,
     Pending,
+    PresetMarker,
     WizardPaths,
+    full_reset_done_path,
     read_applying,
+    read_preset_marker,
+    write_preset_marker,
     read_json,
     read_pending,
     read_record,
@@ -923,3 +927,62 @@ def test_interrupted_apply_leaves_logins_for_the_next_start(paths):
     write_applying(fs, paths, Applying("main", "2.0.0", "", NOW))
     run_first_start(fs, paths, FakeOps(), KM, no_restore)
     assert fs.exists(paths.pending_logins) and fs.exists(saved_copy(paths))
+
+
+# ---- presets: a smart reset's marker, the FULL reset's token ----------------------------------------
+
+S = "2026-12-19 10:00:00"
+
+
+def marker(**over):
+    doc = dict(preset_id="confluence-gr", name="Ελληνικό", version="1.0.0", mode="smart", parts=["skin"], preset={})
+    doc.update(over)
+    return PresetMarker(**doc)
+
+
+def test_applying_left_by_a_finished_smart_reset_is_a_leftover(paths):
+    write_applying(fs, paths, Applying("confluence-gr", "1.0.0", backup_zip(paths), S))
+    write_preset_marker(fs, paths, marker(applied_at=S))
+    ops = FakeOps()
+    restores = []
+    assert run_first_start(fs, paths, ops, KM, restores.append) is None
+    assert not os.path.exists(paths.applying) and ops.asked_restore == [] and restores == []
+    assert read_preset_marker(fs, paths) is not None
+
+
+def test_smart_reset_interrupted_during_removal_offers_the_backup(paths):
+    write_applying(fs, paths, Applying("confluence-gr", "1.0.0", backup_zip(paths), S))
+    write_preset_marker(fs, paths, marker(applied_at=""))
+    ops = FakeOps()
+    run_first_start(fs, paths, ops, KM, no_restore)
+    assert ops.asked_restore == ["confluence-gr"] and not os.path.exists(paths.preset_marker)
+
+
+def test_setup_unfinished_when_a_preset_marker_waits(paths):
+    assert not setup_unfinished(fs, paths)
+    write_preset_marker(fs, paths, marker())
+    assert setup_unfinished(fs, paths)
+
+
+def test_interrupted_full_reset_is_named_full_reset(paths):
+    write_applying(fs, paths, Applying("full-reset", "20261219-100000", backup_zip(paths), S))
+    ops = FakeOps()
+    run_first_start(fs, paths, ops, KM, no_restore)
+    assert ops.asked_restore == ["FULL reset"]
+
+
+def test_finished_full_reset_is_a_leftover_and_first_start_removes_its_token(paths):
+    write_applying(fs, paths, Applying("full-reset", "20261219-100000", backup_zip(paths), S))
+    write_json(fs, full_reset_done_path(paths), {"started_at": S})
+    ops = FakeOps()
+    assert run_first_start(fs, paths, ops, KM, no_restore) is None
+    assert ops.asked_restore == [] and not os.path.exists(paths.applying)
+    assert not os.path.exists(full_reset_done_path(paths))
+
+
+def test_full_reset_without_its_token_or_with_another_one_is_interrupted(paths):
+    write_applying(fs, paths, Applying("full-reset", "20261219-100000", backup_zip(paths), S))
+    write_json(fs, full_reset_done_path(paths), {"started_at": "2026-12-18 09:00:00"})
+    ops = FakeOps()
+    run_first_start(fs, paths, ops, KM, no_restore)
+    assert ops.asked_restore == ["FULL reset"] and not os.path.exists(full_reset_done_path(paths))

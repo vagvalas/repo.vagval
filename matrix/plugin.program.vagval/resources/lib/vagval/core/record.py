@@ -16,12 +16,17 @@ the I/O goes through the FS passed in.
 import json
 import os
 from dataclasses import MISSING, asdict, dataclass, field, fields
-from typing import Any, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from .. import ADDON_ID
 from .fs import FS
 
 _T = TypeVar("_T")
+
+PRESET_LOGINS = "preset_logins.json"  # in paths.keep: the logins a smart reset saved for Phase B (v2's
+# _drop_saved_logins never touches it)
+FULL_RESET_ID = "full-reset"  # the build_id of a FULL reset's applying.json
+FULL_RESET_DONE = "full_reset_done.json"  # in paths.data: a finished FULL reset's token, {"started_at": ...}
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,7 @@ class WizardPaths:
     pending_logins: str
     settings_state: str
     cache: str
+    preset_marker: str
 
     @classmethod
     def from_home(cls, home: str) -> "WizardPaths":
@@ -57,6 +63,7 @@ class WizardPaths:
             pending_logins=os.path.join(keep, "pending_logins.json"),
             settings_state=os.path.join(data, "state.json"),
             cache=os.path.join(data, "cache"),
+            preset_marker=os.path.join(data, "preset_pending.json"),
         )
 
 
@@ -71,6 +78,8 @@ class InstallRecord:
     installed_at: str
     complete: bool = False  # True once first start has finished
     failed_binaries: List[str] = field(default_factory=list)
+    parts: List[str] = field(default_factory=list)  # a preset: the part keys it installed
+    failed_parts: List[str] = field(default_factory=list)  # a preset: the part keys that failed
 
 
 @dataclass
@@ -84,6 +93,22 @@ class Pending:
     enable: List[str]
     attempts: int = 0
     applied_at: str = ""  # the started_at of the apply that wrote it; "" when no apply did (a retry)
+
+
+@dataclass
+class PresetMarker:
+    """preset_pending.json: Phase B of a preset install still has work to do (see core/presets install)."""
+
+    preset_id: str
+    name: str
+    version: str
+    mode: str  # "on_top" | "smart"
+    parts: List[str]
+    preset: Dict[str, Any]  # presets.preset_to_dict(select_parts(...)): Phase B needs no network catalog
+    done: List[str] = field(default_factory=list)  # finished Phase B step keys
+    failed: List[str] = field(default_factory=list)  # failure strings
+    attempts: int = 0
+    applied_at: str = ""  # the started_at of the smart reset's applying.json once removal finished; "" otherwise
 
 
 @dataclass
@@ -120,6 +145,8 @@ def _is(value: Any, kind: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool)
     if kind is str:
         return isinstance(value, str)
+    if kind == Dict[str, Any]:
+        return isinstance(value, dict)
     if kind == List[str]:
         return isinstance(value, list) and all(isinstance(item, str) for item in value)
     raise TypeError("no check for field type %r" % (kind,))
@@ -184,3 +211,20 @@ def clear_applying(fs: FS, paths: WizardPaths) -> None:
     """Remove applying.json (nothing there is fine); raises OSError when it stays, since a stale one later reads as an
     interrupted apply."""
     _remove(fs, paths.applying)
+
+
+def full_reset_done_path(paths: WizardPaths) -> str:
+    return os.path.join(paths.data, FULL_RESET_DONE)
+
+
+def read_preset_marker(fs: FS, paths: WizardPaths) -> Optional[PresetMarker]:
+    return _load(PresetMarker, read_json(fs, paths.preset_marker))
+
+
+def write_preset_marker(fs: FS, paths: WizardPaths, marker: PresetMarker) -> None:
+    write_json(fs, paths.preset_marker, asdict(marker))
+
+
+def clear_preset_marker(fs: FS, paths: WizardPaths) -> None:
+    """Remove preset_pending.json (nothing there is fine); raises OSError when it stays."""
+    _remove(fs, paths.preset_marker)

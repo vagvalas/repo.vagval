@@ -154,9 +154,10 @@ def test_smart_remove_removes_addons_and_their_data_but_keeps_the_library(tmp_pa
     report = smart_remove(fs, home, temp, smart_keep(info, KeepChoice(addons=("plugin.video.alivegr",))))
     gone = ["addons/plugin.video.umbrella", "addons/skin.confluence", "addons/no.addon.xml", "addons/packages/old.zip",
             "userdata/addon_data/plugin.video.umbrella", "userdata/addon_data/skin.confluence",
-            "userdata/addon_data/plugin.video.gone", "userdata/Thumbnails/0/a.jpg", "userdata/Database/Textures13.db"]
+            "userdata/addon_data/plugin.video.seren", "userdata/Thumbnails/0/a.jpg", "userdata/Database/Textures13.db"]
     stay = ["addons/plugin.video.alivegr", "addons/inputstream.adaptive", "addons/broken.addon",
             "userdata/addon_data/plugin.video.alivegr", "userdata/addon_data/plugin.program.vagval/keep.txt",
+            "userdata/addon_data/plugin.video.gone",  # a leftover: no addon in home/addons, so not this reset's to remove
             "userdata/addon_data/inputstream.adaptive", "userdata/Database/MyVideos131.db", "userdata/Database/MyMusic83.db",
             "userdata/Database/Addons33.db", "userdata/favourites.xml", "userdata/sources.xml", "userdata/keymaps/keyboard.xml"]
     assert not [p for p in gone if os.path.exists(os.path.join(home, p))]
@@ -198,12 +199,28 @@ def test_smart_remove_compares_folders_and_keep_case_insensitively(tmp_path):  #
     fs.write_bytes(at(home, "addons/plugin.video.AliveGR/addon.xml"), b'<addon id="plugin.video.AliveGR" version="1"/>')
     fs.write_bytes(at(home, "userdata/addon_data/plugin.video.AliveGR/settings.xml"), b'<settings version="2" />')
     fs.write_bytes(at(home, "addons/Plugin.Video.Old/addon.xml"), b'<addon id="Plugin.Video.Old" version="1"/>')
+    fs.write_bytes(at(home, "userdata/addon_data/plugin.video.OLD/settings.xml"), b'<settings version="2" />')
     keep = smart_keep(installed_addons(fs, home), KeepChoice(addons=("plugin.video.alivegr",)))
     report = smart_remove(fs, home, temp, {k.upper() for k in keep})
     assert os.path.exists(at(home, "addons/plugin.video.AliveGR/addon.xml"))
     assert os.path.exists(at(home, "userdata/addon_data/plugin.video.AliveGR/settings.xml"))
     assert os.path.exists(at(home, "addons/repository.vagval")) and os.path.exists(at(home, "addons/script.module.certifi"))
     assert not os.path.exists(at(home, "addons/Plugin.Video.Old")) and "Plugin.Video.Old" in report.removed_addons
+    assert not os.path.exists(at(home, "userdata/addon_data/plugin.video.OLD"))
+
+
+def test_smart_remove_deletes_addon_data_only_of_the_addons_it_removes(tmp_path):
+    # Linux and LibreELEC install binary addons (pvr.iptvsimple) in Kodi's own addons folder, outside the home: their
+    # addon_data, like a leftover's, has no addon in home/addons and is not the reset's to remove.
+    home, temp, info = reset_home(tmp_path)
+    fs.write_bytes(at(home, "userdata/addon_data/pvr.iptvsimple/instance-settings-1.xml"), b'<settings version="2" />')
+    keep = smart_keep(info, KeepChoice(addons=("plugin.video.alivegr",)))
+    removed, kept = smart_preview(info, keep)
+    report = smart_remove(fs, home, temp, keep)
+    assert sorted(os.listdir(at(home, "userdata/addon_data"))) == ["inputstream.adaptive", "plugin.program.vagval",
+        "plugin.video.alivegr", "plugin.video.gone", "pvr.iptvsimple"]
+    assert os.path.exists(at(home, "userdata/addon_data/pvr.iptvsimple/instance-settings-1.xml"))
+    assert removed == sorted(report.removed_addons, key=str.lower) and "pvr.iptvsimple" not in removed + kept
 
 
 def test_smart_remove_never_removes_protected_binary_or_unreadable_addons(tmp_path):
@@ -215,7 +232,8 @@ def test_smart_remove_never_removes_protected_binary_or_unreadable_addons(tmp_pa
     report = smart_remove(fs, home, temp, set())
     assert sorted(os.listdir(at(home, "addons"))) == ["broken.addon", "inputstream.adaptive", "packages",
         "plugin.program.vagval", "repository.vagval-master", "script.module.certifi"]
-    assert sorted(os.listdir(at(home, "userdata/addon_data"))) == ["plugin.program.vagval"]
+    assert sorted(os.listdir(at(home, "userdata/addon_data"))) == ["inputstream.adaptive", "plugin.program.vagval",
+                                                                  "plugin.video.gone"]
     assert at(home, "addons/broken.addon") in report.locked
 
 

@@ -12,7 +12,8 @@ which Kodi fills again on its next start. Those are listed in ApplyReport.emptie
 either is locked.
 
 A smart reset (smart_remove) removes only addons outside a keep set, with their addon_data, and the caches: it keeps
-the library, watched history, favourites, sources and every Kodi setting. smart_keep works the keep set out from the
+the library, watched history, favourites, sources, every Kodi setting and any addon_data whose addon it does not
+remove (a leftover, or an addon Kodi installed outside the home). smart_keep works the keep set out from the
 installed addons (installed_addons) and the parts the user left unticked (keep_choice_for), with their dependencies.
 A FULL reset (full_remove) is the wipe plus a guisettings.xml cut down to the device's own settings.
 
@@ -241,8 +242,8 @@ def smart_keep(installed: Dict[str, AddonInfo], choice: KeepChoice) -> Set[str]:
 
     Always the wizard, repository.vagval and certifi, this device's binary addons and the folders whose addon.xml
     cannot be read; then what choice keeps (the current skin, the installed language resources, the unticked addon
-    rows); each with the installed addons it depends on. The current skin's own id is kept even when Kodi bundles the
-    skin outside the home (skin.estuary), so its addon_data stays.
+    rows); each with the installed addons it depends on. The current skin's own id is in the set even when Kodi
+    bundles the skin outside the home (skin.estuary).
     """
     pinned = _pinned(installed)
     roots = list(PROTECTED_ADDONS) + sorted(pinned) + [choice.skin]
@@ -278,12 +279,15 @@ def smart_remove(fs: FS, home: str, temp: str, keep: Set[str]) -> ApplyReport:
     1. addons/: a folder goes when its addon id (its folder name, when it holds no addon.xml) is not in keep;
        addons/packages/ and addons/temp/ are emptied. Whatever keep says, the protected addons and this device's binary
        addons stay, and so does a folder whose addon.xml cannot be read (reported in locked, as the wipe does).
-    2. userdata/addon_data/: an entry goes when its name is not in keep; the wizard's own folder always stays.
+    2. userdata/addon_data/: the entry of each addon removed in step 1 goes, matched by id ignoring case. Every other
+       entry stays: a leftover of an addon that is gone already, and the data of an addon Kodi installed outside the
+       home (on Linux and LibreELEC the binary addons, like pvr.iptvsimple, live in Kodi's own addons folder).
     3. userdata/Thumbnails/ and the texture database (clear_thumbnails), then Kodi's temp folder (clear_cache).
 
     Nothing else changes: guisettings.xml, favourites.xml, sources.xml, keymaps, playlists, profiles,
     advancedsettings.xml and the databases (the library and watched history) stay. removed_addons lists the removed
-    addons as their addon.xml spells them; files that would not go are in locked.
+    addons as their addon.xml spells them (smart_preview's removed list, for the same home and keep); files that would
+    not go are in locked.
     """
     wanted = {k.lower() for k in keep}
     locked = []  # type: List[str]
@@ -311,10 +315,11 @@ def smart_remove(fs: FS, home: str, temp: str, keep: Set[str]) -> ApplyReport:
         locked.extend(fs.rmtree(path))
         removed.append(info.addon_id)
 
+    gone = {ident.lower() for ident in removed}
     _clear(
         fs,
         os.path.join(home, "userdata", "addon_data"),
-        lambda entry, is_folder: entry.lower() == _WIZARD or entry.lower() in wanted,
+        lambda entry, is_folder: entry.lower() == _WIZARD or entry.lower() not in gone,
         locked,
     )
     clear_thumbnails(fs, home)

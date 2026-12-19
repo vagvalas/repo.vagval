@@ -275,3 +275,26 @@ class Clock:
         text = self.t.strftime("%Y-%m-%d %H:%M:%S")
         self.t += timedelta(seconds=1)
         return text
+
+
+def preset_dict(**over) -> dict:
+    """One valid preset (Kodi 21) as presets.json holds it; keyword arguments replace top-level keys."""
+    doc = {
+        "id": "confluence-gr", "name": "Confluence GR", "description": "Confluence, Greek subtitles, Umbrella",
+        "version": "1.0.0", "kodi": {"min": "21.0.0", "max": "21.89.99"},
+        "addons": [
+            {"id": "plugin.video.alivegr", "category": "live", "name": "AliveGR", "replaces": ["plugin.video.AliveGR"]},
+            {"id": "plugin.video.umbrella", "category": "movies", "name": "Umbrella",
+             "login_hint": "Open Umbrella \u2192 Settings \u2192 Accounts to sign in to Real-Debrid"},
+            {"id": "service.subtitles.greeksubs", "category": "subtitles", "name": "GreekSubs"},
+        ],
+        "skin": {"id": "skin.confluence", "settings": {"autoscroll": True, "homemenunoradiobutton": False}},
+        "language": {"locale.language": "resource.language.el_gr", "locale.country": "Greece"},
+        "subtitles": {"subtitles.languages": "Greek,English", "subtitles.fontsize": "44",
+                      "subtitles.colorpick": "FFFFF44F", "subtitles.tv": "service.subtitles.greeksubs",
+                      "locale.subtitlelanguage": "Greek"},
+        "kodi_settings": {"general.addonupdates": "0", "lookandfeel.font": "Arial"},
+        "addon_layouts": {"plugin.video.umbrella": {"sources.timeout": "30", "appearance.theme": "1"}},
+    }
+    doc.update(over)
+    return doc

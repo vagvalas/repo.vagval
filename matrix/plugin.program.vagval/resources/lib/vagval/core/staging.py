@@ -1,4 +1,4 @@
-"""Staging: unpack a downloaded, checksum-verified build (or backup) zip into a staging folder, or leave nothing.
+"""Staging: unpack a backup zip into a staging folder, or leave nothing.
 
 stage() validates the package, checks that it suits the running Kodi and writes its files through the FS (on a
 device xbmcvfs). If anything fails, the staging folder is removed again and nothing else was touched: the install
@@ -10,7 +10,6 @@ import os
 import zipfile
 from typing import List, Optional
 
-from .catalog import BuildEntry
 from .fs import FS
 from .keepmap import KeepMap
 from .manifest import Manifest
@@ -64,7 +63,6 @@ def _stage(
     staging_dir: str,
     km: KeepMap,
     kodi_version: str,
-    expected: Optional[BuildEntry],
     tmp_dir: Optional[str],
 ) -> Manifest:
     stuck = fs.rmtree(staging_dir)
@@ -73,7 +71,7 @@ def _stage(
         if len(stuck) > _STUCK_SHOWN:
             shown += " and %d more" % (len(stuck) - _STUCK_SHOWN)
         raise StagingError(["cannot empty the staging folder %s: %s" % (staging_dir, shown)])
-    manifest, problems = validate_package(zip_path, km, expected, tmp_dir=tmp_dir)
+    manifest, problems = validate_package(zip_path, km, tmp_dir=tmp_dir)
     if problems or manifest is None:
         raise StagingError(problems or ["the package has no manifest"])
     if not in_range(kodi_version, manifest.kodi_min, manifest.kodi_max):
@@ -89,13 +87,12 @@ def stage(
     staging_dir: str,
     km: KeepMap,
     kodi_version: str,
-    expected: Optional[BuildEntry] = None,
     tmp_dir: Optional[str] = None,
 ) -> Manifest:
     """Validate the package at zip_path and unpack it into staging_dir; returns its manifest.
 
     staging_dir is emptied first (it is the wizard's own folder, never the Kodi home). The package must pass
-    validate_package (against `expected`, the catalog entry, when given) and its Kodi range must contain
+    validate_package and its Kodi range must contain
     kodi_version; the files are then written through fs, directory entries skipped. tmp_dir is where the
     validation makes its temporary copies of settings databases (default: the system temp folder).
 
@@ -105,7 +102,7 @@ def stage(
     if not staging_dir:
         raise ValueError("staging_dir must be given")
     try:
-        return _stage(zip_path, fs, staging_dir, km, kodi_version, expected, tmp_dir)
+        return _stage(zip_path, fs, staging_dir, km, kodi_version, tmp_dir)
     except Exception as exc:
         left = _discard(fs, staging_dir)
         error = exc

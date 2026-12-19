@@ -13,13 +13,6 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "${{ matrix.py }}"}
       - run: pip install -r requirements-dev.txt && python -m pytest -q
-  builds:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.13"}
-      - run: python tools/check_build.py --catalog builds/builds.json --keepmap builds/keepmap.json --download-dir "$RUNNER_TEMP"
   addon-checker:
     runs-on: ubuntu-latest
     steps:

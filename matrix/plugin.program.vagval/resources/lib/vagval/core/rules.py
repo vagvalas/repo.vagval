@@ -1,32 +1,12 @@
-"""What may and may not go into a build or backup zip. Pure Python, no Kodi imports."""
+"""What may and may not go into a backup zip. Pure Python, no Kodi imports."""
 
 import re
 import xml.etree.ElementTree as ET
 from fnmatch import fnmatchcase
-from typing import Iterable, Optional, Set
+from typing import Iterable, Optional
 
-# Never deleted by any install mode.
+# Never deleted by a restore or a reset.
 PROTECTED_ADDONS = ("plugin.program.vagval", "script.module.certifi", "repository.vagval")
-
-# Never in a build zip (compared case-insensitively: Windows and Android file systems ignore case).
-FORBIDDEN_PREFIXES = (
-    "userdata/Database/",
-    "userdata/Thumbnails/",
-    "addons/packages/",
-    "addons/temp/",
-    "userdata/peripheral_data/",
-)
-FORBIDDEN_FILES = ("userdata/guisettings.xml", "userdata/profiles.xml")
-
-# The only parts of userdata/ a build may carry (a trailing "/" means "everything below").
-ALLOWED_USERDATA = (
-    "userdata/addon_data/",
-    "userdata/keymaps/",
-    "userdata/playlists/",
-    "userdata/favourites.xml",
-    "userdata/sources.xml",
-    "userdata/advancedsettings.xml",
-)
 
 # Kodi settings the overlay never carries (fnmatch patterns, matched case-sensitively as Kodi writes the ids).
 DEVICE_SETTING_PATTERNS = (
@@ -128,7 +108,7 @@ def is_safe_member(name: str) -> bool:
 
 
 def _violation(name: str, forbidden_prefixes: Iterable[str], forbidden_files: Iterable[str]) -> Optional[str]:
-    """Reasons shared by builds and backups, given each one's forbidden prefixes and files."""
+    """Why a member may not be in a package, given the forbidden prefixes and files."""
     if not is_safe_member(name):
         return "unsafe path"
     lower = name.lower()
@@ -145,25 +125,6 @@ def _violation(name: str, forbidden_prefixes: Iterable[str], forbidden_files: It
 def is_addon_database(name: str) -> bool:
     """True for a SQLite file (or one of its sidecars) below userdata/addon_data/."""
     return name.startswith("userdata/addon_data/") and bool(_DB_FILE.search(name))
-
-
-def build_path_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
-    """Why a zip member may not be in a build, or None when it may.
-
-    settings_dbs holds the member names of the addon settings databases a build is allowed to carry;
-    every other database under userdata/addon_data/ is a cache.
-    """
-    reason = _violation(name, FORBIDDEN_PREFIXES, FORBIDDEN_FILES)
-    if reason:
-        return reason
-    if name in ("build.json", "userdata/") or name.startswith("addons/"):
-        return None
-    if is_addon_database(name) and name not in settings_dbs:
-        return "addon database that is not a settings database"
-    for allowed in ALLOWED_USERDATA:
-        if name == allowed or (allowed.endswith("/") and name.startswith(allowed)):
-            return None
-    return "not on the allowlist"
 
 
 def backup_path_violation(name: str) -> Optional[str]:

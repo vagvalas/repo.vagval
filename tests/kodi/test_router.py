@@ -5,8 +5,6 @@ these tests also pin the string ids. The network is STATE.opener (a FakeOpener),
 """
 
 import datetime
-import hashlib
-import json
 import os
 import runpy
 import sys
@@ -16,9 +14,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import pytest
 
 from fakestate import ADDON_DIR, SETTINGS_XML, STATE, STRINGS_PO
-from helpers import good_build_members, make_profile, read, write_zip
-from vagval import CATALOG_URL, KEEPMAP_URL, VERSION
-from vagval.core.apply import ApplyReport, KeepOptions
+from helpers import make_profile, read
+from vagval import KEEPMAP_URL, VERSION
+from vagval.core.apply import ApplyReport
 from vagval.core.firstrun import GAVE_UP_FILE, FirstRunResult, UnfinishedApply
 from vagval.core.fs import LocalFS
 from vagval.core.installer import NOW_FORMAT, InstallOutcome
@@ -33,7 +31,6 @@ from vagval.core.record import (
     write_pending,
     write_record,
 )
-from vagval.core.versions import kodi_range_for_major
 from vagval.kodi import env, router, ui
 from vagval.kodi.router import route, service_main
 from vagval.kodi.ui import load_keepmap
@@ -41,11 +38,9 @@ from vagval.kodi.ui import load_keepmap
 MB = 1024 * 1024
 BASE = "plugin://plugin.program.vagval/"
 ADDON_XML = os.path.join(ADDON_DIR, "addon.xml")
-UNREACHABLE = "Can't reach the build list \u2014 check your connection"
 GENERIC = "Something went wrong. The details are in the Kodi log."
 CLOSES = "[CR]Kodi will close by itself when the install finishes."  # what every install or restore question adds
 REOPEN = " Open Kodi again to finish."
-FRESH_QUESTION = "This replaces your current addons and settings. A backup is made first. Continue?" + CLOSES
 RESTORE_QUESTION = "Restore this backup? Your current setup is replaced." + CLOSES
 UNFINISHED = "The last install didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 KEEP_LOGINS_HINT = "Turn off Save data \u2192 Keep logins to install without saving them."
@@ -71,39 +66,8 @@ def run(action, **params):
     route(argv(action, handle="-1", **params))
 
 
-def entry(id=None, name="Main", version="2.0.0", kodi="21", size=150 * MB, **over):
-    low, high = kodi_range_for_major(int(kodi))
-    build_id = id or "main-k%s" % kodi
-    doc = {
-        "id": build_id, "builder": "vagvalas", "name": name, "version": version, "kodi": {"min": low, "max": high},
-        "url": "https://github.com/vagvalas/repo.vagval/releases/download/build-%s-%s/%s-%s.zip" % (
-            build_id, version, build_id, version),
-        "size": size, "sha256": "0" * 64, "skin": "skin.estuary",
-    }  # fmt: skip
-    doc.update(over)
-    return doc
-
-
-def serve_catalog(*entries):
-    STATE.opener.serve(CATALOG_URL, json.dumps({"schema": 1, "builds": list(entries)}).encode("utf-8"))
-
-
 def serve_error():
-    STATE.opener.fail(CATALOG_URL)
     STATE.opener.fail(KEEPMAP_URL)
-
-
-def serve_bytes(data):
-    STATE.opener.serve(CATALOG_URL, data)
-
-
-def serve_build():
-    """A real build zip (id main 2.0.0 for Kodi 21) at its release URL, and the catalog entry for it."""
-    data = read(write_zip(os.path.join(STATE.root, "served.zip"), good_build_members()))
-    build = entry(id="main", size=len(data), sha256=hashlib.sha256(data).hexdigest())
-    serve_catalog(build)
-    STATE.opener.serve(build["url"], data)
-    return build
 
 
 def wizard_paths():
@@ -160,51 +124,10 @@ def errors_logged():
 # ---- the brief's tests -----------------------------------------------------------------------------
 
 
-def test_builds_shows_only_matching_kodi(fakes):
-    fakes.kodi_version("21.3.0")
-    serve_catalog(entry(id="a", kodi="20"), entry(id="b", kodi="21", name="Main"))
-    route(["plugin://plugin.program.vagval/", "1", "?action=builds"])
-    assert [label.startswith("Main") for label in fakes.items] == [True]
-
-
-def test_no_builds_message(fakes):
-    fakes.kodi_version("22.0.0")
-    serve_catalog(entry(kodi="20"), entry(kodi="21"))
-    route(argv("builds"))
-    assert fakes.items == ["No builds for Kodi 22. Builds exist for Kodi 20, 21"]
-
-
-def test_catalog_unreachable(fakes):
-    serve_error()
-    route(argv("builds"))
-    assert fakes.items == [UNREACHABLE]
-
-
-def test_catalog_garbage(fakes):
-    serve_bytes(b"<html>")
-    route(argv("builds"))
-    assert fakes.items == [UNREACHABLE]
-
-
 def test_home_shows_finish_setup_when_incomplete(fakes):
     write_rec(complete=False)
     route(argv(""))
     assert fakes.items[0] == "Finish build setup"
-
-
-def test_home_shows_update(fakes):
-    write_rec(build_id="main", version="2.0.0", complete=True)
-    serve_catalog(entry(id="main", version="2.1.0", kodi="21"))
-    route(argv(""))
-    assert "Update available: v2.1.0" in fakes.items
-
-
-def test_install_declined_does_nothing(fakes):
-    serve_catalog(entry(id="main"))
-    fakes.yesno_answers([False])
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert fakes.force_closed is False and fakes.downloads == []
-    assert messages("yesno") == [FRESH_QUESTION] and fakes.progress == []
 
 
 def test_bundled_keepmap_used_when_offline(fakes):
@@ -235,16 +158,14 @@ def test_addon_xml_entry_points_and_version():
 
 def test_home_menu_without_a_build(fakes):
     route([BASE, "1", ""])
-    assert fakes.items == ["No build installed", "Builds", "Save data", "Backup / Restore", "Maintenance", "About"]
-    assert fakes.opener.requests == []  # nothing to compare with: no catalog fetch
+    assert fakes.items == ["Backup / Restore", "Maintenance", "About"]
+    assert fakes.opener.requests == []  # the home screen makes no network call
     assert ended() == [(1, True)]
 
 
 def test_home_menu_links(fakes):
     route(argv("home"))
     links = {entry["label"]: (params_of(entry["url"]), entry["folder"]) for entry in fakes.listing}
-    assert links["Builds"] == ({"action": "builds"}, True)
-    assert links["Save data"] == ({"action": "savedata"}, False)
     assert links["Backup / Restore"] == ({"action": "backups"}, True)
     assert links["Maintenance"] == ({"action": "maintenance"}, True)
     assert links["About"] == ({"action": "about"}, True)
@@ -257,15 +178,14 @@ def test_unknown_action_does_nothing(fakes):
 
 
 def test_an_action_never_lists_anything(fakes, monkeypatch):
-    seen = capture_install(monkeypatch)
-    serve_catalog(entry(id="main"))
-    route(argv("install", handle="-1", id="main", version="2.0.0", mode="fresh"))
+    seen = capture_restore(monkeypatch)
+    route(argv("restore", handle="-1", path=make_backup_zip()))
     assert seen and fakes.plugin_calls == []
 
 
 def test_inert_items_do_nothing_when_clicked(fakes):
-    route(argv(""))
-    noop = item("No build installed")["url"]
+    route(argv("about"))
+    noop = fakes.listing[0]["url"]
     STATE.plugin_calls.clear()
     route([BASE, "-1", "?" + urlsplit(noop).query])
     assert fakes.plugin_calls == [] and fakes.dialogs == []
@@ -302,42 +222,6 @@ def test_service_py_runs_the_service(monkeypatch):
 # ---- home ------------------------------------------------------------------------------------------
 
 
-def test_home_current_build_without_update(fakes):
-    write_rec(version="2.1.0")
-    serve_catalog(entry(id="main", version="2.1.0"))
-    route(argv(""))
-    assert fakes.items == [
-        "Current build: Main v2.1.0", "Builds", "Save data", "Backup / Restore", "Maintenance", "About",
-    ]  # fmt: skip
-
-
-def test_home_update_opens_the_build_details(fakes):
-    write_rec()
-    serve_catalog(entry(id="main", version="2.1.0"), entry(id="main", version="2.0.5"))
-    route(argv(""))
-    update = item("Update available: v2.1.0")
-    assert params_of(update["url"]) == {"action": "build", "id": "main", "version": "2.1.0"} and update["folder"]
-    assert fakes.items.index("Update available: v2.1.0") == fakes.items.index("Current build: Main v2.0.0") + 1
-
-
-def test_home_update_only_within_this_kodi(fakes):
-    fakes.kodi_version("21.2.0")
-    write_rec()
-    serve_catalog(entry(id="main", version="3.0.0", kodi="22"))
-    route(argv(""))
-    assert not [label for label in fakes.items if label.startswith("Update available")]
-
-
-def test_home_without_the_catalog_still_shows_the_menu(fakes):
-    write_rec()
-    serve_error()
-    route(argv(""))
-    assert fakes.items == [
-        "Current build: Main v2.0.0", "Builds", "Save data", "Backup / Restore", "Maintenance", "About",
-    ]  # fmt: skip
-    assert fakes.dialogs == []
-
-
 def test_home_finish_setup_links_to_maintenance(fakes):
     put(wizard_paths().pending, b"{}")
     route(argv(""))
@@ -362,269 +246,53 @@ def test_home_has_no_finish_setup_when_complete(fakes):
     assert "Finish build setup" not in fakes.items
 
 
-# ---- builds ----------------------------------------------------------------------------------------
+# ---- the install environment and how an outcome is told ---------------------------------------------
 
 
-def test_build_rows(fakes):
-    serve_catalog(
-        entry(id="main", name="Main", size=150 * MB, description="The main build", preview="https://x.test/p.jpg"),
-    )
-    route(argv("builds"))
-    row = item("Main  v2.0.0  (150 MB)")
-    assert params_of(row["url"]) == {"action": "build", "id": "main", "version": "2.0.0"} and row["folder"]
-    assert row["plot"] == "The main build" and row["art"]["thumb"] == "https://x.test/p.jpg"
-    assert ended() == [(1, True)]
-
-
-def test_builds_show_the_newest_version_of_each_build(fakes):
-    serve_catalog(
-        entry(id="main", version="2.0.0"), entry(id="main", version="2.1.0"),
-        entry(id="lite", name="Lite", version="1.0.0", size=40 * MB),
-    )  # fmt: skip
-    route(argv("builds"))
-    assert fakes.items == ["Lite  v1.0.0  (40 MB)", "Main  v2.1.0  (150 MB)"]
-
-
-def test_kodi_22_release_candidate_reads_as_22(fakes):
-    fakes.kodi_version("21.90.901")
-    serve_catalog(entry(kodi="21"))
-    route(argv("builds"))
-    assert fakes.items == ["No builds for Kodi 22. Builds exist for Kodi 21"]
-
-
-def test_an_empty_catalog(fakes):
-    serve_catalog()
-    route(argv("builds"))
-    assert fakes.items == ["There are no builds in the build list yet."]
-
-
-def test_catalog_http_error(fakes):
-    STATE.opener.serve(CATALOG_URL, b"not found", status=404)
-    route(argv("builds"))
-    assert fakes.items == [UNREACHABLE]
-
-
-def test_bad_entries_are_skipped_and_logged(fakes):
-    serve_catalog(entry(id="main"), {"id": "broken"})
-    route(argv("builds"))
-    assert fakes.items == ["Main  v2.0.0  (150 MB)"]
-    assert any("broken" in line for level, line in fakes.log_records if level == 2)  # LOGWARNING
-
-
-def test_catalog_url_comes_from_the_settings(fakes):
-    fakes.settings["catalog_url"] = "https://example.test/mine.json"
-    STATE.opener.serve("https://example.test/mine.json", json.dumps({"schema": 1, "builds": [entry()]}).encode())
-    route(argv("builds"))
-    assert fakes.opener.requests == ["https://example.test/mine.json"] and len(fakes.items) == 1
-
-
-def test_load_catalog_never_raises(fakes, monkeypatch):
-    def exploding(url, headers):
-        raise RuntimeError("unexpected")
-
-    entries, error = ui.load_catalog(exploding)
-    assert entries == [] and error == UNREACHABLE
-
-
-def test_load_catalog_returns_the_entries(fakes):
-    serve_catalog(entry(id="main"))
-    entries, error = ui.load_catalog(fakes.opener)
-    assert error == "" and [e.id for e in entries] == ["main"]
-
-
-# ---- build details ---------------------------------------------------------------------------------
-
-
-def test_build_details(fakes):
-    serve_catalog(entry(id="main", size=150 * MB, preview="https://x.test/p.jpg", description="Fast and clean"))
-    route(argv("build", id="main", version="2.0.0"))
-    assert fakes.items == [
-        "Version 2.0.0 \u00b7 150 MB \u00b7 skin skin.estuary", "What's new", "Fresh install", "Update (keep my stuff)",
-    ]  # fmt: skip
-    first = fakes.listing[0]
-    assert first["art"]["thumb"] == "https://x.test/p.jpg" and first["plot"] == "Fast and clean"
-    assert params_of(item("What's new")["url"]) == {"action": "changelog", "id": "main", "version": "2.0.0"}
-    assert params_of(item("Fresh install")["url"]) == {
-        "action": "install", "id": "main", "version": "2.0.0", "mode": "fresh",
-    }  # fmt: skip
-    assert params_of(item("Update (keep my stuff)")["url"])["mode"] == "update"
-    assert not item("Fresh install")["folder"]
-
-
-def test_build_details_of_a_build_no_longer_listed(fakes):
-    serve_catalog(entry(id="main"))
-    route(argv("build", id="main", version="1.0.0"))
-    assert fakes.items == ["This build is no longer in the build list."]
-
-
-def test_build_details_offline(fakes):
-    serve_error()
-    route(argv("build", id="main", version="2.0.0"))
-    assert fakes.items == [UNREACHABLE]
-
-
-def test_whats_new_opens_the_changelog(fakes):
-    serve_catalog(entry(id="main", changelog="New skin\nFaster start"))
-    run("changelog", id="main", version="2.0.0")
-    assert dialogs("textviewer") == [
-        {"kind": "textviewer", "heading": "Main v2.0.0", "message": "New skin\nFaster start"}
-    ]
-
-
-def test_whats_new_without_notes(fakes):
-    serve_catalog(entry(id="main"))
-    run("changelog", id="main", version="2.0.0")
-    assert messages("textviewer") == ["No notes for this version."]
-
-
-# ---- install ---------------------------------------------------------------------------------------
-
-
-def test_update_asks_with_the_build_name(fakes):
-    serve_catalog(entry(id="main", name="Main"))
-    fakes.yesno_answers([False])
-    run("install", id="main", version="2.0.0", mode="update")
-    assert messages("yesno") == ["Update Main to v2.0.0? Your logins, favourites and sources are kept." + CLOSES]
-
-
-@pytest.mark.parametrize("settings, sentence", [
-    ({}, "Your logins, favourites and sources are kept."),
-    ({"keep_sources": "false"}, "Your logins and favourites are kept."),
-    ({"keep_logins": "false", "keep_favourites": "false"}, "Your sources are kept."),
-    ({"keep_advancedsettings": "true"}, "Your logins, favourites, sources and advanced settings are kept."),
-    ({"keep_logins": "false", "keep_favourites": "false", "keep_sources": "false", "keep_advancedsettings": "true"},
-     "Your advanced settings are kept."),
-    ({"keep_logins": "false", "keep_favourites": "false", "keep_sources": "false"},
-     "Nothing from your current setup is kept."),
-])  # fmt: skip
-def test_the_update_question_says_only_what_save_data_keeps(fakes, monkeypatch, settings, sentence):
-    serve_catalog(entry(id="main", name="Main"))
-    seen = capture_install(monkeypatch)
-    fakes.settings.update(settings)
-    run("install", id="main", version="2.0.0", mode="update")
-    assert messages("yesno") == ["Update Main to v2.0.0? " + sentence + CLOSES]
-    assert seen["keep"] == ui.keep_options()  # the install keeps what the question said
-
-
-def test_install_offline_says_so_and_asks_nothing(fakes):
-    serve_error()
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == [UNREACHABLE] and messages("yesno") == []
-
-
-def test_install_of_a_build_no_longer_listed(fakes):
-    serve_catalog(entry(id="main"))
-    run("install", id="main", version="9.9.9", mode="fresh")
-    assert messages() == ["This build is no longer in the build list."] and messages("yesno") == []
-
-
-def test_install_with_an_unknown_mode_does_nothing(fakes):
-    serve_catalog(entry(id="main"))
-    run("install", id="main", version="2.0.0", mode="wipe")
-    assert fakes.dialogs == [] and fakes.opener.requests == []
-
-
-def test_fresh_install_end_to_end(fakes):
-    make_profile(fakes.home)
-    build = serve_build()
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert fakes.downloads == [build["url"]]
-    assert messages("yesno") == [FRESH_QUESTION]
-    assert messages() == [] and fakes.force_closed is True  # told before the install: no dialog after it
-    paths = wizard_paths()
-    assert read_json(LocalFS(), paths.pending)["build_id"] == "main"
-    assert read_record(LocalFS(), paths).version == "2.0.0"
-    assert [event for event, args in fakes.progress if event in ("create", "close")] == ["create", "close"]
-    assert fakes.progress[0][1][0] == "VAGVAL Wizard"
-    assert all(0 <= args[0] <= 100 for event, args in fakes.progress if event == "update")
-    assert "Downloading\u2026" in [args[1] for event, args in fakes.progress if event == "update"]
-    assert fakes.waits == []  # no download retry, and no real sleep either (time.sleep fails the test)
-
-
-@pytest.mark.parametrize("platform", ["TVOS", "IOS"])
-def test_install_on_tvos_tells_the_user_to_reopen_kodi_and_waits_before_closing(fakes, fake_conditions,
-                                                                                monkeypatch, platform):  # fmt: skip
-    fake_conditions({"System.Platform." + platform, "System.Platform.OSX"})
-    serve_catalog(entry(id="main"))
-    monkeypatch.setattr(router, "install_build", lambda env_, entry_, mode, keep: InstallOutcome(True))
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages("yesno") == [FRESH_QUESTION + REOPEN] and messages() == []
-    assert fakes.waits == [1] and fakes.force_closed  # a second for the NSUserDefaults-backed settings to land
-
-
-def test_install_elsewhere_closes_kodi_without_waiting(fakes, fake_conditions, monkeypatch):
-    fake_conditions({"System.Platform.Windows"})
-    serve_catalog(entry(id="main"))
-    monkeypatch.setattr(router, "install_build", lambda env_, entry_, mode, keep: InstallOutcome(True))
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages("yesno") == [FRESH_QUESTION] and fakes.waits == [] and fakes.force_closed
-
-
-def capture_install(monkeypatch, outcome=None):
+def capture_restore(monkeypatch, outcome=None):
     seen = {}
 
-    def fake_install(install_env, build, mode, keep):
-        seen.update(env=install_env, entry=build, mode=mode, keep=keep)
-        return outcome or InstallOutcome(True)
+    def fake_restore(install_env, backup_zip):
+        seen.update(env=install_env, backup=backup_zip)
+        return outcome or InstallOutcome(True, backup=backup_zip)
 
-    monkeypatch.setattr(router, "install_build", fake_install)
+    monkeypatch.setattr(router, "restore_backup", fake_restore)
     return seen
 
 
-def test_keep_options_come_from_the_settings(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    seen = capture_install(monkeypatch)
-    fakes.settings.update(keep_logins="false", keep_sources="false", keep_advancedsettings="true")
-    run("install", id="main", version="2.0.0", mode="update")
-    assert seen["keep"] == KeepOptions(logins=False, favourites=True, sources=False, advancedsettings=True)
-    assert seen["mode"] == "update" and seen["entry"].id == "main"
-
-
-def test_keep_options_default_to_the_settings_xml_defaults(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    seen = capture_install(monkeypatch)
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert seen["keep"] == KeepOptions(logins=True, favourites=True, sources=True, advancedsettings=False)
+def run_restore():
+    run("restore", path=make_backup_zip())
 
 
 def test_the_install_env(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    seen = capture_install(monkeypatch)
+    seen = capture_restore(monkeypatch)
     disk = []
     monkeypatch.setattr(env, "free_bytes", lambda path: disk.append(path) or 12345)
     fakes.kodi_version("21.1.0")
-    run("install", id="main", version="2.0.0", mode="fresh")
+    run_restore()
     install_env = seen["env"]
     assert install_env.paths == wizard_paths() and install_env.kodi_version == "21.1.0"
     assert install_env.free_bytes() == 12345 and disk == [env.home_path()]
     assert install_env.opener is fakes.opener and "plugin.video.seren" in install_env.km
     datetime.datetime.strptime(install_env.now(), NOW_FORMAT)
-    install_env.sleep(2.0)
-    assert fakes.waits == [2.0]
 
 
 def test_the_progress_ui(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    seen = capture_install(monkeypatch)
-    run("install", id="main", version="2.0.0", mode="fresh")
+    seen = capture_restore(monkeypatch)
+    run_restore()
     progress_ui = seen["env"].ui
-    progress_ui.progress("download", 40)
-    progress_ui.progress("download", 40)  # the same again: no new update
+    progress_ui.progress("check", 40)
+    progress_ui.progress("check", 40)  # the same again: no new update
     progress_ui.progress("install", 100)
     updates = [args for event, args in fakes.progress if event == "update"]
-    assert updates[-2:] == [(40, "Downloading\u2026"), (100, "Installing\u2026")]
+    assert updates[-2:] == [(40, "Checking\u2026"), (100, "Installing\u2026")]
     assert progress_ui.cancelled() is False
     fakes.progress_cancelled = True
     assert progress_ui.cancelled() is True
     fakes.progress_cancelled = False
     fakes.abort_requested = True
     assert progress_ui.cancelled() is True
-    fakes.yesno_answers([False])
-    assert progress_ui.confirm_without_backup(900, 600) is False
-    assert messages("yesno")[-1] == (
-        "There's room for the install but not for the automatic backup (900 MB needed, 600 MB free). "
-        "Install without a backup?"
-    )
+    assert not [name for name in dir(progress_ui) if name.startswith("confirm")]
 
 
 REASONS = [
@@ -632,15 +300,6 @@ REASONS = [
     ("kodi_version", "This build isn't made for your Kodi version."),
     ("no_space", "There isn't enough free space for this build."),
     ("cancelled", "Install cancelled. Nothing was changed."),
-    ("download:cancelled", "Install cancelled. Nothing was changed."),
-    ("download:network", "The download failed \u2014 check your connection."),
-    ("download:checksum_mismatch", "The download was damaged, so it wasn't used. Try again."),
-    ("download:size_mismatch", "The download was damaged, so it wasn't used. Try again."),
-    ("download:http_404", "The server refused the download (HTTP 404)."),
-    ("download:insecure_url", "The build's download address isn't secure, so it wasn't used."),
-    ("download:write_failed", "The download couldn't be saved \u2014 check the free space."),
-    ("download:something_new", "The download failed (something_new)."),
-    ("invalid_build", "The build failed its safety check, so nothing was installed."),
     ("backup_failed", "The automatic backup couldn't be made, so nothing was installed."),
     ("logins_unreadable", "A login store couldn't be read. " + KEEP_LOGINS_HINT),
     ("save_failed", "The wizard couldn't save its own data, so nothing was changed."),
@@ -651,17 +310,15 @@ REASONS = [
 
 @pytest.mark.parametrize("reason, sentence", REASONS)
 def test_every_failure_reason_has_a_sentence_and_shows_the_detail(fakes, monkeypatch, reason, sentence):
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, InstallOutcome(False, reason, "first cause\nsecond cause"))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, InstallOutcome(False, reason, "first cause\nsecond cause"))
+    run_restore()
     assert messages() == [sentence + "[CR]first cause[CR]second cause"]
     assert fakes.force_closed is False
 
 
 def test_a_failure_without_detail_is_the_sentence_alone(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, InstallOutcome(False, "cancelled"))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, InstallOutcome(False, "cancelled"))
+    run_restore()
     assert messages() == ["Install cancelled. Nothing was changed."]
 
 
@@ -671,33 +328,15 @@ def test_a_failure_without_detail_is_the_sentence_alone(fakes, monkeypatch):
     ("C:\\Kodi\\userdata\\addon_data\\plugin.video.umbrella\\settings.xml: I/O error", "plugin.video.umbrella"),
 ])  # fmt: skip
 def test_unreadable_logins_name_the_addon(fakes, monkeypatch, detail, addon):
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, InstallOutcome(False, "logins_unreadable", detail, backup="/b/auto.zip"))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, InstallOutcome(False, "logins_unreadable", detail, backup="/b/auto.zip"))
+    run_restore()
     assert messages() == ["The logins of %s couldn't be read. %s[CR]%s" % (addon, KEEP_LOGINS_HINT, detail)]
 
 
-def test_a_download_failure_shows_the_cause(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, InstallOutcome(False, "download:network", "URLError: <urlopen error timed out>"))
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == [
-        "The download failed \u2014 check your connection.[CR]URLError: <urlopen error timed out>"
-    ]
-
-
-def test_a_real_download_failure(fakes):
-    build = serve_build()
-    STATE.opener.serve(build["url"], b"gone", status=404)
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert messages() == ["The server refused the download (HTTP 404)."] and not fakes.force_closed
-
-
 def test_a_long_detail_is_cut_to_ten_lines(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
     detail = "\n".join("problem %d" % n for n in range(1, 16))
-    capture_install(monkeypatch, InstallOutcome(False, "invalid_build", detail))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, InstallOutcome(False, "invalid_backup", detail))
+    run_restore()
     shown = messages()[0].split("[CR]")
     assert shown[1:] == ["problem %d" % n for n in range(1, 11)] + ["\u2026and 5 more"]
 
@@ -707,27 +346,23 @@ def warnings_logged():
 
 
 def test_success_logs_the_locked_files_and_warnings_and_shows_nothing(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    report = ApplyReport(locked=["C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"],
-                         removed_addons=[], pending_logins={}, db_written=True,
+    report = ApplyReport(locked=["C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"], db_written=True,
                          emptied=["C:/k/userdata/Database/MyVideos131.db"])  # fmt: skip
-    detail = "cannot remove the saved logins k\nLogins not saved for: plugin.video.fen: no such column: x"
-    capture_install(monkeypatch, InstallOutcome(True, detail=detail, report=report))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    detail = "cannot remove the applying marker: k"
+    capture_restore(monkeypatch, InstallOutcome(True, detail=detail, report=report))
+    run_restore()
     assert messages() == [] and fakes.force_closed
     logged = "\n".join(warnings_logged())
-    for line in ("cannot remove the saved logins k", "Logins not saved for: plugin.video.fen: no such column: x",
-                 "C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"):  # fmt: skip
+    for line in ("cannot remove the applying marker: k", "C:/k/addons/x/x.dll", "C:/k/userdata/Database/Addons33.db-wal"):
         assert line in logged
     assert "MyVideos131.db" not in logged  # an emptied database is expected: logged, but not as a warning
     assert any("C:/k/userdata/Database/MyVideos131.db" in line for level, line in fakes.log_records if level == 1)
 
 
 def test_success_without_warnings_only_closes(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-    report = ApplyReport(locked=[], removed_addons=[], pending_logins={}, db_written=True)
-    capture_install(monkeypatch, InstallOutcome(True, report=report))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    report = ApplyReport(locked=[], db_written=True)
+    capture_restore(monkeypatch, InstallOutcome(True, report=report))
+    run_restore()
     assert messages() == [] and fakes.force_closed and warnings_logged() == []
 
 
@@ -735,62 +370,42 @@ def test_success_without_warnings_only_closes(fakes, monkeypatch):
     (InstallOutcome(False, "apply_failed_restored", "OSError: locked", backup="/b/auto.zip"),
      "The install failed, so your previous setup was put back. Kodi will now close to finish restoring it."),
     (InstallOutcome(False, "apply_failed", "OSError: locked", backup="/b/auto.zip"),
-     "The install failed and your previous setup couldn't be put back. Kodi will now close; when it starts again it "
-     "will offer to restore your backup."),
-    (InstallOutcome(False, "apply_failed", "OSError: locked"),
-     "The install failed and there was no backup to put back. Kodi will now close; install the build again once it "
-     "starts."),
+     "The backup couldn't be restored. Kodi will now close; when it starts again it will offer the backup again."),
 ])  # fmt: skip
 def test_a_failed_apply_closes_kodi(fakes, monkeypatch, outcome, sentence):
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, outcome)
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, outcome)
+    run_restore()
     assert messages() == [sentence + "[CR]OSError: locked"] and fakes.force_closed
 
 
 def test_a_failed_apply_on_ios_adds_the_reopen_hint_before_the_detail(fakes, monkeypatch, fake_conditions):
     fake_conditions({"System.Platform.IOS"})
-    serve_catalog(entry(id="main"))
-    capture_install(monkeypatch, InstallOutcome(False, "apply_failed_restored", "OSError: locked", backup="/b.zip"))
-    run("install", id="main", version="2.0.0", mode="fresh")
+    capture_restore(monkeypatch, InstallOutcome(False, "apply_failed_restored", "OSError: locked", backup="/b.zip"))
+    run_restore()
     assert messages()[0].endswith("restoring it." + REOPEN + "[CR]OSError: locked")
 
 
-def test_an_unexpected_install_error_is_logged_not_shown(fakes, monkeypatch):
-    serve_catalog(entry(id="main"))
-
+def test_an_unexpected_restore_error_is_logged_not_shown(fakes, monkeypatch):
     def broken(*args):
         raise RuntimeError("free_bytes exploded")
 
-    monkeypatch.setattr(router, "install_build", broken)
-    run("install", id="main", version="2.0.0", mode="fresh")
+    monkeypatch.setattr(router, "restore_backup", broken)
+    run_restore()
     assert messages() == [GENERIC] and not fakes.force_closed
     assert any("Traceback" in line and "free_bytes exploded" in line for line in errors_logged())
     assert fakes.progress[-1] == ("close", ())
 
 
-# ---- save data -------------------------------------------------------------------------------------
-
-
-def test_save_data_opens_the_settings(fakes):
-    run("savedata")
-    assert fakes.settings_opened == 1
-
-
 def test_settings_xml():
     root = ET.parse(SETTINGS_XML).getroot()
     assert root.get("version") == "1"
-    settings = {s.get("id"): s for s in root.iter("setting")}
-    expected = {
-        "keep_logins": "true", "keep_favourites": "true", "keep_sources": "true", "keep_advancedsettings": "false",
-    }  # fmt: skip
-    for setting_id, default in expected.items():
-        assert settings[setting_id].get("type") == "boolean" and settings[setting_id].findtext("default") == default
-    catalog = settings["catalog_url"]
-    assert catalog.get("type") == "string" and catalog.findtext("default") == CATALOG_URL
-    assert catalog.findtext("visible") == "false"
-    category = root.find("./section/category")
-    assert STATE.localized(int(category.get("label"))) == "Save data"
+    assert [c.get("id") for c in root.iter("category")] == ["advanced"]
+    assert [s.get("id") for s in root.iter("setting")] == ["presets_url"]  # the keep_* toggles are gone
+    presets = next(root.iter("setting"))
+    assert presets.get("type") == "string" and presets.get("label") == "30006"
+    assert presets.findtext("default") == "https://vagval.com/repo.vagval/presets/presets.json"
+    assert presets.findtext("level") == "4" and presets.findtext("visible") == "false"
+    assert presets.find("./constraints/allowempty").text == "true"
 
 
 # ---- backup / restore ------------------------------------------------------------------------------
@@ -1099,7 +714,7 @@ def test_finish_setup_end_to_end(fakes):
                       binary_addons=[], enable=[])  # fmt: skip
     write_pending(LocalFS(), wizard_paths(), pending)
     run("maint", op="finish_setup")
-    assert [d["heading"] for d in dialogs("ok")] == ["Build Main v2.0.0 ready"]  # the summary retry_setup shows
+    assert [d["heading"] for d in dialogs("ok")] == ["Main v2.0.0 ready"]  # the summary retry_setup shows
     assert messages("notification") == ["Finishing build setup\u2026"]
     assert read_record(LocalFS(), wizard_paths()).complete is True
     assert not os.path.exists(wizard_paths().pending)
@@ -1121,12 +736,11 @@ def nothing_may_run(monkeypatch):
     def must_not_run(*args, **kwargs):
         raise AssertionError("ran while the wizard was busy")
 
-    for name in ("install_build", "restore_backup", "make_backup", "retry_setup"):
+    for name in ("restore_backup", "make_backup", "retry_setup"):
         monkeypatch.setattr(router, name, must_not_run)
 
 
 ACTIONS = {
-    "install": dict(action="install", id="main", version="2.0.0", mode="fresh"),
     "restore": dict(action="restore"),  # path filled in by the test
     "backup_now": dict(action="backup_now"),
     "finish_setup": dict(action="maint", op="finish_setup"),
@@ -1137,7 +751,6 @@ ACTIONS = {
 @pytest.mark.parametrize("name", sorted(ACTIONS))
 def test_every_action_refuses_to_start_while_the_wizard_is_busy(fakes, monkeypatch, name, holder, message):
     nothing_may_run(monkeypatch)
-    serve_catalog(entry(id="main"))
     write_rec(complete=False)
     params = dict(ACTIONS[name])
     if name == "restore":
@@ -1161,12 +774,10 @@ def lock_seen_by(monkeypatch, name, result):
 
 
 @pytest.mark.parametrize("name, func, result", [
-    ("install", "install_build", InstallOutcome(False, "cancelled")),
     ("restore", "restore_backup", InstallOutcome(False, "invalid_backup")),
     ("backup_now", "make_backup", "/b/manual-20261021-093000.zip"),
 ])  # fmt: skip
 def test_install_restore_and_backup_hold_the_lock_while_they_run(fakes, monkeypatch, name, func, result):
-    serve_catalog(entry(id="main"))
     seen = lock_seen_by(monkeypatch, func, result)
     params = dict(ACTIONS[name])
     if name == "restore":
@@ -1176,10 +787,9 @@ def test_install_restore_and_backup_hold_the_lock_while_they_run(fakes, monkeypa
 
 
 @pytest.mark.parametrize("name, func", [
-    ("install", "install_build"), ("restore", "restore_backup"), ("backup_now", "make_backup"),
+    ("restore", "restore_backup"), ("backup_now", "make_backup"),
 ])  # fmt: skip
 def test_the_lock_is_released_when_an_action_fails(fakes, monkeypatch, name, func):
-    serve_catalog(entry(id="main"))
 
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
@@ -1190,13 +800,6 @@ def test_the_lock_is_released_when_an_action_fails(fakes, monkeypatch, name, fun
         params["path"] = make_backup_zip()
     run(params.pop("action"), **params)
     assert messages() == [GENERIC] and LOCK not in fakes.window_props
-
-
-def test_a_declined_install_releases_the_lock(fakes):
-    serve_catalog(entry(id="main"))
-    fakes.yesno_answers([False])
-    run("install", id="main", version="2.0.0", mode="fresh")
-    assert LOCK not in fakes.window_props
 
 
 # ---- about -----------------------------------------------------------------------------------------
@@ -1266,19 +869,17 @@ def test_service_finishes_a_pending_install(fakes):
                       binary_addons=[], enable=[], applied_at="2026-10-20 10:00:00")  # fmt: skip
     write_pending(LocalFS(), wizard_paths(), pending)
     service_main()
-    assert [d["heading"] for d in dialogs("ok")] == ["Build Main v2.0.0 ready"]
+    assert [d["heading"] for d in dialogs("ok")] == ["Main v2.0.0 ready"]
     assert read_record(LocalFS(), wizard_paths()).complete is True
 
 
 def test_service_errors_are_logged_with_a_generic_message(fakes, monkeypatch):
     fake_first_start(monkeypatch, OSError("cannot read pending.json"))
     write_rec()
-    serve_catalog(entry(id="main", version="2.1.0"))
     service_main()
     assert messages() == [GENERIC]
     assert any("Traceback" in line and "pending.json" in line for line in errors_logged())
     assert (10000, "vagval.firstrun") not in fakes.window_props
-    assert messages("notification") == ["Update available: Main v2.1.0"]  # the update check still ran
 
 
 def test_service_restore_closes_kodi(fakes, monkeypatch):
@@ -1301,65 +902,6 @@ def test_service_restore_that_fails_says_why(fakes, monkeypatch):
     assert messages() == ["This backup can't be restored on this Kodi.[CR]not a zip"] and not fakes.force_closed
 
 
-def test_service_notifies_an_update_once_a_day(fakes, monkeypatch):
-    fake_first_start(monkeypatch)
-    write_rec()
-    serve_catalog(entry(id="main", version="2.1.0"))
-    service_main()
-    assert dialogs("notification") == [
-        {"kind": "notification", "heading": "VAGVAL Wizard", "message": "Update available: Main v2.1.0"}
-    ]
-    state = read_json(LocalFS(), wizard_paths().settings_state)
-    datetime.datetime.fromisoformat(state["last_update_check"])
-    service_main()
-    assert fakes.opener.requests == [CATALOG_URL] and len(dialogs("notification")) == 1
-
-
-def test_service_checks_again_after_a_day(fakes, monkeypatch):
-    fake_first_start(monkeypatch)
-    write_rec()
-    serve_catalog(entry(id="main", version="2.1.0"))
-    day_ago = (datetime.datetime.now() - datetime.timedelta(hours=25)).replace(microsecond=0).isoformat()
-    write_json(LocalFS(), wizard_paths().settings_state, {"last_update_check": day_ago, "other": 1})
-    service_main()
-    assert messages("notification") == ["Update available: Main v2.1.0"]
-    assert read_json(LocalFS(), wizard_paths().settings_state)["other"] == 1
-
-
-@pytest.mark.parametrize("last", [None, 5, "garbage"])
-def test_service_reads_a_damaged_last_check_as_never(fakes, monkeypatch, last):
-    fake_first_start(monkeypatch)
-    write_rec()
-    serve_catalog(entry(id="main", version="2.1.0"))
-    write_json(LocalFS(), wizard_paths().settings_state, {"last_update_check": last})
-    service_main()
-    assert messages("notification") == ["Update available: Main v2.1.0"]
-
-
-def test_service_update_check_only_within_this_kodi(fakes, monkeypatch):
-    fake_first_start(monkeypatch)
-    write_rec()
-    serve_catalog(entry(id="main", version="3.0.0", kodi="22"))
-    service_main()
-    assert dialogs("notification") == []
-
-
-def test_service_offline_update_check_is_silent_and_waits_a_day(fakes, monkeypatch):
-    fake_first_start(monkeypatch)
-    write_rec()
-    serve_error()
-    service_main()
-    service_main()
-    assert fakes.dialogs == [] and fakes.opener.requests == [CATALOG_URL]
-
-
-def test_service_without_a_build_checks_nothing(fakes, monkeypatch):
-    fake_first_start(monkeypatch)
-    serve_catalog(entry(id="main", version="2.1.0"))
-    service_main()
-    assert fakes.opener.requests == [] and fakes.dialogs == []
-
-
 # ---- strings ---------------------------------------------------------------------------------------
 
 
@@ -1375,3 +917,10 @@ def test_strings_po_has_no_duplicate_ids():
     with open(STRINGS_PO, encoding="utf-8") as fh:
         contexts = [line.strip() for line in fh if line.startswith("msgctxt")]
     assert len(contexts) == len(set(contexts))
+
+
+def test_router_has_no_build_screens():
+    assert not {"builds", "build"} & set(router._SCREENS) and {"home", "backups", "maintenance", "about"} <= set(router._SCREENS)
+    assert not {"install", "changelog", "savedata"} & set(router._ACTIONS)
+    assert set(router._SCREENS) == {"home", "backups", "maintenance", "about"}
+    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop"}

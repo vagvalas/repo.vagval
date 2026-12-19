@@ -5,10 +5,12 @@ import os
 import sqlite3
 import zipfile
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Optional
 
 from vagval.core.fs import LocalFS
+from vagval.core.installer import InstallUI
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -127,7 +129,7 @@ def make_profile(root: Path) -> str:
     return str(root)
 
 
-# ---- a valid build package, as the validator and the build checker tests need it ------------------------------
+# ---- a valid backup package, as the validator and staging tests need it ------------------------------
 
 
 def read(path) -> bytes:
@@ -165,10 +167,10 @@ def fen_db(tmp_path, rows) -> bytes:
 def manifest_bytes(**over) -> bytes:
     doc = {
         "schema": 1,
-        "kind": "build",
-        "id": "main",
-        "name": "Main",
-        "version": "2.0.0",
+        "kind": "backup",
+        "id": "backup",
+        "name": "Backup",
+        "version": "20260101-120000",
         "kodi": {"min": "21.0.0", "max": "21.89.99"},
         "skin": "skin.estuary",
         "binary_addons": [],
@@ -181,8 +183,8 @@ def manifest_bytes(**over) -> bytes:
     return json.dumps(doc).encode("utf-8")
 
 
-def good_build_members(**manifest_over) -> Dict[str, bytes]:
-    """The members of a build zip that passes the validator (id main, version 2.0.0, Kodi 21)."""
+def good_backup_members(**manifest_over) -> Dict[str, bytes]:
+    """The members of a backup zip that passes the validator (id backup, Kodi 21)."""
     return {
         "build.json": manifest_bytes(**manifest_over),
         "addons/plugin.video.seren/addon.xml": fx("plugin.video.seren"),
@@ -244,3 +246,32 @@ class LockingFS(LocalFS):
         for name in sorted(os.listdir(p)):
             stuck.extend(self.rmtree(os.path.join(p, name)))
         return stuck or super().rmtree(p)
+
+
+class FakeUI(InstallUI):
+    """Records progress. cancel_at: cancelled() turns True once that stage has been reported."""
+
+    def __init__(self, cancel_at=None):
+        self.cancel_at = cancel_at
+        self.seen = []
+
+    def progress(self, stage, percent):
+        self.seen.append((stage, percent))
+
+    def cancelled(self):
+        return self.cancel_at is not None and any(stage == self.cancel_at for stage, _ in self.seen)
+
+    def stages(self):
+        return list(dict.fromkeys(stage for stage, _ in self.seen))
+
+
+class Clock:
+    """now(): local time as "YYYY-mm-dd HH:MM:SS", one second later on every call."""
+
+    def __init__(self, start=datetime(2026, 10, 20, 10, 0, 0)):
+        self.t = start
+
+    def __call__(self):
+        text = self.t.strftime("%Y-%m-%d %H:%M:%S")
+        self.t += timedelta(seconds=1)
+        return text

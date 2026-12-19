@@ -1,4 +1,4 @@
-"""apply_install: the step that deletes and replaces the addons and userdata of a Kodi home."""
+"""apply_restore: the step that deletes and replaces the addons and userdata of a Kodi home."""
 
 import dataclasses
 import os
@@ -7,19 +7,18 @@ import xml.etree.ElementTree as ET
 from contextlib import closing
 
 import pytest
-from helpers import FailingFS, LockingFS, good_build_members, make_profile, read, write_zip
+from helpers import FailingFS, LockingFS, good_backup_members, make_profile, read, write_zip
 
-from vagval.core.apply import KEEP_FILES, ApplyReport, KeepOptions, apply_install
+from vagval.core.apply import ApplyReport, apply_restore
 from vagval.core.fs import LocalFS
-from vagval.core.keepmap import collect_logins, load_keepmap
-from vagval.core.record import InstallRecord, WizardPaths, read_record
+from vagval.core.keepmap import load_keepmap
+from vagval.core.record import WizardPaths
 from vagval.core.staging import stage
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
 NOW = "2026-10-20 10:00:00"
 KODI = "21.3.0"
-BUILD_ADDONS = ["plugin.video.seren", "repository.vagval", "skin.estuary"]
 GREEK = "userdata/addon_data/plugin.video.seren/λίστα.json"
 WIZARD_DATA = "userdata/addon_data/plugin.program.vagval"
 DEVICE_GUISETTINGS = (
@@ -58,25 +57,19 @@ def add_addon(home, addon_id, xml=None):
 
 
 def staged_manifest(home, extra=None, **manifest_over):
-    """Stage a valid build (good_build_members, plus extra members) into the wizard's staging folder; its manifest."""
+    """Stage a valid backup (good_backup_members, plus extra members) into the wizard's staging folder; its manifest."""
     paths = WizardPaths.from_home(home)
-    members = good_build_members(**manifest_over)
+    members = good_backup_members(**manifest_over)
     members.update(extra or {})
     os.makedirs(paths.downloads, exist_ok=True)
-    zip_path = write_zip(os.path.join(paths.downloads, "build.zip"), members)
+    zip_path = write_zip(os.path.join(paths.downloads, "backup.zip"), members)
     return stage(zip_path, LocalFS(), paths.staging, KM, KODI)
 
 
-def apply(home, mode="fresh", fs=None, manifest=None, previous=None, saved=None, keep_files=None):
+def apply(home, fs=None, manifest=None):
     if manifest is None:
         manifest = staged_manifest(home)
-    return apply_install(
-        fs or LocalFS(), WizardPaths.from_home(home), manifest, mode, previous, KM, saved or {}, keep_files or {}, NOW
-    )
-
-
-def previous_record(build_id="main", addons=()):
-    return InstallRecord(build_id, "Main", "1.0.0", "21.0.0", "21.89.99", list(addons), "2026-01-01 00:00:00")
+    return apply_restore(fs or LocalFS(), WizardPaths.from_home(home), manifest, NOW)
 
 
 def settings_of(data):
@@ -101,15 +94,6 @@ def snapshot(home):
     return {rel: content(home, rel) for rel in LocalFS().walk_files(home)}
 
 
-def test_keep_options_and_files():
-    assert KeepOptions() == KeepOptions(logins=True, favourites=True, sources=True, advancedsettings=False)
-    assert KEEP_FILES == {
-        "favourites": "favourites.xml",
-        "sources": "sources.xml",
-        "advancedsettings": "advancedsettings.xml",
-    }
-
-
 def test_locking_fs_refuses_the_named_files(tmp_path):
     put(str(tmp_path), "a/b/held.db", b"x")
     put(str(tmp_path), "a/free.txt", b"x")
@@ -119,10 +103,10 @@ def test_locking_fs_refuses_the_named_files(tmp_path):
     assert exists(str(tmp_path), "a/b/held.db") and not exists(str(tmp_path), "a/free.txt")
 
 
-# ---- fresh and restore: the wipe --------------------------------------------------------------------
+# ---- the wipe --------------------------------------------------------------------
 
 
-def test_fresh_wipes_but_protects(tmp_path):
+def test_restore_wipes_but_protects(tmp_path):
     home = make_profile(tmp_path / "h")
     add_addon(home, "script.module.certifi")
     add_addon(home, "plugin.video.old")
@@ -134,7 +118,7 @@ def test_fresh_wipes_but_protects(tmp_path):
     assert rep.db_written
 
 
-def test_fresh_leaves_only_the_build_and_what_the_device_keeps(tmp_path):
+def test_restore_leaves_only_the_backup_and_what_the_device_keeps(tmp_path):
     home = make_profile(tmp_path / "h")
     add_addon(home, "plugin.video.old")
     rep = apply(home)
@@ -152,10 +136,10 @@ def test_fresh_leaves_only_the_build_and_what_the_device_keeps(tmp_path):
     assert set(os.listdir(at(home, "userdata/addon_data"))) == {"plugin.program.vagval", "plugin.video.seren"}
     assert os.listdir(at(home, "userdata/addon_data/plugin.video.seren")) == ["settings.xml"]
     assert exists(home, "kodi.log")  # outside addons/ and userdata/: never touched
-    assert rep == ApplyReport(locked=[], removed_addons=[], pending_logins={}, db_written=True)
+    assert rep == ApplyReport(locked=[], db_written=True)
 
 
-def test_fresh_keeps_device_files_and_the_wizard_data(tmp_path):
+def test_restore_keeps_device_files_and_the_wizard_data(tmp_path):
     home = make_profile(tmp_path / "h")
     kept = {
         "userdata/profiles.xml": b"<profiles/>",
@@ -171,16 +155,16 @@ def test_fresh_keeps_device_files_and_the_wizard_data(tmp_path):
     assert {rel: content(home, rel) for rel in kept} == kept
 
 
-def test_restore_wipes_like_fresh_but_restores_no_keep_data(tmp_path):
+def test_restore_installs_the_backups_own_files(tmp_path):
     home = make_profile(tmp_path / "h")
     add_addon(home, "plugin.video.old")
-    saved = collect_logins(LocalFS(), home, KM)
-    rep = apply(home, "restore", saved=saved, keep_files={"favourites": b"<favourites>mine</favourites>"})
+    put(home, "userdata/favourites.xml", b"<favourites>mine</favourites>")
+    rep = apply(home)
     assert not exists(home, "addons/plugin.video.old") and exists(home, "addons/inputstream.adaptive")
     assert not exists(home, "userdata/Thumbnails") and exists(home, "userdata/Database/Addons33.db")
     assert content(home, "userdata/favourites.xml") == b"<favourites/>"  # the package's own
     assert seren_setting(home, "trakt.auth") is None
-    assert rep.pending_logins == {} and rep.removed_addons == [] and rep.db_written
+    assert rep.removed_addons == [] and rep.db_written
 
 
 BROKEN_ADDON_XML = {
@@ -205,7 +189,7 @@ def test_only_an_addon_folder_without_addon_xml_is_removed(tmp_path):
 
 
 @pytest.mark.parametrize("native", ["inputstream.ffmpegdirect.so.21", "inputstream.ffmpegdirect.dll"])
-def test_binary_addon_with_a_corrupt_addon_xml_survives_a_fresh_wipe(tmp_path, native):
+def test_binary_addon_with_a_corrupt_addon_xml_survives_the_wipe(tmp_path, native):
     home = make_profile(tmp_path / "h")
     put(home, "addons/inputstream.ffmpegdirect/addon.xml", b'<addon id="inputstream.ffmpegdirect" library_linux="inp')
     put(home, "addons/inputstream.ffmpegdirect/" + native, b"native code")
@@ -215,16 +199,7 @@ def test_binary_addon_with_a_corrupt_addon_xml_survives_a_fresh_wipe(tmp_path, n
     assert rep.locked == [at(home, "addons/inputstream.ffmpegdirect")]
 
 
-def test_update_keeps_a_dropped_addon_whose_addon_xml_is_corrupt(tmp_path):
-    home = make_profile(tmp_path / "h")
-    add_addon(home, "plugin.video.fenlight", xml=b"<addon id=")
-    rep = apply(home, "update", previous=previous_record(addons=["plugin.video.fenlight"]))
-    assert rep.removed_addons == [] and rep.locked == [at(home, "addons/plugin.video.fenlight")]
-    assert exists(home, "addons/plugin.video.fenlight/default.py")
-
-
-@pytest.mark.parametrize("mode", ["fresh", "restore"])
-def test_wipe_keeps_the_other_profiles(tmp_path, mode):
+def test_wipe_keeps_the_other_profiles(tmp_path):
     home = make_profile(tmp_path / "h")
     kept = {
         "userdata/profiles.xml": b"<profiles/>",
@@ -234,7 +209,7 @@ def test_wipe_keeps_the_other_profiles(tmp_path, mode):
     }
     for rel, data in kept.items():
         put(home, rel, data)
-    apply(home, mode)
+    apply(home)
     assert {rel: content(home, rel) for rel in kept} == kept
 
 
@@ -275,7 +250,7 @@ def test_locked_file_is_reported_not_fatal(tmp_path):
     assert rep.locked == [at(home, "userdata/RssFeeds.xml")]
     assert content(home, "userdata/RssFeeds.xml") == b"<rssfeeds />\n"
     assert not exists(home, "userdata/Database/Textures13.db") and exists(home, "addons/skin.estuary/addon.xml")
-    assert rep.db_written and read_record(LocalFS(), WizardPaths.from_home(home)).build_id == "main"
+    assert rep.db_written
 
 
 # The databases Kodi keeps open on Windows, with the sidecars SQLite leaves next to them.
@@ -294,12 +269,11 @@ class NoTruncateFS(LockingFS):
         super().write_bytes(p, data)
 
 
-@pytest.mark.parametrize("mode", ["fresh", "restore"])
-def test_databases_kodi_holds_open_are_emptied_in_place(tmp_path, mode):
+def test_databases_kodi_holds_open_are_emptied_in_place(tmp_path):
     home = make_profile(tmp_path / "h")
     for name in KODI_DATABASES:
         put(home, "userdata/Database/" + name, b"old library data of " + name.encode("ascii"))
-    rep = apply(home, mode, fs=LockingFS(locked=set(KODI_DATABASES)))
+    rep = apply(home, fs=LockingFS(locked=set(KODI_DATABASES)))
     assert {name: len(content(home, "userdata/Database/" + name)) for name in KODI_DATABASES} == {
         name: 0 for name in KODI_DATABASES
     }
@@ -324,87 +298,10 @@ def test_only_databases_are_emptied_in_place(tmp_path):
     assert rep.emptied == [at(home, "userdata/Database/MyVideos131.db")]
 
 
-def test_update_never_empties_a_database(tmp_path):
-    home = make_profile(tmp_path / "h")
-    rep = apply(home, "update", fs=LockingFS(locked=set(KODI_DATABASES)))
-    assert content(home, "userdata/Database/MyVideos131.db") == b"my video library" and rep.emptied == []
+# ---- copy and settings ---------------------------------------------------------------------
 
 
-# ---- update ----------------------------------------------------------------------------------------
-
-
-def test_update_removes_only_dropped_build_addons(tmp_path):
-    home = make_profile(tmp_path / "h")
-    add_addon(home, "plugin.video.fenlight")
-    add_addon(home, "plugin.video.mine")
-    prev = previous_record(addons=["plugin.video.seren", "plugin.video.fenlight"])
-    rep = apply(home, "update", previous=prev)
-    assert rep.removed_addons == ["plugin.video.fenlight"] and exists(home, "addons/plugin.video.mine")
-    assert not exists(home, "addons/plugin.video.fenlight") and exists(home, "addons/plugin.video.seren/seren.py")
-
-
-def test_update_keeps_the_users_data(tmp_path):
-    home = make_profile(tmp_path / "h")
-    before = snapshot(home)
-    apply(home, "update", previous=previous_record(addons=BUILD_ADDONS))
-    after = snapshot(home)
-    written = set(good_build_members()) | {"userdata/guisettings.xml", "userdata/Database/Addons33.db"}
-    untouched = [r for r in before if r not in written and not r.startswith(WIZARD_DATA + "/")]
-    assert "userdata/Thumbnails/0/a.jpg" in untouched and "userdata/Database/MyVideos131.db" in untouched
-    assert {r: after.get(r) for r in untouched} == {r: before[r] for r in untouched}
-
-
-@pytest.mark.parametrize("prev", [None, previous_record(build_id="other", addons=["plugin.video.mine"])])
-def test_update_from_no_or_another_build_removes_nothing(tmp_path, prev):
-    home = make_profile(tmp_path / "h")
-    add_addon(home, "plugin.video.mine")
-    assert apply(home, "update", previous=prev).removed_addons == []
-    assert exists(home, "addons/plugin.video.mine")
-
-
-def test_update_never_removes_protected_or_binary_addons(tmp_path):
-    home = make_profile(tmp_path / "h")
-    add_addon(home, "script.module.certifi")
-    prev = previous_record(addons=["script.module.certifi", "plugin.program.vagval", "inputstream.adaptive"])
-    rep = apply(home, "update", previous=prev)
-    assert rep.removed_addons == [] and rep.locked == []
-    for addon in ("script.module.certifi", "plugin.program.vagval", "inputstream.adaptive"):
-        assert exists(home, "addons/%s/addon.xml" % addon)
-
-
-def test_update_ignores_ids_that_are_not_a_plain_folder_name(tmp_path):
-    home = make_profile(tmp_path / "h")
-    victim = str(tmp_path / "victim")  # an absolute id; every id here resolves inside tmp_path if it were used
-    put(victim, "f.txt", b"x")
-    ids = ["..", "../userdata", ".", "", "plugin.video.seren/../../userdata", "a\\..\\..", victim]
-    prev = previous_record(addons=ids)
-    rep = apply(home, "update", previous=prev)
-    assert rep.removed_addons == [] and rep.locked == []
-    assert exists(home, "userdata/guisettings.xml") and exists(home, "addons/skin.estuary") and exists(victim, "f.txt")
-
-
-def test_dropped_addon_that_cannot_be_removed_is_reported(tmp_path):
-    home = make_profile(tmp_path / "h")
-    add_addon(home, "plugin.video.fenlight")
-    put(home, "addons/plugin.video.fenlight/held.bin", b"x")
-    prev = previous_record(addons=["plugin.video.fenlight"])
-    rep = apply(home, "update", fs=LockingFS(locked={"held.bin"}), previous=prev)
-    assert rep.removed_addons == [] and rep.locked == [at(home, "addons/plugin.video.fenlight/held.bin")]
-
-
-def test_update_build_files_win_and_logins_come_back(tmp_path):
-    home = make_profile(tmp_path / "h")
-    saved = collect_logins(LocalFS(), home, KM)
-    rep = apply(home, "update", previous=previous_record(addons=BUILD_ADDONS), saved=saved)
-    assert seren_setting(home, "general.language") == "en" and seren_setting(home, "trakt.auth") == "T"
-    assert seren_setting(home, "general.playstyle") is None  # the build's settings.xml replaced the device's
-    assert rep.pending_logins == {}  # Fen Light's database is still there, so its login went straight back
-
-
-# ---- copy, settings, keep data ---------------------------------------------------------------------
-
-
-def test_fresh_keeps_device_audio_and_applies_overlay(tmp_path):
+def test_restore_keeps_device_audio_and_applies_overlay(tmp_path):
     home = make_profile(tmp_path / "h")
     put(home, "userdata/guisettings.xml", DEVICE_GUISETTINGS)
     overlay = {"lookandfeel.skin": "skin.estuary", "locale.country": "Greece"}
@@ -434,26 +331,6 @@ def test_missing_guisettings_gets_the_overlay(tmp_path):
     assert not exists(home, "userdata/guisettings.xml.vagval-broken")
 
 
-def test_keep_files_and_logins_survive(tmp_path):
-    home = make_profile(tmp_path / "h")
-    saved = collect_logins(LocalFS(), home, KM)
-    fav = content(home, "userdata/favourites.xml")
-    rep = apply(home, saved=saved, keep_files={"favourites": fav, "sources": b"<sources>mine</sources>"})
-    assert content(home, "userdata/favourites.xml") == fav and seren_setting(home, "trakt.auth") == "T"
-    assert content(home, "userdata/sources.xml") == b"<sources>mine</sources>"
-    assert seren_setting(home, "general.language") == "en"  # the build's settings stay next to the login
-    # Fen Light's settings database went with the wipe: its login waits for first start
-    assert rep.pending_logins == {"plugin.video.fenlight": {"rd.token": "abc"}}
-
-
-def test_keep_files_only_writes_the_files_it_knows(tmp_path):
-    home = make_profile(tmp_path / "h")
-    apply(home, keep_files={"advancedsettings": b"<advancedsettings/>", "../../evil": b"x", "passwords": b"x"})
-    assert content(home, "userdata/advancedsettings.xml") == b"<advancedsettings/>"
-    assert not exists(str(tmp_path), "evil") and not exists(home, "evil")
-    assert not exists(home, "userdata/passwords") and not exists(home, "userdata/passwords.xml")
-
-
 def test_greek_names_survive(tmp_path):
     home = make_profile(tmp_path / "Βαγγέλης")
     data = '{"λίστα": ["ταινίες"]}'.encode("utf-8")
@@ -477,10 +354,10 @@ def test_copy_skips_build_json_the_wizard_and_the_addons_db(tmp_path):
     assert rep.db_written and db_rows(home)["skin.estuary"] == (1, "repository.xbmc.org")
 
 
-# ---- Addons DB and the record ----------------------------------------------------------------------
+# ---- Addons DB ----------------------------------------------------------------------
 
 
-def test_addons_db_enables_the_build_with_its_origins(tmp_path):
+def test_addons_db_enables_the_backups_addons_with_their_origins(tmp_path):
     home = make_profile(tmp_path / "h")
     with closing(sqlite3.connect(at(home, "userdata/Database/Addons33.db"))) as conn:
         conn.execute("UPDATE installed SET enabled = 0, disabledReason = 1 WHERE addonID = 'plugin.video.seren'")
@@ -496,30 +373,20 @@ def test_without_an_addons_db_nothing_is_written(tmp_path):
     os.remove(at(home, "userdata/Database/Addons33.db"))
     rep = apply(home)
     assert not rep.db_written and os.listdir(at(home, "userdata/Database")) == []
-    assert read_record(LocalFS(), WizardPaths.from_home(home)) is not None
 
 
 def test_an_unusable_addons_db_is_not_fatal(tmp_path):
     home = make_profile(tmp_path / "h")
     put(home, "userdata/Database/Addons33.db", b"not a database, only some bytes" * 8)
     rep = apply(home)
-    assert not rep.db_written and read_record(LocalFS(), WizardPaths.from_home(home)) is not None
+    assert not rep.db_written
 
 
-def test_record_is_written_incomplete(tmp_path):
+def test_no_install_record_is_written(tmp_path):
     home = make_profile(tmp_path / "h")
+    before = content(home, WIZARD_DATA + "/install.json")
     apply(home)
-    assert read_record(LocalFS(), WizardPaths.from_home(home)) == InstallRecord(
-        build_id="main",
-        name="Main",
-        version="2.0.0",
-        kodi_min="21.0.0",
-        kodi_max="21.89.99",
-        addons=BUILD_ADDONS,
-        installed_at=NOW,
-        complete=False,
-        failed_binaries=[],
-    )
+    assert content(home, WIZARD_DATA + "/install.json") == before  # the restore writes its own
 
 
 # ---- refusing to start -----------------------------------------------------------------------------
@@ -541,15 +408,6 @@ def test_a_staged_package_that_is_not_the_manifest_changes_nothing(tmp_path):
     before = snapshot(home)
     with pytest.raises(ValueError):
         apply(home, manifest=dataclasses.replace(manifest, version="9.9.9"))
-    assert snapshot(home) == before
-
-
-def test_unknown_mode_changes_nothing(tmp_path):
-    home = make_profile(tmp_path / "h")
-    manifest = staged_manifest(home)
-    before = snapshot(home)
-    with pytest.raises(ValueError):
-        apply(home, "wipe", manifest=manifest)
     assert snapshot(home) == before
 
 

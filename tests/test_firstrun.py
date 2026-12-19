@@ -42,9 +42,9 @@ NOW = "2026-10-20 09:00:00"
 SEREN = "userdata/addon_data/plugin.video.seren/settings.xml"
 FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
 NO_BACKUP = (
-    "The last install didn't finish and there's no backup to restore. Open the wizard to install again."
+    "The last change didn't finish and there's no backup to restore. Open the wizard to try again."
 )
-GAVE_UP = "Build setup didn't finish after 3 tries — open the wizard and choose Maintenance → Finish build setup"
+GAVE_UP = "Setup didn't finish after 3 tries — open the wizard and choose Maintenance → Finish setup"
 
 fs = LocalFS()
 
@@ -207,7 +207,7 @@ def test_ready(paths):
     r = run_first_start(fs, paths, ops, KM, no_restore)
     assert isinstance(r, FirstRunResult)
     assert r.status == "ready" and r.lines == []
-    assert ops.summary == ("Build VagVal Main v2.0.0 ready", []) and len(ops.summaries) == 1
+    assert ops.summary == ("VagVal Main v2.0.0 ready", []) and len(ops.summaries) == 1
     assert ops.enabled == ["plugin.video.seren"]
     assert ops.install_calls == [("inputstream.adaptive", 120)]
     assert read_pending(fs, paths) is None
@@ -249,7 +249,7 @@ def test_kodi_shutting_down_stops_phase_b_before_anything_is_recorded(paths, abo
     ops = FakeOps(installable={"inputstream.adaptive"})
     again = run_first_start(fs, paths, ops, KM, no_restore)
     assert again.status == "ready" and read_record(fs, paths).complete and read_pending(fs, paths) is None
-    assert ops.summary == ("Build VagVal Main v2.0.0 ready", [])
+    assert ops.summary == ("VagVal Main v2.0.0 ready", [])
 
 
 def test_kodi_ops_are_not_aborting_unless_they_say_so(paths):
@@ -330,7 +330,7 @@ def test_partial_summary_lists_every_problem(paths):
         "vfs.rar couldn't be installed — retry from Maintenance",
         "Couldn't switch to skin skin.arctic.zephyr.2",
     ]
-    assert ops.summary == ("Build VagVal Main v2.0.0 ready", r.lines)
+    assert ops.summary == ("VagVal Main v2.0.0 ready", r.lines)
 
 
 def test_skin_switch_when_kodi_fell_back(paths):
@@ -379,7 +379,7 @@ def test_gives_up_after_three_attempts(paths):
     assert read_pending(fs, paths) is None
     assert ops.install_calls == [] and ops.skin_set == []
     assert ops.summary == ("VAGVAL Wizard", [GAVE_UP])
-    # the binaries are kept in the record, so Finish build setup still installs them
+    # the binaries are kept in the record, so Finish setup still installs them
     rec = read_record(fs, paths)
     assert not rec.complete and rec.failed_binaries == ["inputstream.adaptive"]
     # and the marker moves to gave_up.json, which the service never runs (R27)
@@ -619,7 +619,7 @@ def test_giving_up_leaves_an_applying_marker_it_did_not_finish(paths):
 
 
 def test_retry_setup_refuses_an_unfinished_apply(paths):
-    """R30, case B: apply_failed left applying.json on purpose; Finish build setup must not hide it."""
+    """R30, case B: apply_failed left applying.json on purpose; Finish setup must not hide it."""
     write_record(fs, paths, record(complete=False))
     backup_path = backup_zip(paths)
     write_applying(fs, paths, Applying("main", "2.0.0", backup_path, NOW))
@@ -659,7 +659,7 @@ def test_retry_setup_uses_record(paths):
     assert ops.install_calls == [("inputstream.adaptive", 120)]
     assert ops.enabled == ["repository.vagval"]
     assert ops.skin_set == []  # the record has no skin: the current one is kept
-    assert ops.summary == ("Build VagVal Main v2.0.0 ready", [])
+    assert ops.summary == ("VagVal Main v2.0.0 ready", [])
     rec = read_record(fs, paths)
     assert rec.complete and rec.failed_binaries == []
     assert read_pending(fs, paths) is None

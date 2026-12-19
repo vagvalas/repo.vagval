@@ -32,35 +32,6 @@ It lists the builds made for your Kodi version, makes a backup of your current s
 
 The wizard source is `matrix/plugin.program.vagval/`.
 
-## RELEASES = BUILDS
-In releases i host the builds that my Wizard uses to download and extract. Each build is a GitHub Release named `build-<id>-<version>` with one asset, `<id>-<version>.zip`, and is listed in `builds/builds.json` (the catalog, served from Pages at `https://vagval.com/repo.vagval/builds/builds.json`). `builds/keepmap.json` says which settings are logins and must never ship in a build.
-
-The old `RELEASE` tag with `Build_21.x.zip` is kept for wizard 1.6 and must not be touched.
-
-### How to make a build
-
-On a machine where Kodi is set up the way you want the build to look (run from the repo root, needs `gh` logged in for `--publish`):
-
-```
-python3 tools/make_build.py --profile "<path to the Kodi home>" --build main --version 2.0.0 --kodi 21 --name "VagVal Main" --scrub
-```
-
-- `--profile` is the Kodi home folder (on macOS `~/Library/Application Support/Kodi`).
-- `--kodi` is the Kodi major release the build is for (20, 21 or 22). Make one build per Kodi version, with its own `--build` id (for example `main20`).
-- A run without `--publish` builds `dist/<id>-<version>.zip`, prints the "Settings carried by this build" list (read it before publishing) and updates `builds/builds.json` locally. It creates no GitHub Release and makes no commit.
-- Do not commit `builds/builds.json` from a run without `--publish`: its entry points at a release that does not exist yet. Re-run with `--publish`, or discard the change with `git checkout builds/builds.json`.
-- `--scrub` blanks any filled login instead of refusing to build.
-- The maker also refuses what only looks like a login the keepmap does not list: a token-like setting in an addon's `settings.xml`, a `smb://user:pass@` style address in a userdata file, or a MySQL `<videodatabase>`/`<musicdatabase>` in `advancedsettings.xml`. It names each one (never its value) and exits with 2. `--scrub` does not touch these. Check them in the profile, then run again with `--allow-suspect` to ship the rest as they are.
-- `builds/keepmap.json` and `matrix/plugin.program.vagval/resources/keepmap.json` must be kept identical (a test enforces it): change both together.
-- When the list looks right, run the same command again with `--publish`. It creates the GitHub Release first, then commits `builds/builds.json`; it never pushes.
-- Publish the builds and commit the catalog before merging to the branch Pages serves. Otherwise Kodi 20/21 users who auto-update to wizard 2.0.0 see an empty Builds list.
-
-Then check the catalog (this downloads every build):
-
-```
-python3 tools/check_build.py --catalog builds/builds.json --keepmap builds/keepmap.json --download-dir /tmp
-```
-
 The tests run with `.venv/bin/python -m pytest -q` (dev dependencies are in `requirements-dev.txt`).
 
 ## VagVal Hub

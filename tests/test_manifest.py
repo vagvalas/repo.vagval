@@ -7,7 +7,7 @@ from vagval.core.manifest import Manifest, ManifestError, dump_manifest, load_ma
 
 def sample_manifest(**kw):
     data = dict(
-        kind="build",
+        kind="backup",
         id="main",
         version="1.2.0",
         kodi_min="21.0.0",
@@ -28,7 +28,7 @@ def doc(**overrides):
     """A valid manifest document as a dict; None removes a key."""
     out = {
         "schema": 1,
-        "kind": "build",
+        "kind": "backup",
         "id": "main",
         "name": "Main build",
         "version": "1.2.0",
@@ -84,9 +84,10 @@ def test_ignores_unknown_keys():
     assert load_manifest(dump(future_field=[1, 2])) == sample_manifest()
 
 
-def test_rejects_unknown_kind():
+@pytest.mark.parametrize("kind", ["theme", "build"])
+def test_rejects_unknown_kind(kind):
     with pytest.raises(ManifestError):
-        load_manifest(dump(kind="theme"))
+        load_manifest(dump(kind=kind))
 
 
 def test_rejects_non_string_setting():
@@ -96,7 +97,7 @@ def test_rejects_non_string_setting():
 
 def test_rejects_missing_field():
     with pytest.raises(ManifestError):
-        load_manifest(b'{"schema": 1, "kind": "build"}')
+        load_manifest(b'{"schema": 1, "kind": "backup"}')
 
 
 @pytest.mark.parametrize("key", ["schema", "kind", "id", "version", "kodi", "skin", "binary_addons", "enable", "origins", "settings", "repositories"])

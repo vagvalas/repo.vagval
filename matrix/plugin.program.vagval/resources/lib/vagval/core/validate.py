@@ -1,21 +1,18 @@
-"""Package validator: the one gate a build or backup zip passes before it is published or installed.
+"""Package validator: the one gate a backup zip passes before it is installed.
 
-The CI build check, the build maker, the packager's self-check and on-device staging all call validate_package,
+The packager's self-check and on-device staging both call validate_package,
 so it never raises on a bad zip: every problem it finds, including a zip that cannot be read, becomes one
 human-readable string. Pure Python, no Kodi imports; the zip is a real path (zipfile).
 """
 
 import zipfile
-from functools import partial
 from typing import Dict, List, Optional, Set, Tuple
 
-from .catalog import BuildEntry
-from .keepmap import KeepMap, KeepmapError, find_filled, settings_db_members
+from .keepmap import KeepMap
 from .manifest import Manifest, ManifestError, load_manifest
 from .rules import (
     addon_id,
     backup_path_violation,
-    build_path_violation,
     is_binary_addon,
     is_excluded_setting,
     is_safe_member,
@@ -55,23 +52,6 @@ def _name_problems(names: List[str]) -> List[str]:
             # Two members of one name: a check would read one of them and an extractor could write the other.
             problems.append("duplicate member in the zip: %r" % name)
         seen.add(name)
-    return problems
-
-
-def _credential_problems(
-    zf: zipfile.ZipFile, files: List[str], km: KeepMap, tmp_dir: Optional[str] = None
-) -> List[str]:
-    """Filled logins in a build. A login store that cannot be checked is a problem too: it may hold one."""
-    problems = []  # type: List[str]
-    for addon, keep in sorted(km.items()):
-        try:
-            found = find_filled(files, lambda name: _read(zf, name), {addon: keep}, tmp_dir=tmp_dir)
-        except _Unreadable as exc:
-            problems.append(str(exc))
-        except (KeepmapError, LookupError, OSError) as exc:  # LookupError: an XML declaration with an unknown encoding
-            problems.append("cannot check %s for logins: %s" % (addon, exc))
-        else:
-            problems.extend("filled login %s (a build must not carry logins)" % login for login in found)
     return problems
 
 
@@ -116,34 +96,7 @@ def _addon_problems(zf: zipfile.ZipFile, addons: Dict[str, List[str]]) -> List[s
     return problems
 
 
-def _enable_problems(addon_dirs: Set[str], manifest: Manifest) -> List[str]:
-    enable = set(manifest.enable)
-    problems = []  # type: List[str]
-    for addon in sorted(enable - addon_dirs):
-        problems.append("the manifest enables %s but addons/%s/ is not in the zip" % (addon, addon))
-    for addon in sorted(addon_dirs - enable):
-        problems.append("addons/%s/ is in the zip but the manifest does not enable %s" % (addon, addon))
-    return problems
-
-
-def _expected_problems(manifest: Manifest, expected: BuildEntry) -> List[str]:
-    problems = []  # type: List[str]
-    if manifest.kind != "build":
-        problems.append("the package is a %s, but the catalog lists a build" % manifest.kind)
-    for label, got, want in (
-        ("id", manifest.id, expected.id),
-        ("version", manifest.version, expected.version),
-        ("kodi_min", manifest.kodi_min, expected.kodi_min),
-        ("kodi_max", manifest.kodi_max, expected.kodi_max),
-    ):
-        if got != want:
-            problems.append("manifest %s is %r, but the catalog says %r" % (label, got, want))
-    return problems
-
-
-def _validate(
-    zf: zipfile.ZipFile, km: KeepMap, expected: Optional[BuildEntry], tmp_dir: Optional[str]
-) -> Tuple[Optional[Manifest], List[str]]:
+def _validate(zf: zipfile.ZipFile, km: KeepMap, tmp_dir: Optional[str]) -> Tuple[Optional[Manifest], List[str]]:
     names = [info.filename for info in zf.infolist()]
     problems = _name_problems(names)
     # Unsafe names are already reported; the checks below look only at names that are safe to look at.
@@ -159,16 +112,10 @@ def _validate(
     except ManifestError as exc:
         return None, problems + ["build.json is invalid: %s" % exc]
 
-    if manifest.kind == "build":
-        violation = partial(build_path_violation, settings_dbs=settings_db_members(km))
-    else:
-        violation = backup_path_violation
     for name in safe:
-        reason = violation(name)
+        reason = backup_path_violation(name)
         if reason:
             problems.append("%s: %s" % (name, reason))
-    if manifest.kind == "build":
-        problems.extend(_credential_problems(zf, files, km, tmp_dir))
 
     addons = _addon_members(safe)
     problems.extend(_addon_problems(zf, addons))
@@ -178,35 +125,27 @@ def _validate(
         for key in sorted(manifest.settings)
         if is_excluded_setting(key)
     )
-    if manifest.kind == "build":
-        problems.extend(_enable_problems(set(addons), manifest))
-    if expected is not None:
-        problems.extend(_expected_problems(manifest, expected))
     return manifest, problems
 
 
 def validate_package(
-    zip_path: str, km: KeepMap, expected: Optional[BuildEntry] = None, tmp_dir: Optional[str] = None
+    zip_path: str, km: KeepMap, tmp_dir: Optional[str] = None
 ) -> Tuple[Optional[Manifest], List[str]]:
-    """Check a build or backup zip; returns (manifest, problems). An empty problem list means the package is valid.
+    """Check a backup zip; returns (manifest, problems). An empty problem list means the package is valid.
 
     The manifest is returned whenever build.json could be loaded, even when other problems were found, and is None
     when it could not (so a caller must look at the problems, not at the manifest, to know whether to proceed).
-    Checks, in order: the zip opens; every member name is safe; build.json loads; the member paths suit the kind
-    (a build also carries no filled login from km); no addon is a binary addon; the manifest's settings carry no
-    device or login setting; a build's addon folders are exactly its "enable" list; and, if expected is given, the
-    manifest's id, version and Kodi range match that catalog entry.
-
-    A settings database in a build is opened from a temporary copy (sqlite needs a real file); tmp_dir is the
-    folder that copy is made in and removed from again. The default is the system temp folder, which is not
-    writable on every device (Android, tvOS), so the wizard passes a folder of its own.
+    Checks, in order: the zip opens; every member name is safe; build.json loads; the member paths suit a backup;
+    no addon is a binary addon; the manifest's settings carry no device or login setting. km and tmp_dir (the
+    folder for temporary copies; the system temp folder is not writable on every device) are kept for callers
+    that already pass them.
     """
     try:
         zf = zipfile.ZipFile(zip_path)
     except Exception as exc:  # BadZipFile, a missing file, and whatever else zipfile raises for a damaged one
         return None, ["cannot open the zip: %s" % exc]
     try:
-        return _validate(zf, km, expected, tmp_dir)
+        return _validate(zf, km, tmp_dir)
     except Exception as exc:  # last resort: this gate must report a problem, never crash its caller
         return None, ["the package could not be checked: %s: %s" % (type(exc).__name__, exc)]
     finally:

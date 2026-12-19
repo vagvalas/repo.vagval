@@ -2,10 +2,9 @@ import os
 import zipfile
 
 import pytest
-from helpers import FailingFS, fen_db, good_build_members, read, write_zip
+from helpers import FailingFS, good_backup_members, read, write_zip
 
-from vagval.core import keepmap, staging
-from vagval.core.catalog import BuildEntry
+from vagval.core import staging
 from vagval.core.fs import LocalFS
 from vagval.core.keepmap import load_keepmap
 from vagval.core.staging import StagingError, stage
@@ -13,12 +12,11 @@ from vagval.core.staging import StagingError, stage
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
 
-FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
 GREEK = "userdata/addon_data/plugin.video.seren/λίστα.json"
 
 
 def good_zip(tmp_path, **extra):
-    members = good_build_members()
+    members = good_backup_members()
     members.update(extra)
     return write_zip(tmp_path / "build.zip", members)
 
@@ -29,15 +27,6 @@ def zip_with_dll(tmp_path):
 
 def staged_files(root):
     return LocalFS().walk_files(root)
-
-
-def entry(**over):
-    fields = dict(
-        id="main", builder="vagval", name="Main", version="2.0.0", kodi_min="21.0.0", kodi_max="21.89.99",
-        url="https://example.invalid/main-2.0.0.zip", size=1, sha256="a" * 64, skin="skin.estuary",
-    )
-    fields.update(over)
-    return BuildEntry(**fields)
 
 
 class StuckFS(LocalFS):
@@ -91,11 +80,11 @@ def test_failing_fs_counts_copies(tmp_path):
 
 def test_stage_extracts(tmp_path):
     m = stage(good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
-    assert m.id == "main" and LocalFS().exists(os.path.join(sd, "addons", "plugin.video.seren", "addon.xml"))
+    assert m.id == "backup" and LocalFS().exists(os.path.join(sd, "addons", "plugin.video.seren", "addon.xml"))
 
 
 def test_stage_writes_every_file_byte_for_byte_including_the_manifest(tmp_path):
-    members = good_build_members()
+    members = good_backup_members()
     members[GREEK] = b'{"list": []}'
     stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
     assert staged_files(sd) == sorted(members)
@@ -105,7 +94,7 @@ def test_stage_writes_every_file_byte_for_byte_including_the_manifest(tmp_path):
 
 def test_stage_returns_the_manifest_it_validated(tmp_path):
     m = stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, "21.3.0")
-    assert (m.kind, m.id, m.version, m.kodi_min, m.kodi_max) == ("build", "main", "2.0.0", "21.0.0", "21.89.99")
+    assert (m.kind, m.id, m.version, m.kodi_min, m.kodi_max) == ("backup", "backup", "20260101-120000", "21.0.0", "21.89.99")
 
 
 def test_stage_empties_the_staging_folder_first(tmp_path):
@@ -122,21 +111,17 @@ def test_stage_skips_directory_entries(tmp_path):
     zip_path = good_zip(tmp_path, **{"addons/": b"", "addons/plugin.video.seren/resources/": b"", "userdata/addon_data/": b""})
     fs = FailingFS(fail_on_write=10 ** 6)  # never fails; counts the writes
     stage(zip_path, fs, sd := str(tmp_path / "st"), KM, "21.3.0")
-    assert fs.writes == len(good_build_members())  # one write per file, none for the three folders
-    assert staged_files(sd) == sorted(good_build_members())
+    assert fs.writes == len(good_backup_members())  # one write per file, none for the three folders
+    assert staged_files(sd) == sorted(good_backup_members())
 
 
 @pytest.mark.parametrize("kodi", ["21.0.0", "21.89.99", "21.3.0-Omega"])
 def test_stage_accepts_the_whole_range_inclusive(tmp_path, kodi):
-    assert stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, kodi).id == "main"
-
-
-def test_stage_accepts_the_catalog_entry_it_matches(tmp_path):
-    assert stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, "21.3.0", entry()).id == "main"
+    assert stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, kodi).id == "backup"
 
 
 def test_stage_extracts_a_backup_too(tmp_path):
-    members = good_build_members(kind="backup")
+    members = good_backup_members()
     members["userdata/guisettings.xml"] = b"<settings/>"
     m = stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
     assert m.kind == "backup" and "userdata/guisettings.xml" in staged_files(sd)
@@ -181,13 +166,6 @@ def test_stage_reports_every_validation_problem(tmp_path):
     assert any("kodi.log" in p for p in e.problems) and any("binary addon" in p for p in e.problems)
 
 
-def test_stage_rejects_a_zip_that_is_not_the_catalog_entry(tmp_path):
-    e = pytest.raises(
-        StagingError, stage, good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0", entry(version="9.9.9")
-    ).value
-    assert any("version" in p for p in e.problems) and not os.path.exists(sd)
-
-
 def test_stage_rejects_a_missing_zip(tmp_path):
     e = pytest.raises(StagingError, stage, str(tmp_path / "missing.zip"), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0").value
     assert "cannot open the zip" in e.problems[0] and not os.path.exists(sd)
@@ -217,7 +195,7 @@ def test_stage_disk_full_cleans(tmp_path):
     assert not os.path.exists(sd)
 
 
-@pytest.mark.parametrize("fail_on", [1, 3, len(good_build_members())])
+@pytest.mark.parametrize("fail_on", [1, 3, len(good_backup_members())])
 def test_stage_disk_full_fails_part_way_and_leaves_nothing(tmp_path, fail_on):
     fs = FailingFS(fail_on_write=fail_on)
     e = pytest.raises(StagingError, stage, good_zip(tmp_path), fs, sd := str(tmp_path / "st"), KM, "21.3.0").value
@@ -231,7 +209,7 @@ def test_stage_corrupt_member_cleans(tmp_path):
     # Validation reads only the manifest, addon.xml files and login stores; a damaged data file shows up when it is read.
     path = str(tmp_path / "bad.zip")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
-        for name, data in good_build_members().items():
+        for name, data in good_backup_members().items():
             zf.writestr(name, data)
     with open(path, "rb") as fh:
         raw = fh.read()
@@ -312,25 +290,3 @@ def test_staging_error_keeps_its_problems():
 def test_staging_dir_must_be_given(tmp_path):
     with pytest.raises(ValueError):
         stage(good_zip(tmp_path), LocalFS(), "", KM, "21.3.0")
-
-
-# ---- tmp_dir ---------------------------------------------------------------------------------------
-
-
-def test_stage_passes_tmp_dir_to_the_login_check(tmp_path, monkeypatch):
-    members = good_build_members()
-    members[FEN_DB] = fen_db(tmp_path, {"rd.token": ("empty_setting", "empty_setting")})
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    opened = []
-    real = keepmap._db_filled
-
-    def spy(path, entry):
-        opened.append(path)
-        return real(path, entry)
-
-    monkeypatch.setattr(keepmap, "_db_filled", spy)
-    stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0", tmp_dir=str(scratch))
-    assert opened and all(path.startswith(str(scratch) + os.sep) for path in opened)
-    assert list(scratch.iterdir()) == []
-    assert FEN_DB in staged_files(sd)  # and the database itself was staged

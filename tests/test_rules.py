@@ -8,7 +8,6 @@ from vagval.core.rules import (
     PROTECTED_ADDONS,
     addon_id,
     backup_path_violation,
-    build_path_violation,
     is_binary_addon,
     is_excluded_setting,
     is_repository_addon,
@@ -193,83 +192,15 @@ def test_safe_members(name):
     assert is_safe_member(name)
 
 
-def test_build_paths():
-    dbs = {"userdata/addon_data/plugin.video.fenlight/databases/settings.db"}
-    assert build_path_violation("userdata/Database/Addons33.db", dbs)
-    assert build_path_violation("userdata/addon_data/plugin.video.fenlight/databases/maincache.db", dbs)
-    assert build_path_violation("userdata/addon_data/x/debug.log", dbs)
-    assert build_path_violation("userdata/RssFeeds.xml", dbs)  # not on the allowlist
-    assert build_path_violation("userdata/addon_data/plugin.video.fenlight/databases/settings.db", dbs) is None
-    assert build_path_violation("addons/plugin.video.seren/seren.py", dbs) is None
-    assert build_path_violation("build.json", dbs) is None and build_path_violation("extra/x", dbs)
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "userdata/Thumbnails/0/a.jpg",
-        "userdata/Database/MyVideos131.db",
-        "userdata/database/myvideos131.db",
-        "userdata/peripheral_data/x.xml",
-        "addons/packages/x.zip",
-        "addons/Packages/x.zip",
-        "addons/temp/x",
-        "userdata/guisettings.xml",
-        "userdata/GUISettings.xml",
-        "userdata/profiles.xml",
-        "addons/plugin.video.seren/kodi.log",
-        "userdata/addon_data/x/Debug.LOG",
-        "userdata/addon_data/x/cache.db-wal",
-        "userdata/addon_data/x/cache.sqlite",
-        "../x",
-        "userdata/addon_data/../Database/x",
-        "C:/x",
-    ],
-)
-def test_build_rejects(name):
-    assert build_path_violation(name, set())
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "addons/",
-        "userdata/",
-        "userdata/addon_data/x/settings.xml",
-        "userdata/addon_data/x/",
-        "userdata/keymaps/gamepad.xml",
-        "userdata/playlists/video/a.xsp",
-        "userdata/favourites.xml",
-        "userdata/sources.xml",
-        "userdata/advancedsettings.xml",
-        "addons/skin.estuary/addon.xml",
-        "addons/plugin.video.seren/resources/data.db",
-    ],
-)
-def test_build_accepts(name):
-    assert build_path_violation(name, set()) is None
-
-
-def test_build_settings_db_sidecars_are_not_whitelisted():
-    db = "userdata/addon_data/p/databases/settings.db"
-    assert build_path_violation(db, {db}) is None
-    assert build_path_violation(db + "-wal", {db})
-
-
-def test_build_reasons_are_messages():
-    assert isinstance(build_path_violation("extra/x", set()), str)
-
-
 def test_backup_paths():
     assert backup_path_violation("userdata/Database/MyVideos131.db") is None
     assert backup_path_violation("userdata/Database/Textures13.db") and backup_path_violation("userdata/Thumbnails/0/a.jpg")
 
 
-def test_backup_keeps_what_a_build_never_carries():
+def test_backup_keeps_guisettings_profiles_and_peripheral_data():
     # R8: a backup is a same-device rollback, so guisettings/profiles/peripheral_data stay in it
     for name in ("userdata/guisettings.xml", "userdata/profiles.xml", "userdata/peripheral_data/x.xml"):
         assert backup_path_violation(name) is None
-        assert build_path_violation(name, set())
 
 
 def test_backup_never_carries_live_addons_db():
@@ -308,6 +239,10 @@ def test_backup_accepts(name):
         "../x",
         "/abs",
         "a\\b",
+        "userdata/addon_data/../Database/x",
+        "C:/x",
+        "userdata/Thumbnails/0/a.jpg",
+        "addons/Packages/x.zip",
     ],
 )
 def test_backup_rejects(name):

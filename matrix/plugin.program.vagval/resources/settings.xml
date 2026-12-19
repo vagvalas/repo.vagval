@@ -1,33 +1,11 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <settings version="1">
     <section id="plugin.program.vagval">
-        <category id="savedata" label="30001" help="">
-            <group id="keep">
-                <setting id="keep_logins" type="boolean" label="30002" help="30007">
-                    <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
-                </setting>
-                <setting id="keep_favourites" type="boolean" label="30003" help="30008">
-                    <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
-                </setting>
-                <setting id="keep_sources" type="boolean" label="30004" help="30009">
-                    <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
-                </setting>
-                <setting id="keep_advancedsettings" type="boolean" label="30005" help="30010">
-                    <level>0</level>
-                    <default>false</default>
-                    <control type="toggle"/>
-                </setting>
-            </group>
+        <category id="advanced" label="30001" help="">
             <group id="hidden">
-                <setting id="catalog_url" type="string" label="30006" help="">
+                <setting id="presets_url" type="string" label="30006" help="">
                     <level>4</level>
-                    <default>https://vagval.com/repo.vagval/builds/builds.json</default>
+                    <default>https://vagval.com/repo.vagval/presets/presets.json</default>
                     <constraints>
                         <allowempty>true</allowempty>
                     </constraints>

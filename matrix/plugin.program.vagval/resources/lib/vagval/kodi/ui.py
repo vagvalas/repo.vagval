@@ -20,9 +20,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcplugin
 
-from vagval import ADDON_ID, CATALOG_URL, KEEPMAP_URL
-from vagval.core.apply import KeepOptions
-from vagval.core.catalog import BuildEntry, parse_catalog
+from vagval import ADDON_ID, KEEPMAP_URL
 from vagval.core.download import DownloadError, Opener, fetch_bytes
 from vagval.core.installer import NOW_FORMAT, InstallEnv, InstallOutcome, InstallUI
 from vagval.core.keepmap import KeepMap
@@ -74,32 +72,16 @@ class S:
     CONFIRM_FRESH = 30050
     CONFIRM_UPDATE = 30051
     REOPEN = 30053
-    NO_ROOM_FOR_BACKUP = 30054
-    DOWNLOADING = 30055
     CHECKING = 30056
     BACKING_UP = 30057
     INSTALLING = 30058
     AND_MORE = 30060
     CLOSES_ITSELF = 30061
-    KEPT = 30062
-    KEPT_NOTHING = 30063
-    KEPT_LOGINS = 30064
-    KEPT_FAVOURITES = 30065
-    KEPT_SOURCES = 30066
-    KEPT_ADVANCEDSETTINGS = 30067
-    AND = 30068
     # why an install or a restore failed
     UNFINISHED_INSTALL = 30070
     WRONG_KODI = 30071
     NO_SPACE = 30072
     CANCELLED = 30073
-    DOWNLOAD_NETWORK = 30074
-    DOWNLOAD_DAMAGED = 30075
-    DOWNLOAD_HTTP = 30076
-    DOWNLOAD_INSECURE = 30077
-    DOWNLOAD_NOT_SAVED = 30078
-    DOWNLOAD_OTHER = 30079
-    INVALID_BUILD = 30080
     BACKUP_FAILED = 30081
     LOGINS_UNREADABLE = 30082
     LOGINS_UNREADABLE_ANY = 30083
@@ -262,25 +244,7 @@ class Listing:
         xbmcplugin.addDirectoryItem(handle=self.handle, url=self.url(action, **params), listitem=item, isFolder=folder)
 
 
-# ---- the catalog, the keepmap, the settings ---------------------------------------------------------
-
-
-def catalog_url() -> str:
-    return _addon().getSetting("catalog_url").strip() or CATALOG_URL
-
-
-def load_catalog(opener: Opener) -> Tuple[List[BuildEntry], str]:
-    """(the usable catalog entries, "") or ([], the message to show). Never raises: offline, a server error, a
-    document that is not a catalog all come back as the message. Entries the catalog has wrong are logged."""
-    url = catalog_url()
-    try:
-        entries, problems = parse_catalog(fetch_bytes(url, opener))
-    except Exception as exc:
-        log("cannot load the build list %s: %s" % (url, describe(exc)), xbmc.LOGWARNING)
-        return [], text(S.UNREACHABLE)
-    for problem in problems:
-        log("build list entry left out: %s" % problem, xbmc.LOGWARNING)
-    return entries, ""
+# ---- the keepmap ---------------------------------------------------------
 
 
 def bundled_keepmap() -> KeepMap:
@@ -295,41 +259,6 @@ def load_keepmap(opener: Opener) -> KeepMap:
     except Exception as exc:
         log("using the bundled keepmap: %s" % describe(exc), xbmc.LOGINFO)
     return bundled_keepmap()
-
-
-def _flag(setting_id: str, default: bool) -> bool:
-    value = _addon().getSetting(setting_id).strip().lower()
-    return default if value not in ("true", "false") else value == "true"
-
-
-def keep_options() -> KeepOptions:
-    """Save data, as the user set it (a setting Kodi does not answer for keeps its default)."""
-    defaults = KeepOptions()
-    return KeepOptions(
-        logins=_flag("keep_logins", defaults.logins),
-        favourites=_flag("keep_favourites", defaults.favourites),
-        sources=_flag("keep_sources", defaults.sources),
-        advancedsettings=_flag("keep_advancedsettings", defaults.advancedsettings),
-    )
-
-
-def kept_sentence(keep: KeepOptions) -> str:
-    """The sentence the Update question ends with: what Save data keeps of the user's setup ("Your logins and
-    favourites are kept."), or that nothing is kept."""
-    things = [
-        text(string_id)
-        for kept, string_id in (
-            (keep.logins, S.KEPT_LOGINS),
-            (keep.favourites, S.KEPT_FAVOURITES),
-            (keep.sources, S.KEPT_SOURCES),
-            (keep.advancedsettings, S.KEPT_ADVANCEDSETTINGS),
-        )
-        if kept
-    ]
-    if not things:
-        return text(S.KEPT_NOTHING)
-    listed = things[0] if len(things) == 1 else text(S.AND, first=", ".join(things[:-1]), last=things[-1])
-    return text(S.KEPT, things=listed)
 
 
 # ---- folders and the install environment -----------------------------------------------------------
@@ -355,11 +284,6 @@ def now_text() -> str:
     return datetime.datetime.now().strftime(NOW_FORMAT)
 
 
-def wait(seconds: float) -> None:
-    """The installer's pause between download retries; it ends early when Kodi shuts down."""
-    xbmc.Monitor().waitForAbort(seconds)
-
-
 def make_install_env(
     progress: InstallUI, opener: Optional[Opener] = None, km: Optional[KeepMap] = None
 ) -> InstallEnv:
@@ -373,11 +297,10 @@ def make_install_env(
         km=km if km is not None else load_keepmap(opener),
         ui=progress,
         now=now_text,
-        sleep=wait,
     )
 
 
-_STAGE_TEXT = {"download": S.DOWNLOADING, "check": S.CHECKING, "backup": S.BACKING_UP, "install": S.INSTALLING}
+_STAGE_TEXT = {"check": S.CHECKING, "backup": S.BACKING_UP, "install": S.INSTALLING}
 
 
 class ProgressUI(InstallUI):
@@ -398,9 +321,6 @@ class ProgressUI(InstallUI):
     def cancelled(self) -> bool:
         return bool(self._dialog.iscanceled()) or bool(self._monitor.abortRequested())
 
-    def confirm_without_backup(self, need_mb: int, free_mb: int) -> bool:
-        return yesno(text(S.NO_ROOM_FOR_BACKUP, need=need_mb, free=free_mb))
-
 
 def with_progress(work: Callable[[ProgressUI], _T]) -> _T:
     """Run work(progress UI) with a progress dialog on screen; the dialog is closed whatever happens."""
@@ -419,21 +339,11 @@ _SENTENCES = {
     "kodi_version": S.WRONG_KODI,
     "no_space": S.NO_SPACE,
     "cancelled": S.CANCELLED,
-    "invalid_build": S.INVALID_BUILD,
     "backup_failed": S.BACKUP_FAILED,
     "save_failed": S.SAVE_FAILED,
     "invalid_backup": S.INVALID_BACKUP,
     "apply_failed_restored": S.APPLY_FAILED_RESTORED,
 }
-_DOWNLOAD_SENTENCES = {
-    "cancelled": S.CANCELLED,
-    "network": S.DOWNLOAD_NETWORK,
-    "checksum_mismatch": S.DOWNLOAD_DAMAGED,
-    "size_mismatch": S.DOWNLOAD_DAMAGED,
-    "insecure_url": S.DOWNLOAD_INSECURE,
-    "write_failed": S.DOWNLOAD_NOT_SAVED,
-}
-_HTTP = re.compile(r"http_(\d+)\Z")
 # The addon a login store belongs to: "<addon id>: ..." (a settings database), or a path into addon_data/<id>/.
 _ADDON_ID = r"[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+"
 _LEADING_ADDON = re.compile(r"(%s):" % _ADDON_ID)
@@ -451,12 +361,6 @@ def reason_sentence(outcome: InstallOutcome, restoring: bool = False) -> str:
     reason = outcome.reason
     if reason in _SENTENCES:
         return text(_SENTENCES[reason])
-    if reason.startswith("download:"):
-        why = reason[len("download:"):]
-        if why in _DOWNLOAD_SENTENCES:
-            return text(_DOWNLOAD_SENTENCES[why])
-        http = _HTTP.match(why)
-        return text(S.DOWNLOAD_HTTP, status=http.group(1)) if http else text(S.DOWNLOAD_OTHER, why=why)
     if reason == "logins_unreadable":
         addon = _login_store_addon(outcome.detail)
         return text(S.LOGINS_UNREADABLE, addon=addon) if addon else text(S.LOGINS_UNREADABLE_ANY)

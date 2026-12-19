@@ -57,16 +57,14 @@ BUILT_IN_PLATFORMS = ("tvos", "ios")  # binary addons are part of the Kodi app; 
 WIZARD_TITLE = "VAGVAL Wizard"  # the summary title when no build is ready (gave up, interrupted apply)
 
 # User-facing lines. U+2014 EM DASH, U+2192 RIGHTWARDS ARROW.
-READY_TITLE = "Build {name} v{version} ready"
+READY_TITLE = "{name} v{version} ready"
 RESTORED_TITLE = "Backup restored"
 NOT_IN_APP = "{id} isn't included in this Kodi app"
 LINUX_HINT = "{id} isn't available for Linux from Kodi's repo \u2014 install the {pkg} package"
 NOT_INSTALLED = "{id} couldn't be installed \u2014 retry from Maintenance"
 SKIN_FAILED = "Couldn't switch to skin {skin}"
-GAVE_UP = (
-    "Build setup didn't finish after {n} tries \u2014 open the wizard and choose Maintenance \u2192 Finish build setup"
-)
-NO_BACKUP = "The last install didn't finish and there's no backup to restore. Open the wizard to install again."
+GAVE_UP = "Setup didn't finish after {n} tries \u2014 open the wizard and choose Maintenance \u2192 Finish setup"
+NO_BACKUP = "The last change didn't finish and there's no backup to restore. Open the wizard to try again."
 
 
 class KodiOps(ABC):

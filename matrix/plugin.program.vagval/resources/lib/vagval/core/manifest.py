@@ -1,11 +1,11 @@
-"""Build/backup manifest (build.json inside a zip). Pure Python, no Kodi imports."""
+"""Backup manifest (build.json inside a zip). Pure Python, no Kodi imports."""
 
 import json
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 SCHEMA = 1
-KINDS = ("build", "backup")
+KINDS = ("backup",)
 
 
 class ManifestError(Exception):
@@ -14,7 +14,7 @@ class ManifestError(Exception):
 
 @dataclass
 class Manifest:
-    kind: str  # "build" or "backup"
+    kind: str  # "backup"
     id: str
     version: str
     kodi_min: str

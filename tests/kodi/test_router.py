@@ -45,11 +45,7 @@ RESTORE_QUESTION = "Restore this backup? Your current setup is replaced." + CLOS
 UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 
 
-@pytest.fixture(autouse=True)
-def wizard(monkeypatch):
-    """The router's seams: the opener is the fake network, and closing Kodi is only recorded."""
-    monkeypatch.setattr(env, "make_kodi_opener", lambda *args, **kwargs: STATE.opener)
-    monkeypatch.setattr(env, "force_close", lambda: setattr(STATE, "force_closed", True))
+pytestmark = pytest.mark.usefixtures("wizard")  # tests/kodi/conftest.py: the fake network, force_close recorded
 
 
 # ---- helpers ---------------------------------------------------------------------------------------
@@ -134,6 +130,15 @@ def test_bundled_keepmap_used_when_offline(fakes):
     assert "plugin.video.seren" in load_keepmap(fakes.opener)
 
 
+def test_the_last_fetched_keepmap_is_cached_for_offline_use(fakes):
+    published = b'{"schema": 1, "addons": {"plugin.video.only": {"store": "xml", "settings": ["token"]}}}'
+    fakes.opener.serve(KEEPMAP_URL, published)
+    assert list(load_keepmap(fakes.opener)) == ["plugin.video.only"]
+    assert read(os.path.join(wizard_paths().cache, "keepmap.json")) == published
+    serve_error()
+    assert list(load_keepmap(fakes.opener)) == ["plugin.video.only"]  # the cached copy, not the bundled one
+
+
 def test_addon_xml_requirements():
     x = ET.parse(ADDON_XML).getroot()
     assert x.get("version") == "2.0.0" and {(i.get("addon"), i.get("version")) for i in x.iter("import")} == {
@@ -155,19 +160,29 @@ def test_addon_xml_entry_points_and_version():
 # ---- routing ---------------------------------------------------------------------------------------
 
 
-def test_home_menu_without_a_build(fakes):
+SEPARATOR = "\u2014" * 12
+FULL_RESET = "[COLOR red]FULL reset (keeps only the repo and the wizard)[/COLOR]"
+
+
+def test_home_menu_without_a_preset(fakes):
     route([BASE, "1", ""])
-    assert fakes.items == ["Backup / Restore", "Maintenance", "About"]
-    assert fakes.opener.requests == []  # the home screen makes no network call
+    assert fakes.items == [
+        "Presets", "DNS check", "Backup / Restore", "Maintenance", "About", SEPARATOR, FULL_RESET,
+    ]  # fmt: skip
+    assert fakes.opener.requests == []  # without an installed preset the home screen makes no network call
     assert ended() == [(1, True)]
 
 
 def test_home_menu_links(fakes):
     route(argv("home"))
     links = {entry["label"]: (params_of(entry["url"]), entry["folder"]) for entry in fakes.listing}
+    assert links["Presets"] == ({"action": "presets"}, True)
+    assert links["DNS check"] == ({"action": "dns"}, False)
     assert links["Backup / Restore"] == ({"action": "backups"}, True)
     assert links["Maintenance"] == ({"action": "maintenance"}, True)
     assert links["About"] == ({"action": "about"}, True)
+    assert links[SEPARATOR] == ({"action": "noop"}, False)
+    assert links[FULL_RESET] == ({"action": "full_reset"}, False)
     assert all(entry["url"].startswith(BASE + "?") for entry in fakes.listing)
 
 
@@ -273,6 +288,7 @@ def test_the_install_env(fakes, monkeypatch):
     assert install_env.paths == wizard_paths() and install_env.kodi_version == "21.1.0"
     assert install_env.free_bytes() == 12345 and disk == [env.home_path()]
     assert install_env.opener is fakes.opener and "plugin.video.seren" in install_env.km
+    assert install_env.temp == fakes.temp  # what a reset empties: Kodi's temp folder
     datetime.datetime.strptime(install_env.now(), NOW_FORMAT)
 
 
@@ -921,5 +937,5 @@ def test_strings_po_has_no_duplicate_ids():
 def test_router_has_no_build_screens():
     assert not {"builds", "build"} & set(router._SCREENS) and {"home", "backups", "maintenance", "about"} <= set(router._SCREENS)
     assert not {"install", "changelog", "savedata"} & set(router._ACTIONS)
-    assert set(router._SCREENS) == {"home", "backups", "maintenance", "about"}
-    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop"}
+    assert set(router._SCREENS) == {"home", "presets", "backups", "maintenance", "about"}
+    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop", "preset", "retry"}

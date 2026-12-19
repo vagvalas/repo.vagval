@@ -1,8 +1,13 @@
 """The wizard's screens and actions, and its startup service.
 
-route(sys.argv) runs one plugin call: argv is [base_url, handle, "?action=...&..."]. A screen (home, backups,
+route(sys.argv) runs one plugin call: argv is [base_url, handle, "?action=...&..."]. A screen (home, presets, backups,
 maintenance, about) is a directory listing; every other action is what a clicked item does (Kodi runs it
 with handle -1) and shows dialogs. service_main() runs once at Kodi start: it finishes a pending install and returns.
+
+Installing a preset (the "preset" action, spec §6.3-6.4): the checklist (everything ticked), the mode question (On
+top or Smart reset), the question that says what will happen, then Phase A in a progress dialog. A smart reset closes
+Kodi and Phase B runs at the next start; On top runs Phase B at once and shows its result, whose retry question runs
+the parts that failed again (the "retry" action does the same from Home).
 
 What the core does not expect (a bug, a device that answers oddly) never reaches the user as a traceback: route and
 service_main log it with xbmc.LOGERROR and show one generic message.
@@ -26,11 +31,27 @@ import xbmcplugin
 from vagval import VERSION
 from vagval.core.firstrun import GAVE_UP_FILE, UnfinishedApply, retry_setup, run_first_start, setup_unfinished
 from vagval.core.fs import FS
-from vagval.core.installer import make_backup, restore_backup
+from vagval.core.installer import make_backup, restore_backup, start_preset
+from vagval.core.keepmap import KeepMap
 from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails
 from vagval.core.package import PackageError
-from vagval.core.record import WizardPaths, read_pending, read_record
-from vagval.core.versions import kodi_major
+from vagval.core.presetrun import REPOSITORY_ID, SetupResult, run_preset_setup
+from vagval.core.presets import (
+    ADDON_PREFIX,
+    PART_LANGUAGE,
+    PART_SKIN,
+    Preset,
+    checklist_rows,
+    find_preset,
+    find_update,
+    majors_with_presets,
+    part_keys,
+    presets_for_kodi,
+    ticked_from_rows,
+)
+from vagval.core.record import InstallRecord, WizardPaths, read_pending, read_record
+from vagval.core.reset import installed_addons, keep_choice_for, smart_keep, smart_preview
+from vagval.core.versions import in_range, kodi_major
 from vagval.kodi import env as kodi
 from vagval.kodi import ui
 from vagval.kodi.env import KodiFS, KodiPlatformOps
@@ -47,6 +68,8 @@ _BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what installer
 _PLATFORM_NAMES = {
     "windows": "Windows", "osx": "macOS", "tvos": "tvOS", "ios": "iOS", "android": "Android", "linux": "Linux",
 }  # fmt: skip
+SEPARATOR = "\u2014" * 12  # sets FULL reset apart, last on Home
+_MODES = (("on_top", S.MODE_ON_TOP), ("smart", S.MODE_SMART))  # the mode question's answers (installer.PRESET_MODES)
 
 Params = Dict[str, str]
 _T = TypeVar("_T")
@@ -112,6 +135,15 @@ def _is_listed_backup(fs: FS, paths: WizardPaths, path: str) -> bool:
     )  # fmt: skip
 
 
+def _record(fs: FS, paths: WizardPaths) -> Optional[InstallRecord]:
+    """The install record; None when there is none, it is damaged or it cannot be read (logged)."""
+    try:
+        return read_record(fs, paths)
+    except OSError as exc:
+        ui.log("cannot read the install record: %s" % ui.describe(exc), xbmc.LOGWARNING)
+        return None
+
+
 def _while_holding(holder: str, work: Callable[[], _T]) -> Optional[_T]:
     """Run work holding the busy lock as holder, and return what it returns. When something else holds it, tell the
     user to wait and return None without running work."""
@@ -131,12 +163,48 @@ def _while_holding(holder: str, work: Callable[[], _T]) -> Optional[_T]:
 
 
 def _home(listing: Listing, params: Params) -> None:
+    """Finish setup (when there is setup to finish), the installed preset with its update and its retry, then
+    Presets, DNS check, Backup / Restore, Maintenance, About and, set apart, FULL reset. The catalog is fetched only
+    when a preset is installed, to compare versions."""
     fs, paths = KodiFS(), ui.wizard_paths()
     if _setup_unfinished(fs, paths):
         listing.add(text(S.FINISH_SETUP), "maint", op="finish_setup")
+    record = _record(fs, paths)
+    if record is not None:
+        listing.add(text(S.INSTALLED_PRESET, name=record.name, version=record.version))
+        presets = presets_for_kodi(ui.load_presets(kodi.make_kodi_opener())[0], kodi.kodi_version())
+        update = find_update(presets, record.build_id, record.version)
+        if update is not None:
+            listing.add(text(S.PRESET_UPDATE, name=update.name, version=update.version), "preset", id=update.id)
+        if record.failed_parts:
+            listing.add(text(S.RETRY_FAILED, name=record.name), "retry", id=record.build_id)
+    listing.add(text(S.PRESETS), "presets", folder=True)
+    listing.add(text(S.DNS_CHECK), "dns")
     listing.add(text(S.BACKUP_RESTORE), "backups", folder=True)
     listing.add(text(S.MAINTENANCE), "maintenance", folder=True)
     listing.add(text(S.ABOUT), "about", folder=True)
+    listing.add(SEPARATOR)
+    listing.add("[COLOR red]" + text(S.FULL_RESET) + "[/COLOR]", "full_reset")
+
+
+def _presets(listing: Listing, params: Params) -> None:
+    """The presets for this Kodi, or one line that says why there are none."""
+    presets, message, _ = ui.load_presets(kodi.make_kodi_opener())
+    if message:
+        listing.add(message)
+        return
+    if not presets:
+        listing.add(text(S.NO_PRESETS_AT_ALL))
+        return
+    version = kodi.kodi_version()
+    mine = presets_for_kodi(presets, version)
+    if not mine:
+        majors = ", ".join(str(major) for major in majors_with_presets(presets))
+        listing.add(text(S.NO_PRESETS_FOR, major=kodi_major(version), majors=majors))
+        return
+    for preset in mine:
+        listing.add(text(S.NAME_VERSION, name=preset.name, version=preset.version), "preset",
+                    plot=preset.description, id=preset.id)  # fmt: skip
 
 
 def _backups(listing: Listing, params: Params) -> None:
@@ -206,6 +274,144 @@ def _restore_now(path: str) -> None:
         return
     if ui.yesno(ui.with_closing_note(text(S.CONFIRM_RESTORE))):
         _restore_with(path)
+
+
+# ---- installing a preset ---------------------------------------------------------------------------
+
+
+def _preset(params: Params) -> None:
+    _while_holding(HOLDER_INSTALL, lambda: _install_preset(params.get("id", "")))
+
+
+def _installs_anything(parts: List[str]) -> bool:
+    """True when the parts install addons through Kodi (an addon, the skin or the language resource)."""
+    return any(key.startswith(ADDON_PREFIX) or key in (PART_SKIN, PART_LANGUAGE) for key in parts)
+
+
+def _install_refusal(parts: List[str], fetch_error: str, ops: KodiPlatformOps) -> Optional[int]:
+    """Why parts cannot be installed now (the S id to show), or None: installs need the network and the VagVal
+    repository. Parts that only set settings are never refused."""
+    if not _installs_anything(parts):
+        return None
+    if fetch_error == "network":
+        return S.OFFLINE
+    if not ops.has_addon(REPOSITORY_ID):
+        return S.NO_REPOSITORY
+    return None
+
+
+def _confirm_question(preset: Preset, parts: List[str], mode: str, ops: KodiPlatformOps) -> str:
+    """What the mode will do. On top: how many addons it installs. Smart reset: the addons it removes and the ones
+    it keeps because the user left them unticked, and that Kodi closes at the end."""
+    if mode == "on_top":
+        addons = sum(1 for key in parts if key.startswith(ADDON_PREFIX))
+        return text(S.CONFIRM_ON_TOP, count=addons + (PART_SKIN in parts) + (PART_LANGUAGE in parts))
+    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
+    removed, kept = smart_preview(installed, smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin())))
+    question = ui.with_detail(text(S.CONFIRM_SMART, count=len(removed)), removed) + CR
+    question += text(S.SMART_KEPT, kept=", ".join(kept)) if kept else text(S.SMART_KEPT_NONE)
+    return ui.with_closing_note(question)
+
+
+def _install_preset(preset_id: str) -> None:
+    """The preset flow (see the module docstring); runs holding the busy lock."""
+    opener = kodi.make_kodi_opener()
+    presets, message, fetch_error = ui.load_presets(opener)
+    if message:
+        ui.ok(message)
+        return
+    preset = find_preset(presets, preset_id)
+    if preset is None:
+        ui.ok(text(S.PRESET_GONE))
+        return
+    if not in_range(kodi.kodi_version(), preset.kodi_min, preset.kodi_max):
+        ui.ok(text(S.WRONG_KODI))
+        return
+    rows = checklist_rows(preset)
+    selected = xbmcgui.Dialog().multiselect(text(S.CHECKLIST), ui.checklist_labels(rows),
+                                            preselect=list(range(len(rows))))  # fmt: skip
+    if selected is None:
+        return
+    ticked = ticked_from_rows(rows, selected)
+    if not ticked:
+        ui.ok(text(S.NOTHING_TICKED))
+        return
+    choice = xbmcgui.Dialog().select(text(S.MODE), [text(label) for _, label in _MODES])
+    if not 0 <= choice < len(_MODES):
+        return
+    mode = _MODES[choice][0]
+    parts = [key for key in part_keys(preset) if key in ticked]
+    ops = KodiPlatformOps()
+    refusal = _install_refusal(parts, fetch_error, ops)
+    if refusal is not None:
+        ui.ok(text(refusal))
+        return
+    if not ui.yesno(_confirm_question(preset, parts, mode, ops)):
+        return
+    km = ui.load_keepmap(opener)
+    outcome = ui.with_progress(lambda progress: start_preset(
+        ui.make_install_env(progress, opener, km), preset, parts, mode, ops.current_skin()))  # fmt: skip
+    if mode == "smart" or not outcome.ok:
+        ui.show_outcome(outcome)  # a smart reset that went through closes Kodi: Phase B runs at the next start
+        return
+    if _show_result(_run_setup(ops, km, ui.ProgressSetupUI)):
+        _retry_now(preset.id)
+
+
+def _run_setup(ops: KodiPlatformOps, km: KeepMap, setup_ui: Callable[[], ui.DialogSetupUI]) -> Optional[SetupResult]:
+    """Run Phase B of the waiting preset with its steps in setup_ui() (ui.ProgressSetupUI or ui.BackgroundSetupUI),
+    whose dialog is closed whatever happens; None when no preset waits."""
+    progress = setup_ui()
+    try:
+        return run_preset_setup(KodiFS(), ui.wizard_paths(), ops, km, progress, ui.now_text)
+    finally:
+        progress.close()
+
+
+def _show_result(result: Optional[SetupResult]) -> bool:
+    """Show a setup's result (none when no setup ran); True when the user wants the failed parts retried now."""
+    return result is not None and ui.show_setup_result(result)
+
+
+def _retry(params: Params) -> None:
+    _while_holding(HOLDER_INSTALL, lambda: _retry_now(params.get("id", "")))
+
+
+def _retry_now(preset_id: str) -> None:
+    """Run the parts of the installed preset that failed again, On top: the install record's failed_parts that the
+    catalog's preset still has (the record keeps the failures of earlier runs too). Then the result; a yes to its
+    retry question runs this again. Takes no lock: the caller holds it."""
+    opener = kodi.make_kodi_opener()
+    ops = KodiPlatformOps()
+    km = None  # type: Optional[KeepMap]
+    while True:
+        presets, message, fetch_error = ui.load_presets(opener)
+        if message:
+            ui.ok(message)
+            return
+        preset = find_preset(presets, preset_id)
+        if preset is None:
+            ui.ok(text(S.PRESET_GONE))
+            return
+        record = _record(KodiFS(), ui.wizard_paths())
+        failed = set(record.failed_parts) if record is not None and record.build_id == preset_id else set()
+        parts = [key for key in part_keys(preset) if key in failed]
+        if not parts:  # Home was listed before the last run: show it as it is now
+            ui.log("retry of %s: nothing to retry" % preset_id)
+            xbmc.executebuiltin("Container.Refresh")
+            return
+        refusal = _install_refusal(parts, fetch_error, ops)
+        if refusal is not None:
+            ui.ok(text(refusal))
+            return
+        km = km if km is not None else ui.load_keepmap(opener)
+        outcome = ui.with_progress(lambda progress: start_preset(
+            ui.make_install_env(progress, opener, km), preset, parts, "on_top", ops.current_skin()))  # fmt: skip
+        if not outcome.ok:
+            ui.show_outcome(outcome)
+            return
+        if not _show_result(_run_setup(ops, km, ui.ProgressSetupUI)):
+            return
 
 
 def _clear_cache() -> None:
@@ -304,12 +510,15 @@ def _noop(params: Params) -> None:
 
 _SCREENS = {
     "home": _home,
+    "presets": _presets,
     "backups": _backups,
     "maintenance": _maintenance,
     "about": _about,
 }  # type: Dict[str, Callable[[Listing, Params], None]]
 
 _ACTIONS = {
+    "preset": _preset,
+    "retry": _retry,
     "backup_now": _backup_now,
     "restore": _restore,
     "maint": _maint,

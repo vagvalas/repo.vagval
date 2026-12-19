@@ -1,5 +1,6 @@
-"""The wizard's UI layer: its strings, list items and dialogs, the catalog and keepmap as the screens load them, the
-install environment and the progress dialog the installer runs in, and how an install outcome is told to the user.
+"""The wizard's UI layer: its strings, list items and dialogs, the preset catalog and keepmap as the screens load them,
+the checklist's labels, the install environment and the progress dialogs the installer and a preset's setup run in,
+and how an install outcome and a setup's result are told to the user.
 
 An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
 write its settings over the new files) while the user reads one. The question before it says so (closing_note).
@@ -12,7 +13,8 @@ import datetime
 import os
 import re
 import traceback
-from typing import Any, Callable, List, Optional, Tuple, TypeVar, Union
+from abc import abstractmethod
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 from urllib.parse import urlencode
 
 import xbmc
@@ -20,12 +22,24 @@ import xbmcaddon
 import xbmcgui
 import xbmcplugin
 
-from vagval import ADDON_ID, KEEPMAP_URL
+from vagval import ADDON_ID, KEEPMAP_URL, PRESETS_URL
 from vagval.core.download import DownloadError, Opener, fetch_bytes
+from vagval.core.firstrun import MAX_ATTEMPTS
 from vagval.core.installer import NOW_FORMAT, InstallEnv, InstallOutcome, InstallUI
 from vagval.core.keepmap import KeepMap
 from vagval.core.keepmap import load_keepmap as parse_keepmap
+from vagval.core.presetrun import GAVE_UP, SetupResult, SetupUI
+from vagval.core.presets import (
+    PART_KODI,
+    PART_LANGUAGE,
+    PART_SKIN,
+    PART_SUBTITLES,
+    ChecklistRow,
+    Preset,
+    parse_presets,
+)
 from vagval.core.record import WizardPaths
+from vagval.core.remote import load_document
 from vagval.kodi import env as kodi
 from vagval.kodi.env import KodiFS
 
@@ -34,6 +48,7 @@ _T = TypeVar("_T")
 # resources/ of the addon: this file is resources/lib/vagval/kodi/ui.py
 _RESOURCES = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 BUNDLED_KEEPMAP = os.path.join(_RESOURCES, "keepmap.json")
+BUNDLED_PRESETS = os.path.join(_RESOURCES, "presets.json")
 
 CR = "[CR]"  # a line break in a Kodi dialog
 DETAIL_LINES = 10  # the lines of a cause shown under a message; the rest are counted
@@ -281,7 +296,7 @@ class Listing:
         xbmcplugin.addDirectoryItem(handle=self.handle, url=self.url(action, **params), listitem=item, isFolder=folder)
 
 
-# ---- the keepmap ---------------------------------------------------------
+# ---- the keepmap and the preset catalog ------------------------------------------------------------
 
 
 def bundled_keepmap() -> KeepMap:
@@ -289,13 +304,95 @@ def bundled_keepmap() -> KeepMap:
     return parse_keepmap(KodiFS().read_bytes(BUNDLED_KEEPMAP))
 
 
+def _cache_file(name: str) -> str:
+    return os.path.join(wizard_paths().cache, name)
+
+
 def load_keepmap(opener: Opener) -> KeepMap:
-    """The published keepmap when it can be fetched and is valid, else the bundled one."""
-    try:
-        return parse_keepmap(fetch_bytes(KEEPMAP_URL, opener))
-    except Exception as exc:
-        log("using the bundled keepmap: %s" % describe(exc), xbmc.LOGINFO)
-    return bundled_keepmap()
+    """The published keepmap when it can be fetched and is valid (and then kept in the wizard's cache), else the copy
+    fetched last time, else the bundled one (remote.load_document)."""
+    km, source, fetch_error = load_document(
+        KodiFS(), lambda: fetch_bytes(KEEPMAP_URL, opener), parse_keepmap, _cache_file("keepmap.json"),
+        BUNDLED_KEEPMAP,
+    )  # fmt: skip
+    if fetch_error:
+        log("the keepmap could not be fetched (%s): using the %s one" % (fetch_error, source or "bundled"))
+    return km if km is not None else bundled_keepmap()  # the bundled one always parses; if not, say why
+
+
+def presets_url() -> str:
+    """Where the preset catalog is: the hidden presets_url setting, else PRESETS_URL."""
+    return _addon().getSetting("presets_url").strip() or PRESETS_URL
+
+
+def load_presets(opener: Opener) -> Tuple[List[Preset], str, str]:
+    """(presets, message, fetch_error): the catalog as remote.load_document finds it (fetched, then kept in the
+    wizard's cache; else the cached copy; else the bundled resources/presets.json). message is what to tell the user
+    when none of them could be read (S.UNREACHABLE), else "". fetch_error is load_document's: "network" means the
+    device is offline. A fetch that failed and each preset left out of the catalog are logged at LOGWARNING."""
+    problems = []  # type: List[str]  # those of the copy that was used
+
+    def parse(data: bytes) -> List[Preset]:
+        presets, found = parse_presets(data)
+        problems[:] = found
+        return presets
+
+    presets, source, fetch_error = load_document(
+        KodiFS(), lambda: fetch_bytes(presets_url(), opener), parse, _cache_file("presets.json"), BUNDLED_PRESETS
+    )
+    if fetch_error:
+        log("the preset list could not be fetched (%s): %s" % (
+            fetch_error, "using the %s copy" % source if source else "there is no other copy"), xbmc.LOGWARNING)
+    for problem in problems:
+        log("preset list (%s): %s" % (source, problem), xbmc.LOGWARNING)
+    if presets is None:
+        return [], text(S.UNREACHABLE), fetch_error
+    return presets, "", fetch_error
+
+
+# ---- the checklist ---------------------------------------------------------------------------------
+
+_CATEGORIES = {
+    "live": S.CAT_LIVE, "series": S.CAT_SERIES, "movies": S.CAT_MOVIES, "sports": S.CAT_SPORTS, "kids": S.CAT_KIDS,
+    "subtitles": S.CAT_SUBTITLES, "tools": S.CAT_TOOLS,
+}  # fmt: skip
+_SKIN_PREFIX = "skin."
+_LANGUAGE_PREFIX = "resource.language."
+
+
+def category_label(category: str) -> str:
+    """A category as the user reads it: its S.CAT_* text for a known one, else the id capitalized."""
+    known = _CATEGORIES.get(category)
+    return text(known) if known is not None else category.capitalize()
+
+
+def skin_name(skin_id: str) -> str:
+    """skin.confluence -> Confluence."""
+    name = skin_id[len(_SKIN_PREFIX):] if skin_id.startswith(_SKIN_PREFIX) else skin_id
+    return name.capitalize()
+
+
+def checklist_labels(rows: List[ChecklistRow]) -> List[str]:
+    """The checklist's lines for presets.checklist_rows: a category as a bold group header, its addons indented under
+    it, then Skin, Language, Subtitles, Kodi settings and each addon layout."""
+    labels = []  # type: List[str]
+    for row in rows:
+        if row.kind == "category":
+            labels.append(text(S.CATEGORY_ROW, category=category_label(row.subject)))
+        elif row.kind == "addon":
+            labels.append("    " + row.subject)
+        elif row.kind == PART_SKIN:
+            labels.append(text(S.SKIN_ROW, name=skin_name(row.subject)))
+        elif row.kind == PART_LANGUAGE:
+            name = row.subject[len(_LANGUAGE_PREFIX):] if row.subject.startswith(_LANGUAGE_PREFIX) else row.subject
+            labels.append(text(S.LANGUAGE_ROW, name=name))
+        elif row.kind == PART_SUBTITLES:
+            labels.append(text(S.SUBTITLES_ROW))
+        elif row.kind == PART_KODI:
+            labels.append(text(S.KODI_SETTINGS_ROW, count=row.subject))
+        else:  # a layout
+            labels.append(text(S.LAYOUT_ROW, name=row.subject))
+    return labels
 
 
 # ---- folders and the install environment -----------------------------------------------------------
@@ -334,10 +431,11 @@ def make_install_env(
         km=km if km is not None else load_keepmap(opener),
         ui=progress,
         now=now_text,
+        temp=temp_folder(),
     )
 
 
-_STAGE_TEXT = {"check": S.CHECKING, "backup": S.BACKING_UP, "install": S.INSTALLING}
+_STAGE_TEXT = {"check": S.CHECKING, "backup": S.BACKING_UP, "reset": S.RESETTING, "install": S.INSTALLING}
 
 
 class ProgressUI(InstallUI):
@@ -367,6 +465,133 @@ def with_progress(work: Callable[[ProgressUI], _T]) -> _T:
         return work(ProgressUI(dialog))
     finally:
         dialog.close()
+
+
+# ---- the progress of a preset's setup (Phase B) ---------------------------------------------------
+
+_STEP_TEXT = {
+    "repository": S.STEP_REPOSITORY, "replace": S.STEP_REPLACE, "install": S.STEP_INSTALL,
+    "settings": S.STEP_SETTINGS, "skin": S.STEP_SKIN, "layout": S.STEP_LAYOUT, "logins": S.STEP_LOGINS,
+}  # fmt: skip
+
+
+def step_text(code: str, subject: str, done: int, total: int) -> str:
+    """The line for a step of Phase B (presetrun.SetupUI.step). An install counts as step done + 1 of total, the
+    one that runs now; a code this wizard does not know reads as "Installing…"."""
+    name = skin_name(subject) if code == "skin" else subject
+    return text(_STEP_TEXT.get(code, S.INSTALLING), name=name, done=done + 1, total=total)
+
+
+class DialogSetupUI(SetupUI):
+    """Phase B's steps in a Kodi progress dialog, opened at the first step (a setup with nothing to do shows none) and
+    closed by close(). Kodi closes its dialogs while it reloads a skin: a call to one that is gone raises RuntimeError,
+    which is swallowed, and the next step opens a new dialog."""
+
+    def __init__(self) -> None:
+        self._dialog = None  # type: Any
+
+    @abstractmethod
+    def _open(self) -> Any:
+        """Create the dialog and show it."""
+
+    @abstractmethod
+    def _update(self, dialog: Any, percent: int, message: str) -> None:
+        """Show percent and message in it."""
+
+    def step(self, code: str, subject: str, done: int, total: int) -> None:
+        percent = done * 100 // total if total > 0 else 0
+        message = step_text(code, subject, done, total)
+        try:
+            if self._dialog is None:
+                self._dialog = self._open()
+            self._update(self._dialog, percent, message)
+        except RuntimeError as exc:
+            log("the setup's progress dialog is gone (%s): the next step opens a new one" % exc)
+            self.close()
+
+    def close(self) -> None:
+        dialog, self._dialog = self._dialog, None
+        if dialog is not None:
+            try:
+                dialog.close()
+            except RuntimeError:
+                pass
+
+
+class ProgressSetupUI(DialogSetupUI):
+    """Phase B in a DialogProgress, in front: the wizard is open (On top, a retry, Finish setup)."""
+
+    def _open(self) -> Any:
+        dialog = xbmcgui.DialogProgress()
+        dialog.create(text(S.TITLE), "")
+        return dialog
+
+    def _update(self, dialog: Any, percent: int, message: str) -> None:
+        dialog.update(percent, message)
+
+
+class BackgroundSetupUI(DialogSetupUI):
+    """Phase B in a DialogProgressBG, in a corner of the screen: the service at Kodi start."""
+
+    def _open(self) -> Any:
+        dialog = xbmcgui.DialogProgressBG()
+        dialog.create(text(S.TITLE), "")
+        return dialog
+
+    def _update(self, dialog: Any, percent: int, message: str) -> None:
+        dialog.update(percent, text(S.TITLE), message)
+
+
+def _setup_lines(result: SetupResult) -> List[str]:
+    """The lines of a finished setup's summary: what installed, what did not, then how to sign in."""
+    labels = result.labels
+    lines = []  # type: List[str]
+    if result.installed:
+        lines.append(text(S.INSTALLED_LIST, names=", ".join(labels.get(i, i) for i in result.installed)))
+    found = {}  # type: Dict[str, List[str]]
+    for failure in result.failures:
+        kind, _, subject = failure.partition(":")
+        found.setdefault(kind, []).append(subject)
+    if found.get("install"):
+        lines.append(text(S.NOT_INSTALLED, names=", ".join(labels.get(i, i) for i in found["install"])))
+    for addon_id in found.get("layout-missing", []):
+        lines.append(text(S.LAYOUT_SKIPPED, name=labels.get(addon_id, addon_id)))
+    if found.get("setting"):
+        lines.append(text(S.SETTINGS_REJECTED, names=", ".join(s.partition(":")[2] for s in found["setting"])))
+    for skin in found.get("skin", []):
+        lines.append(text(S.SKIN_NOT_SET, name=skin_name(skin)))
+    if found.get("replace"):
+        lines.append(text(S.REPLACE_FAILED, names=", ".join(found["replace"])))
+    if result.login_hints:
+        lines.append(text(S.SIGN_IN))
+        lines.extend(text(S.HINT_ROW, name=name, hint=hint) for name, hint in result.login_hints)
+    return lines
+
+
+def show_setup_result(result: SetupResult) -> bool:
+    """Tell the user how a preset's setup ended; True when they want the parts that failed retried now.
+
+    The heading is S.READY or S.PARTIAL (a given-up setup: S.TITLE, and S.SETUP_GAVE_UP is the message). The message
+    lists what installed (S.INSTALLED_LIST), what did not (_setup_lines) and the login hints. With parts to retry
+    (result.retry) it is a yes/no question ending in S.RETRY_NOW, else an ok dialog. An aborted setup (Kodi is
+    shutting down) shows nothing. The failures and notes go to the Kodi log.
+    """
+    what = text(S.NAME_VERSION, name=result.name, version=result.version)
+    for failure in result.failures:
+        log("preset %s failed: %s" % (what, failure), xbmc.LOGWARNING)
+    for note in result.notes:
+        log("preset %s: %s" % (what, note))
+    if result.status == "aborted":
+        return False
+    if result.status == GAVE_UP:
+        heading, lines = text(S.TITLE), [text(S.SETUP_GAVE_UP, n=MAX_ATTEMPTS)]
+    else:
+        heading = text(S.PARTIAL if result.status == "partial" else S.READY, name=result.name, version=result.version)
+        lines = _setup_lines(result)
+    if result.retry:
+        return bool(xbmcgui.Dialog().yesno(heading, CR.join(lines + [text(S.RETRY_NOW)])))
+    xbmcgui.Dialog().ok(heading, CR.join(lines))
+    return False
 
 
 # ---- telling an install or restore outcome ---------------------------------------------------------

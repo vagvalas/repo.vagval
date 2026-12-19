@@ -96,6 +96,9 @@ class FakeKodi:
         self.browse_answer = ""  # what Dialog().browse returns ("" is what Kodi returns when it is cancelled)
         self.progress = []  # type: List[Any]  # ("create" | "update" | "close", args) of every DialogProgress call
         self.progress_cancelled = False  # what DialogProgress.iscanceled() answers
+        self.progress_bg = []  # type: List[Any]  # ("create" | "update" | "close", args) of each DialogProgressBG call
+        self.multiselect_answer = "preselect"  # type: Any  # what Dialog().multiselect returns ("preselect": that)
+        self.select_answers = []  # type: List[int]  # the next Dialog().select answers (then -1: cancelled)
         self.window_props = {}  # type: Dict[Any, str]  # (window id, key) -> value
 
         # the wizard's own seams (patched in by the router tests)

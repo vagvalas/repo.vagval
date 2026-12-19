@@ -1,5 +1,5 @@
-"""Fake xbmcgui: dialogs are recorded in STATE.dialogs (and STATE.progress for DialogProgress), questions are answered
-from the shared state, window properties live in STATE.window_props."""
+"""Fake xbmcgui: dialogs are recorded in STATE.dialogs (and STATE.progress for DialogProgress, STATE.progress_bg for
+DialogProgressBG), questions are answered from the shared state, window properties live in STATE.window_props."""
 
 from fakestate import STATE
 
@@ -74,6 +74,17 @@ class Dialog:
         STATE.dialogs.append({"kind": "browse", "heading": heading, "message": "", "type": type, "shares": shares})
         return STATE.browse_answer
 
+    def multiselect(self, heading, options, autoclose=0, preselect=None, useDetails=False):
+        STATE.dialogs.append({"kind": "multiselect", "heading": heading, "message": "", "options": list(options),
+                              "preselect": preselect})  # fmt: skip
+        if STATE.multiselect_answer == "preselect":
+            return list(preselect or [])
+        return STATE.multiselect_answer
+
+    def select(self, heading, list, autoclose=0, preselect=-1, useDetails=False):
+        STATE.dialogs.append({"kind": "select", "heading": heading, "message": "", "options": [str(x) for x in list]})
+        return STATE.select_answers.pop(0) if STATE.select_answers else -1
+
 
 class DialogProgress:
     def create(self, heading, message=""):
@@ -87,6 +98,24 @@ class DialogProgress:
 
     def close(self):
         STATE.progress.append(("close", ()))
+
+
+class DialogProgressBG:
+    def __init__(self):
+        self._finished = False
+
+    def create(self, heading, message=""):
+        STATE.progress_bg.append(("create", (heading, message)))
+
+    def update(self, percent=0, heading="", message=""):
+        STATE.progress_bg.append(("update", (percent, heading, message)))
+
+    def isFinished(self):
+        return self._finished
+
+    def close(self):
+        self._finished = True
+        STATE.progress_bg.append(("close", ()))
 
 
 class Window:

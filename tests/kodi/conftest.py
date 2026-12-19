@@ -5,9 +5,11 @@ and nothing under vagval/core may; tests/test_core_isolation.py checks that), an
 fake state in its own temp folder. Time is virtual, so a test that really sleeps fails.
 """
 
+import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -41,3 +43,47 @@ def fake_conditions(fakes):
         fakes.conditions = {name.lower() for name in names}
 
     return set_conditions
+
+
+@pytest.fixture
+def wizard(monkeypatch):
+    """The router's seams: the opener is the fake network, and closing Kodi is only recorded. Not autouse: the router
+    test files ask for it (pytestmark), and test_env.py tests the real make_kodi_opener and force_close."""
+    from vagval.kodi import env
+
+    monkeypatch.setattr(env, "make_kodi_opener", lambda *args, **kwargs: STATE.opener)
+    monkeypatch.setattr(env, "force_close", lambda: setattr(STATE, "force_closed", True))
+
+
+# Every Kodi setting helpers.preset_dict() sets, typed as Kodi types it (a list, an integer, the rest text), with the
+# value a fresh Kodi has.
+PRESET_KODI_SETTINGS = {
+    "locale.language": "resource.language.en_gb",
+    "locale.country": "USA (12h)",
+    "subtitles.languages": ["English"],
+    "subtitles.fontsize": 42,
+    "subtitles.colorpick": "FFFFFFFF",
+    "subtitles.tv": "",
+    "locale.subtitlelanguage": "original",
+    "general.addonupdates": "1",
+    "lookandfeel.font": "Default",
+}
+
+
+@pytest.fixture
+def preset_env(fakes):
+    """A Kodi for the preset screens: the catalog (one preset, helpers.preset_dict()) is served at PRESETS_URL,
+    repository.vagval is installed, the skin in use is skin.confluence, Kodi has every setting the preset sets
+    (PRESET_KODI_SETTINGS) and the home and temp folders are helpers.make_reset_home's."""
+    from helpers import make_reset_home, preset_dict
+    from vagval import PRESETS_URL
+
+    preset = preset_dict()
+    fakes.opener.serve(PRESETS_URL, json.dumps({"schema": 1, "presets": [preset]}).encode("utf-8"))
+    fakes.installed["repository.vagval"] = True
+    fakes.skin = "skin.confluence"
+    wanted = {key for part in ("language", "subtitles", "kodi_settings") for key in preset[part]}
+    assert wanted == set(PRESET_KODI_SETTINGS)  # keep the two in step
+    fakes.kodi_settings.update(PRESET_KODI_SETTINGS)
+    make_reset_home(Path(fakes.root))
+    return fakes

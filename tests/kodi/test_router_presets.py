@@ -1,0 +1,591 @@
+"""The preset screens (vagval/kodi/router.py and ui.py) against the fake Kodi: Home, Presets, the checklist, the mode
+question, the progress dialogs and the result dialog with its retry.
+
+Every test runs on tests/kodi/conftest.py's preset_env: the catalog at PRESETS_URL holds helpers.preset_dict()
+(Confluence GR v1.0.0, Kodi 21), repository.vagval is installed, the skin in use is Confluence, Kodi has every setting
+the preset sets, and the home is helpers.make_reset_home's. Addons Kodi reports as installed (JSON-RPC) are only those
+in STATE.installed: an InstallAddon of anything else times out (in virtual time) unless a test adds an after_builtin
+rule for it.
+"""
+
+import json
+import os
+from urllib.parse import parse_qsl, urlsplit
+
+import pytest
+
+import xbmcgui
+from fakestate import STATE
+from helpers import preset_dict
+from vagval import PRESETS_URL
+from vagval.core.fs import LocalFS
+from vagval.core.installer import InstallOutcome
+from vagval.core.presetrun import SetupResult
+from vagval.core.presets import parse_presets
+from vagval.core.record import InstallRecord, read_preset_marker, read_record, write_record
+from vagval.kodi import router, ui
+from vagval.kodi.router import route
+
+pytestmark = pytest.mark.usefixtures("wizard", "preset_env")
+
+BASE = "plugin://plugin.program.vagval/"
+LOCK = (10000, "vagval.firstrun")
+CLOSES = "Kodi will close by itself when it finishes."
+CR = "[CR]"
+UNREACHABLE = "Can't reach the preset list \u2014 check your connection"
+NO_REPOSITORY = "The VagVal repository isn't installed. Install repository.vagval, then open the wizard again."
+OFFLINE = "You're offline, so addons can't be installed now."
+BUSY = "The wizard is busy \u2014 wait for it to finish."
+RETRY_NOW = "Retry the parts that failed now?"
+ROWS = [
+    "[B]Live TV[/B] (whole group)", "    AliveGR", "[B]Movies[/B] (whole group)", "    Umbrella",
+    "[B]Subtitles[/B] (whole group)", "    GreekSubs", "Skin: Confluence", "Language: el_gr",
+    "Subtitles: languages and look", "Kodi settings (2)", "Settings of Umbrella",
+]  # fmt: skip
+SUBTITLE_SETTINGS = [
+    "subtitles.languages", "subtitles.fontsize", "subtitles.colorpick", "subtitles.tv", "locale.subtitlelanguage",
+]  # fmt: skip
+EVERY_ROW_BUT_ALIVEGR = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+def paths():
+    return ui.wizard_paths()
+
+
+def ITEMS():
+    return route([BASE, "1", ""]) or STATE.items
+
+
+def doc(*presets):
+    return json.dumps({"schema": 1, "presets": list(presets)}, ensure_ascii=False).encode("utf-8")
+
+
+def install_preset(preset_id="confluence-gr"):
+    route([BASE, "-1", "?action=preset&id=" + preset_id])
+
+
+def dialogs(kind):
+    return [d for d in STATE.dialogs if d["kind"] == kind]
+
+
+def messages(kind="ok"):
+    return [d["message"] for d in dialogs(kind)]
+
+
+def params_of(url):
+    return dict(parse_qsl(urlsplit(url).query))
+
+
+def set_ids():
+    return [r["params"]["setting"] for r in STATE.jsonrpc if r["method"] == "Settings.SetSettingValue"]
+
+
+def installs():
+    return [b for b in STATE.builtins if b.startswith("InstallAddon(")]
+
+
+def updates(events):
+    return [args for event, args in events if event == "update"]
+
+
+def offline_with_a_cached_catalog(fakes):
+    """The network is down; the catalog fetched last time is in the wizard's cache."""
+    fakes.opener.fail(PRESETS_URL)
+    cache = os.path.join(paths().cache, "presets.json")
+    os.makedirs(os.path.dirname(cache))
+    with open(cache, "wb") as fh:
+        fh.write(doc(preset_dict()))
+
+
+def write_rec(version="1.0.0", failed_parts=(), parts=("subtitles",)):
+    write_record(LocalFS(), paths(), InstallRecord(
+        build_id="confluence-gr", name="Confluence GR", version=version, kodi_min="21.0.0", kodi_max="21.89.99",
+        addons=[], installed_at="2026-12-19 10:00:00", complete=True, parts=list(parts),
+        failed_parts=list(failed_parts),
+    ))  # fmt: skip
+
+
+# ---- home ------------------------------------------------------------------------------------------
+
+
+def test_home_lists_presets_dns_backup_maintenance_about_then_full_reset_last(fakes):
+    items = ITEMS()
+    assert items[:5] == ["Presets", "DNS check", "Backup / Restore", "Maintenance", "About"]
+    assert items[-2:] == ["\u2014" * 12, "[COLOR red]FULL reset (keeps only the repo and the wizard)[/COLOR]"]
+    assert fakes.opener.requests == []  # nothing installed: no catalog to compare with
+
+
+def test_home_shows_the_installed_preset_and_its_update(fakes):
+    write_rec()
+    fakes.opener.serve(PRESETS_URL, doc(preset_dict(version="1.0.1")))
+    assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Preset Confluence GR has updates (v1.0.1)"]
+    assert "action=preset" in fakes.listing[1]["url"] and "id=confluence-gr" in fakes.listing[1]["url"]
+    assert fakes.listing[1]["folder"] is False and params_of(fakes.listing[0]["url"]) == {"action": "noop"}
+
+
+def test_home_offers_no_update_when_the_catalog_has_the_same_version(fakes):
+    write_rec()
+    assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Presets"]
+
+
+def test_home_offers_retry_when_parts_failed(fakes):
+    write_rec(failed_parts=["addon:plugin.video.umbrella"])
+    assert ITEMS()[:3] == ["Installed preset: Confluence GR v1.0.0", "Retry what failed in Confluence GR", "Presets"]
+    assert params_of(fakes.listing[1]["url"]) == {"action": "retry", "id": "confluence-gr"}
+
+
+# ---- the presets screen ----------------------------------------------------------------------------
+
+
+def test_presets_screen_lists_presets_for_this_kodi(fakes):
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == ["Confluence GR v1.0.0"]
+    assert fakes.listing[0]["plot"] == "Confluence, Greek subtitles, Umbrella"
+    assert params_of(fakes.listing[0]["url"]) == {"action": "preset", "id": "confluence-gr"}
+    with open(os.path.join(paths().cache, "presets.json"), "rb") as fh:  # kept for offline use
+        assert [p.id for p in parse_presets(fh.read())[0]] == ["confluence-gr"]
+
+
+def test_presets_screen_names_the_kodi_versions_that_have_presets(fakes):
+    fakes.kodi_version("20.2.0")
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == ["No presets for Kodi 20 yet. There are presets for Kodi 21."]
+
+
+def test_presets_screen_says_there_are_no_presets_yet(fakes):
+    fakes.opener.serve(PRESETS_URL, doc())
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == ["No presets yet."]
+
+
+def test_presets_screen_unreachable_without_cache_or_bundle(fakes, monkeypatch, tmp_path):
+    del fakes.opener.routes[PRESETS_URL]
+    monkeypatch.setattr(ui, "BUNDLED_PRESETS", str(tmp_path / "missing.json"))
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == [UNREACHABLE]
+    assert any("preset list" in line for level, line in fakes.log_records if level == 2)  # xbmc.LOGWARNING
+
+
+def test_presets_screen_uses_the_bundled_list_when_pages_has_none_yet(fakes, monkeypatch, tmp_path):
+    fakes.opener.serve(PRESETS_URL, b"Not Found", status=404)
+    bundled = tmp_path / "presets.json"
+    bundled.write_bytes(doc(preset_dict()))
+    monkeypatch.setattr(ui, "BUNDLED_PRESETS", str(bundled))
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == ["Confluence GR v1.0.0"]
+
+
+def test_a_bad_preset_in_the_catalog_is_logged_and_left_out(fakes):
+    fakes.opener.serve(PRESETS_URL, doc(preset_dict(), preset_dict(id="Bad Id")))
+    route([BASE, "1", "?action=presets"])
+    assert fakes.items == ["Confluence GR v1.0.0"]
+    assert any("Bad Id" in line for level, line in fakes.log_records if level == 2)
+
+
+# ---- the checklist and the mode question -------------------------------------------------------------
+
+
+def test_checklist_starts_all_ticked_with_category_rows(fakes):
+    fakes.multiselect_answer = None
+    install_preset()
+    d = dialogs("multiselect")[0]
+    assert d["heading"] == "Untick what you don't want" and d["options"] == ROWS
+    assert d["preselect"] == list(range(11)) and not os.path.exists(paths().preset_marker)
+    assert dialogs("select") == [] and LOCK not in fakes.window_props
+
+
+def test_nothing_ticked_says_so(fakes):
+    fakes.multiselect_answer = []
+    install_preset()
+    assert fakes.dialogs[-1]["message"] == "Nothing is ticked."
+
+
+def test_a_category_row_without_its_addons_is_nothing_ticked(fakes):
+    fakes.multiselect_answer = [0]
+    install_preset()
+    assert fakes.dialogs[-1]["message"] == "Nothing is ticked." and dialogs("select") == []
+
+
+def test_the_mode_question_offers_on_top_and_smart_reset(fakes):
+    fakes.multiselect_answer = [8]  # select_answers is empty: the question is cancelled
+    install_preset()
+    (question,) = dialogs("select")
+    assert question["heading"] == "How to install"
+    assert question["options"] == [
+        "On top: keep everything, add the ticked parts", "Smart reset: start clean, keep what you didn't tick",
+    ]  # fmt: skip
+    assert dialogs("yesno") == [] and set_ids() == [] and not os.path.exists(paths().preset_marker)
+
+
+def test_a_preset_that_left_the_catalog(fakes):
+    install_preset("gone-preset")
+    assert messages() == ["That preset isn't in the list any more."] and dialogs("multiselect") == []
+
+
+def test_a_preset_for_another_kodi_is_refused_before_the_checklist(fakes):
+    fakes.kodi_version("20.2.0")
+    install_preset()
+    assert messages() == ["This preset isn't made for your Kodi version."] and dialogs("multiselect") == []
+
+
+def test_presets_unreachable_when_a_preset_is_clicked(fakes, monkeypatch, tmp_path):
+    del fakes.opener.routes[PRESETS_URL]
+    monkeypatch.setattr(ui, "BUNDLED_PRESETS", str(tmp_path / "missing.json"))
+    install_preset()
+    assert messages() == [UNREACHABLE] and dialogs("multiselect") == []
+
+
+# ---- on top ----------------------------------------------------------------------------------------
+
+
+def test_on_top_subtitles_only_applies_only_subtitle_settings(fakes):
+    fakes.multiselect_answer = [8]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert messages("yesno") == ["Installs 0 addons and applies the ticked settings. Nothing is removed. Continue?"]
+    assert set_ids() == SUBTITLE_SETTINGS
+    assert not installs() and not fakes.force_closed
+    assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
+    assert "Installed:" not in fakes.dialogs[-1]["message"]  # nothing was installed: no such line
+    assert fakes.kodi_settings["subtitles.languages"] == ["Greek", "English"]
+    assert fakes.kodi_settings["subtitles.fontsize"] == 44
+    assert read_record(LocalFS(), paths()).parts == ["subtitles"] and not os.path.exists(paths().preset_marker)
+    assert LOCK not in fakes.window_props
+
+
+def test_on_top_settings_only_still_run_offline(fakes):
+    offline_with_a_cached_catalog(fakes)
+    fakes.multiselect_answer = [8]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert set_ids() == SUBTITLE_SETTINGS and OFFLINE not in messages()
+
+
+def test_on_top_lists_what_installed_first_and_shows_each_step(fakes):
+    fakes.after_builtin("InstallAddon(service.subtitles.greeksubs)", then_has_addon=True)
+    fakes.multiselect_answer = [4, 5]  # the Subtitles group: GreekSubs
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert messages("yesno") == ["Installs 1 addons and applies the ticked settings. Nothing is removed. Continue?"]
+    assert installs() == ["InstallAddon(service.subtitles.greeksubs)"]
+    result = fakes.dialogs[-1]
+    assert result["kind"] == "ok" and result["heading"] == "Preset Confluence GR v1.0.0 is ready"
+    assert result["message"] == "Installed: GreekSubs"
+    steps = updates(fakes.progress)
+    assert (0, "Checking the VagVal repository\u2026") in steps and (50, "Installing GreekSubs (2/2)\u2026") in steps
+    assert fakes.progress[-1] == ("close", ())
+
+
+def test_failed_parts_are_offered_again_and_retried(fakes):
+    fakes.multiselect_answer = [2, 3]  # the Movies header and Umbrella's row
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True, True, False])  # Continue; retry now; not a second time
+    install_preset()
+    assert fakes.builtins.count("InstallAddon(plugin.video.umbrella)") == 2
+    retry_questions = messages("yesno")[1:]
+    assert retry_questions == ["Couldn't install: Umbrella" + CR + RETRY_NOW] * 2
+    assert [d["heading"] for d in dialogs("yesno")[1:]] == ["Preset Confluence GR v1.0.0: some parts didn't work"] * 2
+    assert read_record(LocalFS(), paths()).failed_parts == ["addon:plugin.video.umbrella"]
+    assert LOCK not in fakes.window_props
+
+
+# ---- smart reset -----------------------------------------------------------------------------------
+
+
+def test_smart_reset_question_names_what_goes_and_what_stays(fakes):
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    install_preset()
+    msg = fakes.dialogs[-1]["message"]
+    assert "Then 7 addons are removed:" in msg and "plugin.video.umbrella" in msg
+    kept = "plugin.video.alivegr, resource.images.alivegr.artwork, script.module.six, script.module.tulip"
+    assert "these addons: " + kept in msg
+    assert msg.endswith("Kodi will close by itself when it finishes.")
+    assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
+    assert not os.path.exists(paths().preset_marker) and not fakes.force_closed
+
+
+def test_smart_reset_question_when_nothing_of_the_users_is_kept(fakes):
+    fakes.multiselect_answer = list(range(11))
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    install_preset()
+    msg = fakes.dialogs[-1]["message"]
+    assert msg.startswith("A backup is made first. Then 11 addons are removed:" + CR)
+    kept = "Kept: your library, watched history, favourites, sources and logins. Continue?"
+    assert msg.endswith(CR + kept + CR + CLOSES)
+
+
+def test_smart_reset_closes_kodi_after_phase_a(fakes):
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert fakes.force_closed and messages() == []  # Kodi closes at once, with no dialog
+    marker = read_preset_marker(LocalFS(), paths())
+    assert marker.applied_at != "" and marker.mode == "smart" and "addon:plugin.video.alivegr" not in marker.parts
+    assert [n for n in os.listdir(paths().backups) if n.startswith("auto-") and n.endswith(".zip")]
+    assert not os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
+    assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.alivegr"))  # unticked: kept
+    assert (0, "Removing addons\u2026") in updates(fakes.progress)  # the reset stage of the progress dialog
+    assert set_ids() == [] and not installs()  # Phase B runs at the next start
+    assert LOCK not in fakes.window_props
+
+
+def test_smart_reset_empties_kodis_temp_folder(fakes):
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert fakes.force_closed
+    assert not os.path.exists(os.path.join(fakes.temp, "cache.tmp"))
+    assert os.path.exists(os.path.join(fakes.temp, "kodi.log"))
+
+
+def test_a_failed_smart_reset_says_why_and_kodi_stays_open(fakes, monkeypatch):
+    monkeypatch.setattr(router, "start_preset", lambda *args: InstallOutcome(False, "no_space", "900 MB needed"))
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert messages() == ["There isn't enough free space for the backup." + CR + "900 MB needed"]
+    assert not fakes.force_closed and LOCK not in fakes.window_props
+
+
+# ---- what refuses an install -------------------------------------------------------------------------
+
+
+def test_without_the_repository_installs_are_refused(fakes):
+    del fakes.installed["repository.vagval"]
+    fakes.multiselect_answer = [2, 3]
+    fakes.select_answers = [0]
+    install_preset()
+    assert fakes.dialogs[-1]["message"] == NO_REPOSITORY
+    assert dialogs("yesno") == [] and not os.path.exists(paths().preset_marker) and not installs()
+
+
+def test_offline_installs_are_refused(fakes):
+    offline_with_a_cached_catalog(fakes)
+    fakes.multiselect_answer = [2, 3]
+    fakes.select_answers = [0]
+    install_preset()
+    assert fakes.dialogs[-1]["message"] == OFFLINE
+    assert dialogs("yesno") == [] and not os.path.exists(paths().preset_marker) and not installs()
+
+
+def test_a_second_install_waits_for_the_first(fakes):
+    fakes.window_props[LOCK] = "install"
+    install_preset()
+    assert fakes.dialogs[-1]["message"] == BUSY and dialogs("multiselect") == []
+    assert fakes.opener.requests == [] and fakes.window_props[LOCK] == "install"
+
+
+def test_the_install_holds_the_lock_while_it_runs(fakes, monkeypatch):
+    seen = []
+
+    def start(*args):
+        seen.append(STATE.window_props.get(LOCK))
+        return InstallOutcome(False, "save_failed", "disk full")
+
+    monkeypatch.setattr(router, "start_preset", start)
+    fakes.multiselect_answer = [8]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert seen == ["install"] and LOCK not in fakes.window_props
+    assert messages() == ["The wizard couldn't save its own data, so nothing was changed." + CR + "disk full"]
+
+
+# ---- the retry action ------------------------------------------------------------------------------
+
+
+def test_retry_runs_the_failed_parts_the_catalog_still_has(fakes):
+    write_rec(failed_parts=["addon:plugin.video.gone", "subtitles"])
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert set_ids() == SUBTITLE_SETTINGS and not installs() and dialogs("yesno") == []
+    assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
+    assert read_record(LocalFS(), paths()).failed_parts == ["addon:plugin.video.gone"]  # not in the catalog any more
+    assert LOCK not in fakes.window_props
+
+
+def test_retry_holds_the_lock(fakes, monkeypatch):
+    write_rec(failed_parts=["subtitles"])
+    seen = []
+
+    def start(*args):
+        seen.append(STATE.window_props.get(LOCK))
+        return InstallOutcome(False, "save_failed")
+
+    monkeypatch.setattr(router, "start_preset", start)
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert seen == ["install"] and LOCK not in fakes.window_props
+
+
+def test_retry_waits_for_another_install(fakes):
+    write_rec(failed_parts=["subtitles"])
+    fakes.window_props[LOCK] = "install"
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert messages() == [BUSY] and set_ids() == [] and fakes.window_props[LOCK] == "install"
+
+
+def test_retry_with_nothing_left_to_retry_refreshes_home(fakes):
+    write_rec(failed_parts=[])
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert set_ids() == [] and fakes.dialogs == [] and "Container.Refresh" in fakes.builtins
+
+
+def test_retry_of_addons_while_offline_is_refused(fakes):
+    write_rec(failed_parts=["addon:plugin.video.umbrella"])
+    offline_with_a_cached_catalog(fakes)
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert messages() == [OFFLINE] and not installs()
+
+
+# ---- the result dialog -----------------------------------------------------------------------------
+
+LABELS = {
+    "resource.language.el_gr": "resource.language.el_gr", "skin.confluence": "skin.confluence",
+    "plugin.video.alivegr": "AliveGR", "plugin.video.umbrella": "Umbrella", "service.subtitles.greeksubs": "GreekSubs",
+}  # fmt: skip
+HINT = "Open Umbrella \u2192 Settings \u2192 Accounts to sign in to Real-Debrid"
+
+
+def result(status="partial", installed=(), failures=(), hints=(), retry=(), notes=()):
+    return SetupResult(status, "Confluence GR", "1.0.0", list(installed), list(failures), list(hints), list(retry),
+                       dict(LABELS), list(notes))  # fmt: skip
+
+
+def test_the_result_names_what_worked_what_did_not_and_how_to_sign_in(fakes):
+    fakes.yesno_answers([False])
+    answer = ui.show_setup_result(result(
+        installed=["service.subtitles.greeksubs", "plugin.video.umbrella"],
+        failures=["install:plugin.video.alivegr", "install:resource.language.el_gr", "replace:plugin.video.AliveGR",
+                  "layout-missing:plugin.video.alivegr", "setting:subtitles:subtitles.fontsize",
+                  "setting:kodi_settings:general.addonupdates", "skin:skin.confluence", "repository"],
+        hints=[("Umbrella", HINT)],
+        retry=["addon:plugin.video.alivegr", "skin"],
+        notes=["layout-file:plugin.video.umbrella:sources.timeout"],
+    ))  # fmt: skip
+    assert answer is False
+    (question,) = dialogs("yesno")
+    assert question["heading"] == "Preset Confluence GR v1.0.0: some parts didn't work"
+    assert question["message"].split(CR) == [
+        "Installed: GreekSubs, Umbrella",
+        "Couldn't install: AliveGR, resource.language.el_gr",
+        "Skipped the settings of AliveGR: it isn't installed",
+        "Settings Kodi didn't accept: subtitles.fontsize, general.addonupdates",
+        "Couldn't switch to skin Confluence",
+        "Couldn't remove the old plugin.video.AliveGR",
+        "To sign in:",
+        "Umbrella: " + HINT,
+        RETRY_NOW,
+    ]
+    logged = [line for level, line in fakes.log_records]
+    for entry in (" failed: repository", " failed: install:plugin.video.alivegr",
+                  ": layout-file:plugin.video.umbrella:sources.timeout"):  # fmt: skip
+        assert any(line.endswith("Confluence GR v1.0.0" + entry) for line in logged)
+
+
+def test_a_yes_to_the_retry_question_is_returned(fakes):
+    fakes.yesno_answers([True])
+    assert ui.show_setup_result(result(failures=["install:plugin.video.umbrella"],
+                                       retry=["addon:plugin.video.umbrella"])) is True  # fmt: skip
+
+
+def test_a_result_without_anything_to_retry_is_an_ok_dialog(fakes):
+    ready = result("ready", installed=["plugin.video.umbrella"], hints=[("Umbrella", HINT)])
+    assert ui.show_setup_result(ready) is False
+    (shown,) = fakes.dialogs
+    assert shown["kind"] == "ok" and shown["heading"] == "Preset Confluence GR v1.0.0 is ready"
+    assert shown["message"] == CR.join(["Installed: Umbrella", "To sign in:", "Umbrella: " + HINT])
+
+
+def test_a_setup_that_was_given_up(fakes):
+    assert ui.show_setup_result(result("gave_up", failures=["gave_up"])) is False
+    assert fakes.dialogs == [{
+        "kind": "ok", "heading": "VAGVAL Wizard",
+        "message": "Setup didn't finish after 3 tries. Open the wizard and install the preset again.",
+    }]  # fmt: skip
+
+
+def test_a_given_up_setup_with_parts_to_retry_asks(fakes):
+    fakes.yesno_answers([True])
+    assert ui.show_setup_result(result("gave_up", failures=["gave_up"], retry=["subtitles"])) is True
+    assert messages("yesno") == [
+        "Setup didn't finish after 3 tries. Open the wizard and install the preset again." + CR + RETRY_NOW
+    ]
+
+
+def test_an_aborted_setup_shows_nothing(fakes):
+    assert ui.show_setup_result(result("aborted", retry=["subtitles"])) is False and fakes.dialogs == []
+
+
+# ---- the progress dialogs of a setup -----------------------------------------------------------------
+
+
+def run_steps(setup_ui):
+    for step in (("repository", "repository.vagval", 0, 8), ("replace", "plugin.video.AliveGR", 1, 8),
+                 ("install", "Umbrella", 2, 8), ("settings", "subtitles", 3, 8), ("skin", "skin.confluence", 4, 8),
+                 ("layout", "Umbrella", 5, 8), ("logins", "", 6, 8), ("something_new", "x", 7, 8)):  # fmt: skip
+        setup_ui.step(*step)
+    setup_ui.close()
+
+
+STEP_TEXTS = [
+    (0, "Checking the VagVal repository\u2026"), (12, "Removing plugin.video.AliveGR\u2026"),
+    (25, "Installing Umbrella (3/8)\u2026"), (37, "Applying Kodi settings\u2026"),
+    (50, "Switching to skin Confluence\u2026"), (62, "Applying the settings of Umbrella\u2026"),
+    (75, "Restoring logins\u2026"), (87, "Installing\u2026"),
+]  # fmt: skip
+
+
+def test_the_progress_setup_ui_shows_each_step(fakes):
+    run_steps(ui.ProgressSetupUI())
+    assert fakes.progress[0] == ("create", ("VAGVAL Wizard", ""))
+    assert updates(fakes.progress) == STEP_TEXTS and fakes.progress[-1] == ("close", ())
+
+
+def test_the_background_setup_ui_shows_each_step(fakes):
+    run_steps(ui.BackgroundSetupUI())
+    assert fakes.progress_bg[0][0] == "create"
+    assert [(percent, message) for percent, heading, message in updates(fakes.progress_bg)] == STEP_TEXTS
+    assert {heading for percent, heading, message in updates(fakes.progress_bg)} == {"VAGVAL Wizard"}
+    assert fakes.progress_bg[-1] == ("close", ()) and fakes.progress == []
+
+
+def test_a_setup_ui_opens_no_dialog_before_the_first_step(fakes):
+    ui.ProgressSetupUI().close()
+    ui.BackgroundSetupUI().close()
+    assert fakes.progress == [] and fakes.progress_bg == []
+
+
+def test_a_dialog_kodi_closed_during_a_skin_reload_is_no_error(fakes, monkeypatch):
+    calls = []
+
+    def update(self, percent, message=""):
+        calls.append(percent)
+        if len(calls) == 2:
+            raise RuntimeError("the dialog is gone")
+        STATE.progress.append(("update", (percent, message)))
+
+    monkeypatch.setattr(xbmcgui.DialogProgress, "update", update)
+    setup_ui = ui.ProgressSetupUI()
+    for n in range(3):
+        setup_ui.step("settings", "subtitles", n, 3)
+    setup_ui.close()
+    assert [event for event, args in fakes.progress].count("create") == 2  # the next step opened a new one
+    assert updates(fakes.progress) == [(0, "Applying Kodi settings\u2026"), (66, "Applying Kodi settings\u2026")]
+
+
+# ---- labels ----------------------------------------------------------------------------------------
+
+
+def test_category_labels(fakes):
+    assert [ui.category_label(c) for c in ("live", "series", "movies", "sports", "kids", "subtitles", "tools")] == [
+        "Live TV", "Series", "Movies", "Sports", "Kids", "Subtitles", "Tools",
+    ]  # fmt: skip
+    assert ui.category_label("documentaries") == "Documentaries"

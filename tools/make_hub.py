@@ -122,20 +122,33 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
-                url_ok: Callable[[str], bool], problems: List[str],
+                status: Callable[[str], str], problems: List[str],
                 dropped: Set[str]) -> List[AddonEntry]:
+    """Keep entries whose zip answers. An inconclusive check never drops or downgrades:
+    it keeps the last good entry, or the new one when there is none. A missing zip
+    falls back to the last good entry while that zip still answers, else drops."""
     kept = []  # type: List[AddonEntry]
     for entry in entries:
         url = _zip_url(d.datadir, entry)
-        if url_ok(url):
+        state = status(url)
+        if state == "ok":
             kept.append(entry)
             continue
         old = last.get(entry.addon_id)
-        if old is not None and _zip_url(d.datadir, old) != url \
-                and url_ok(_zip_url(d.datadir, old)):
+        if state == "unknown":
+            keep = old if old is not None else entry
+            kept.append(keep)
+            problems.append("%s %s: zip check inconclusive, kept %s"
+                            % (entry.addon_id, entry.version, keep.version))
+            continue
+        old_state = "missing"
+        if old is not None and _zip_url(d.datadir, old) != url:
+            old_state = status(_zip_url(d.datadir, old))
+        if old is not None and old_state != "missing":
             kept.append(old)
-            problems.append("%s %s: zip missing, kept %s"
-                            % (entry.addon_id, entry.version, old.version))
+            problems.append("%s %s: zip missing, kept %s%s"
+                            % (entry.addon_id, entry.version, old.version,
+                               "" if old_state == "ok" else " (its zip check inconclusive)"))
         else:
             dropped.add(entry.addon_id)
             problems.append("%s: zip missing, dropped" % entry.addon_id)
@@ -143,11 +156,11 @@ def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
 
 
 def _check_tier(tier_dirs: List[HubDir], placed: Dict[str, List[AddonEntry]],
-                last: Dict[str, Entries], url_ok: Callable[[str], bool],
+                last: Dict[str, Entries], status: Callable[[str], str],
                 problems: List[str]) -> Dict[str, List[AddonEntry]]:
     """Zip-check one tier's dirs, then drop whatever needs a dropped id, until stable."""
     dropped = set()  # type: Set[str]
-    kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], url_ok,
+    kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], status,
                                 problems, dropped)
             for d in tier_dirs}
     changed = bool(dropped)
@@ -233,18 +246,18 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
         placed.update(result.placed)
         problems.extend(result.problems)
 
-    checked = {}  # type: Dict[str, bool]
+    checked = {}  # type: Dict[str, str]
 
-    def url_ok(url: str) -> bool:
+    def url_status(url: str) -> str:
         if url not in checked:
-            checked[url] = net.url_ok(url)
+            checked[url] = net.url_status(url)
         return checked[url]
 
     final = {}  # type: Dict[str, List[AddonEntry]]
     for tier in config.tiers:
         final.update(_check_tier([d for d in dirs if d.tier == tier.name
                                   and d.source not in failed],
-                                 placed, last, url_ok, problems))
+                                 placed, last, url_status, problems))
 
     changes = set()  # type: Set[str]
     for source in config.sources:

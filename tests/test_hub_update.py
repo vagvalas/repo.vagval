@@ -90,21 +90,23 @@ def fen_zip(version):
     return "%s%s-%s.zip" % (FEN_DATA, FEN, version)
 
 
-def make_net(feed=((UMB, "6.8.04"),), missing=(), fen=None):
+def make_net(feed=((UMB, "6.8.04"),), missing=(), fen=None, unknown=()):
     """Official indexes + the Umbrella feed (+ Tikipeter's folder when fen is a version).
 
-    feed: addon_xml() argument tuples. Every feed zip answers except (id, version) in missing.
+    feed: addon_xml() argument tuples. Every feed zip answers except (id, version) in
+    missing (404) or unknown (an inconclusive check, e.g. a timeout or a 503).
     """
     pages = {url: index_xml(addon_xml("script.module.requests", "2.31.0"))
              for url in OFFICIAL.values()}
     pages[UMB_INFO] = index_xml(*(addon_xml(*a) for a in feed))
-    ok = set(umb_zip(a[0], a[1]) for a in feed if (a[0], a[1]) not in missing)
+    ok = set(umb_zip(a[0], a[1]) for a in feed
+             if (a[0], a[1]) not in missing and (a[0], a[1]) not in unknown)
     folders = {}
     if fen is not None:
         folders[FEN_REPO] = ["README.md", "%s-4.0.1.zip" % FEN, "%s-%s.zip" % (FEN, fen)]
         pages[fen_zip(fen)] = make_zip({"%s/addon.xml" % FEN: addon_xml(FEN, fen)})
         ok.add(fen_zip(fen))
-    return FakeNet(pages, ok, folders)
+    return FakeNet(pages, ok, folders, set(umb_zip(i, v) for i, v in unknown))
 
 
 def index_path(hub, name):
@@ -138,13 +140,13 @@ class CountingNet(FakeNet):
         FakeNet.__init__(self, *args, **kwargs)
         self.checked = []
 
-    def url_ok(self, url):
+    def url_status(self, url):
         self.checked.append(url)
-        return FakeNet.url_ok(self, url)
+        return FakeNet.url_status(self, url)
 
 
 def counting(net):
-    return CountingNet(net.pages, net.ok_urls, net.folders)
+    return CountingNet(net.pages, net.ok_urls, net.folders, net.unknown_urls)
 
 
 # ---------------------------------------------------------------- brief tests
@@ -665,3 +667,68 @@ def test_unexpected_exception_in_one_source_fails_only_that_source(tmp_path):
     assert "umbrella: source failed: unexpected RuntimeError: odd feed" in report.problems
     assert versions(hub, FEN_DIR) == {FEN: "4.0.50"}
     assert read_bytes(index_path(hub, UMB_DIR)) == render_index([])
+
+
+def test_inconclusive_zip_check_keeps_last_good_entry(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03"),)))
+    before = read_bytes(index_path(hub, UMB_DIR))
+    report = run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.04"),),
+                                                 unknown={(UMB, "6.8.04")}))
+    assert read_bytes(index_path(hub, UMB_DIR)) == before
+    assert "plugin.video.umbrella 6.8.04: zip check inconclusive, kept 6.8.03" \
+        in report.problems
+    assert report.changes == []
+    assert report.failed_sources == []
+
+
+def test_inconclusive_zip_check_of_unchanged_entry_changes_nothing(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net())
+    before = read_bytes(index_path(hub, UMB_DIR))
+    report = run_update(cfg, hub, root, make_net(unknown={(UMB, "6.8.04")}))
+    assert read_bytes(index_path(hub, UMB_DIR)) == before
+    assert "plugin.video.umbrella 6.8.04: zip check inconclusive, kept 6.8.04" \
+        in report.problems
+    assert report.changed_dirs == []
+
+
+def test_inconclusive_zip_check_without_last_good_keeps_new_entry(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    report = run_update(cfg, hub, root, make_net(unknown={(UMB, "6.8.04")}))
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
+    assert "plugin.video.umbrella 6.8.04: zip check inconclusive, kept 6.8.04" \
+        in report.problems
+    assert report.changes == ["plugin.video.umbrella new"]
+
+
+def test_inconclusive_dependency_zip_check_drops_nothing(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    net = make_net(feed=((UMB, "6.8.04", [("lib.x", None, False)]), ("lib.x", "1.0")),
+                   unknown={("lib.x", "1.0")})
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04", "lib.x": "1.0"}
+    assert not any("dropped" in p for p in report.problems)
+
+
+def test_missing_zip_keeps_previous_version_when_its_check_is_inconclusive(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03"),)))
+    net = make_net(feed=((UMB, "6.8.04"),), missing={(UMB, "6.8.04")})
+    net.unknown_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.03"}
+    assert "plugin.video.umbrella 6.8.04: zip missing, kept 6.8.03 " \
+        "(its zip check inconclusive)" in report.problems
+    assert not any("dropped" in p for p in report.problems)
+
+
+def test_missing_zip_is_still_dropped_when_previous_zip_is_missing_too(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03"),)))
+    net = make_net(feed=((UMB, "6.8.04"),), missing={(UMB, "6.8.04")})
+    net.missing_urls.add(umb_zip(UMB, "6.8.03"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {}
+    assert "plugin.video.umbrella: zip missing, dropped" in report.problems
+    assert report.changes == ["plugin.video.umbrella removed"]

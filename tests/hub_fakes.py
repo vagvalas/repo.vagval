@@ -50,11 +50,17 @@ def make_zip(members: Dict[str, bytes]) -> bytes:
 
 
 class FakeNet:
+    """Zip checks: ok_urls answer "ok", unknown_urls "unknown", everything else "missing"."""
+
     def __init__(self, pages: Dict[str, bytes], ok_urls: Optional[Set[str]] = None,
-                 folders: Optional[Dict[Tuple[str, str], List[str]]] = None):
+                 folders: Optional[Dict[Tuple[str, str], List[str]]] = None,
+                 unknown_urls: Optional[Set[str]] = None,
+                 missing_urls: Optional[Set[str]] = None):
         self.pages = pages
         self.ok_urls = ok_urls if ok_urls is not None else set()
         self.folders = folders if folders is not None else {}
+        self.unknown_urls = unknown_urls if unknown_urls is not None else set()
+        self.missing_urls = missing_urls if missing_urls is not None else set()
         self.fetched: List[str] = []
 
     def fetch(self, url: str) -> bytes:
@@ -63,8 +69,12 @@ class FakeNet:
             raise FeedError("not found: " + url)
         return self.pages[url]
 
-    def url_ok(self, url: str) -> bool:
-        return url in self.ok_urls
+    def url_status(self, url: str) -> str:
+        if url in self.ok_urls:
+            return "ok"
+        if url in self.unknown_urls:
+            return "unknown"
+        return "missing"
 
     def list_folder(self, github_repo: str, folder: str) -> List[str]:
         try:

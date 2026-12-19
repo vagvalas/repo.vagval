@@ -140,7 +140,9 @@ class Net:
         except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError) as e:
             raise FeedError("fetch %s failed: %s" % (url, e))
 
-    def url_ok(self, url: str) -> bool:
+    def url_status(self, url: str) -> str:
+        """"ok" (2xx), "missing" (404/410) or "unknown" (anything else: timeout, 5xx,
+        429, connection error). HEAD first; GET of one byte if HEAD is refused."""
         def attempt(method: str, extra: Dict[str, str]) -> Optional[int]:
             h = {"User-Agent": USER_AGENT}
             h.update(extra)
@@ -155,7 +157,11 @@ class Net:
         status = attempt("HEAD", {})
         if status in (403, 405):
             status = attempt("GET", {"Range": "bytes=0-0"})
-        return status is not None and 200 <= status < 300
+        if status is not None and 200 <= status < 300:
+            return "ok"
+        if status in (404, 410):
+            return "missing"
+        return "unknown"
 
     def list_folder(self, github_repo: str, folder: str) -> List[str]:
         url = "https://api.github.com/repos/%s/contents/%s" % (github_repo, urllib.parse.quote(folder.strip("/")))

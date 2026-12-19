@@ -77,3 +77,60 @@ def test_parse_index_accepts_version_characters():
     v = "1:2.0.3+matrix.1~beta_2-rc" + "0" * 38
     assert len(v) == 64
     assert parse_index(index_xml(addon_xml("a.b", v)))["a.b"].version == v
+
+
+class _Resp:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _scripted_net(*outcomes):
+    """A Net whose _open answers in turn: an int status, or an exception to raise."""
+    import urllib.error
+    from hublib.feeds import Net
+
+    class Scripted(Net):
+        def __init__(self):
+            self.calls = []
+            self.todo = list(outcomes)
+
+        def _open(self, req):
+            self.calls.append((req.get_method(), req.get_header("Range")))
+            out = self.todo.pop(0)
+            if isinstance(out, BaseException):
+                raise out
+            if 200 <= out < 300:
+                return _Resp(out)
+            raise urllib.error.HTTPError(req.full_url, out, "status %d" % out, {}, None)
+
+    return Scripted()
+
+
+@pytest.mark.parametrize("outcomes, expected", [
+    ((200,), "ok"),
+    ((404,), "missing"),
+    ((410,), "missing"),
+    ((503,), "unknown"),
+    ((429,), "unknown"),
+    ((500,), "unknown"),
+    ((__import__("socket").timeout("timed out"),), "unknown"),
+    ((__import__("urllib.error").error.URLError(__import__("socket").timeout("t")),), "unknown"),
+    ((ConnectionResetError(54, "reset"),), "unknown"),
+    ((405, 206), "ok"),
+    ((403, 206), "ok"),
+    ((405, 404), "missing"),
+    ((405, 503), "unknown"),
+])
+def test_url_status(outcomes, expected):
+    net = _scripted_net(*outcomes)
+    assert net.url_status("https://dev.example/zips/a/a-1.zip") == expected
+    assert net.todo == []
+    assert net.calls[0] == ("HEAD", None)
+    if len(outcomes) == 2:
+        assert net.calls[1] == ("GET", "bytes=0-0")

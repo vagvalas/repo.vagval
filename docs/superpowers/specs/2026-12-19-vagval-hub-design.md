@@ -115,7 +115,7 @@ Kodi 20, 21 and 22 only. Ranges come from each developer's own dirs, clipped to 
 | Twilight0 (+ libs) | feed (`addons.xml.gz`) | plugin.video.alivegr, plugin.video.ert.gr, plugin.video.skai.gr, plugin.video.star.gr, plugin.video.antenna.gr, plugin.video.alphatv.gr, plugin.video.megatv.com, plugin.video.novasports.gr, plugin.audio.eradio.gr, service.subtitles.subtitles.gr | Link the feed; their source repos lag behind it |
 | smrzips (Gujal00) | feed | (none picked) | owner of script.module.resolveurl |
 | bugatsinho | feed | service.subtitles.greeksubs, plugin.video.cartoonsgr | never their stale repository.twilight0 / magicoGR entries |
-| peno64 | feed (`repo/` + `matrix/`) | service.subtitles.opensubtitles-com-dualsub | pysubs2 comes from their `matrix/` dir |
+| peno64 | feed (`repo/` + `matrix/`) | service.subtitles.opensubtitles_by_opensubtitles_dualsub | OpenSubtitles.org dual subs 5.x, works without a login (owner, 2026-12-19; replaces the .com 2.x variant, which needs a login); pysubs2 comes from their `matrix/` dir if needed |
 | Seriesly (HermesGR) | feed | plugin.video.seriesly | proprietary: linked, never copied |
 | Tikipeter | folder (`Tikipeter/Tikipeter.github.io`, `packages/`) | plugin.video.fen | owner's decision (§2) |
 

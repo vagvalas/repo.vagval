@@ -139,7 +139,7 @@
     },
     {
       "name": "peno64", "kind": "feed",
-      "pick": ["service.subtitles.opensubtitles-com-dualsub"],
+      "pick": ["service.subtitles.opensubtitles_by_opensubtitles_dualsub"],
       "dirs": [
         {"name": "repo",
          "info": "https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/addons.xml",

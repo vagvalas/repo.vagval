@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addons>
+<addon id="script.module.fuzzywuzzy" name="Fuzzywuzzy module" version="0.17.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">Fuzzywuzzy module</summary>
+        <description lang="en">Fuzzywuzzy module</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.fuzzywuzzy</source>
+        <news>[B]1.0.0[/B]
+- Initial version</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.netclient" name="Net client module" version="1.3.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.common.plugin.cache" version="3.0.0" />
+        <import addon="script.module.six" />
+        <import addon="script.module.certifi" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">Net client module</summary>
+        <description lang="en">Net client module</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.netclient</source>
+        <news>[B]1.3.0[/B]
+- Opt-in modern TLS handshake (Net(modern_tls=True)): Chrome150 cipher order, ALPN, no legacy protocols, for hosts that challenge dated ClientHellos; off by default, existing behaviour unchanged
+- ModernSession adapter (modern_session()): requests-style get/post with text, content, status_code and cookie seeding over the modern handshake
+- Response status_code and text properties alongside content
+
+[B]1.2.1[/B]
+- Make the User-Agent cache optional so the module still works when StorageServer is unavailable
+- Fall back to the bundled static User-Agent list when the cache is missing or raises an error
+- Guard User-Agent cache reads and writes against runtime failures
+
+[B]1.2.0[/B]
+- Update SSL context with TLS 1.3 maximum version support
+- Safe gzip decompression error handling and content-encoding check
+- Add response.json property and get_json method
+- Clean up Cloudflare challenge error handling
+
+[B]1.1.2[/B]
+- Add spoofer function to help append headers to result urls
+
+[B]1.1.1[/B]
+- Graceful Cloudflare challenge failure
+
+[B]1.1.0[/B]
+- Add http_PATCH method
+
+[B]1.0.0[/B]
+- Initial version</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.parsers" name="DOM Parsers collection" version="1.0.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">DOM Parsers collection</summary>
+        <description lang="en">DOM Parsers collection</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.parsers</source>
+        <news>[B]1.0.0[/B]
+Initial version</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.resolveurl.pluginsgr" version="0.3.15" name="PluginsGR" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.python.twitch" />
+		<import addon="script.module.websocket" version="1.6.4" />
+		<import addon="script.module.kodi-six" version="0.1.3" />
+	</requires>
+	<extension point="xbmc.python.module" library="resources/plugins" />
+	<extension point="xbmc.service" library="resources/service.py" start="login" />
+	<extension point="xbmc.python.pluginsource" library="default.py">
+		<provides>executable</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<summary lang="en_GB">Main resolvers, useful for converting html/js into playable content from various hosts (mainly Greek ones).</summary>
+		<description lang="en_GB">Main resolvers, useful for converting html/js into playable content from various hosts (mainly Greek ones).</description>
+		<platform>all</platform>
+		<news>Version 0.3.15 (October 23rd, 2026)
+- New gtv2 plugin
+
+Version 0.3.14 (October 21st, 2026)
+- Update ant1 plugins (both cy and gr)
+
+Version 0.3.13 (October 20th, 2026)
+- Update anacon plugin
+
+Version 0.3.12 (October 19th, 2026)
+- Add archivewatch plugin
+
+Version 0.3.10 &amp; 0.3.11 (October 18th, 2026)
+- YouTube plugin: ensure cross-platform path handling strictly via xbmcvfs.translatePath
+- YouTube plugin: fix DASH MPD manifest generation and streamline proxy playback
+- Update ertflix
+
+Version 0.3.9 (October 18th, 2026)
+- Mega plugin: match every video URL shape the site serves (ftv/fltv/ktvshows, megasports and goldenclassics videos, show pages, trailing-slash-less links)
+
+Version 0.3.8 (October 17th, 2026)
+- Update skaigr
+
+Version 0.3.6 &amp; 0.3.7 (October 15th, 2026)
+- Update stargr plugin
+- Update skaigr plugin
+
+Version 0.3.5 (October 12th, 2026)
+- support play-style episode URLs (details/.../play/episodeId) and worker series links with season/episode numbers (/watch/series/id[/season/n]/episode/m)
+
+Version 0.3.4 (October 12th, 2026)
+ - Added novasports plugin (Kwik, Glomex, FirstView/Connatix and YouTube clips)
+- Restored ert plugin, reworked for the OpenTV/Nagra backend (ertflix.gr and worker links)
+- Fixed megatv live and vindral resolvers for the new load balancer response shape
+
+Version 0.3.0 (October 11th, 2026) - Version 0.3.3 (October 12th, 2026)
+- Improved youtube plugin by adding visionos client
+- Added plugin toggles to set their enabled state
+- Added translations for necessary text labels
+- Added instagram plugin (requires cookies)</news>
+		<assets>
+            <icon>icon.png</icon>
+        </assets>
+	</extension>
+</addon>
+<addon id="script.module.scrapetube" name="Scrapetube" version="2.8.6" provider-name="dermasmid, Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.requests" version="2.19.1" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">Scrapetube</summary>
+        <description lang="en">This module will help you scrape YouTube without the official YouTube API and without selenium.</description>
+        <platform>all</platform>
+        <license>MIT License</license>
+        <source>https://github.com/Twilight0/script.module.scrapetube</source>
+        <news>[B]2.8.6[/B]
+- get_channel: unknown or renamed content_type yields nothing (folder) instead of KeyError
+- Test suite in the upstream repo: parsing fixtures, live channels/search/playlists, cookies-gated WL/history checks
+
+[B]2.8.5[/B]
+- Tolerate channel URLs already carrying a tab path (/videos, /shorts, /streams) instead of appending it twice
+- Retry first-page fetch with backoff (fresh session, SOCS opt-out cookie) when YouTube intermittently answers with the consent wall
+
+[B]2.8.4[/B]
+- Channel playlists tab: parse lockupViewModel playlist nodes for the gridPlaylistRenderer selector (same as search)
+
+[B]2.8.3[/B]
+- New get_video_details(id, cookies): full videoDetails record (title, description, keywords, length, views, author, thumbnails, live/private flags) with one retry on throttled stub pages; wrapper.video_details() helper
+
+[B]2.8.2[/B]
+- Fix 'type str is not subscriptable' TypeError on minimal environments / Kodi Python by importing Literal from standard typing first and providing a safe subscriptable fallback when missing
+
+[B]2.8.1[/B]
+- Fix playlist search (results_type='playlist'): parse current lockupViewModel playlist nodes (contentType LOCKUP_CONTENT_TYPE_PLAYLIST, id in contentId) with title/thumbnail/channel enrichment; get_videos_items yields them for the playlistRenderer selector
+
+[B]2.8.0[/B]
+- Sync core with merged upstream (peoyli + ahai72160 fixes for YouTube layout changes)
+- Wrapper hardened for new lockupViewModel/shorts shapes (tolerant title/thumbnail/duration)
+- Fixed get_channel positional-arg and list_playlists get_videos arity bugs
+- duration_converter handles H:MM:SS, live and missing durations
+- Optional login cookies on all core calls and wrapper list_* helpers, for own/private videos
+- Authenticated youtubei continuations via SAPISIDHASH headers
+- Parse logged-in page layout (yt-initial-data script tag)
+
+[B]2.6.0[/B]
+- Updated to last upstream version (2.6.0)
+
+[B]2.5.1[/B]
+- Bump to 2.5.1 version including all commits adapted for older Kodi versions
+
+[B]2.3.1.X[/B]
+- Some fixes brought from upstream
+- Removed is_py3 as it was not used
+
+[B]2.2.2.X[/B]
+Copied from upstream (version 2.2.2): https://github.com/dermasmid/scrapetube
+Changes made:
+1) Backported to work on Python 2.7
+2) Added list formation module to help get videos in a more simple way for Kodi development
+3) Updated user agent string to Firefox/Windows (version 101)
+</news>
+        <assets>
+            <icon>icon.png</icon>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.tulip" name="Tulip Library collection" version="4.2.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.netclient" version="1.2.0" />
+        <import addon="script.module.m3u8" version="6.1.0" optional="true" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">Tulip library collection with helper functions for Kodi</summary>
+        <description lang="en">Tulip library collection with helper functions for Kodi</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.tulip</source>
+        <news>[B]4.2.0[/B]
+- New Listing class in directory module (incremental listing: add + finish via addDirectoryItems, with meta normalization, int-label i18n, properties dict, isPlayable handling, artwork/context-menu/query support)
+- Directory builder: meta dict normalization (poster3&gt;poster2&gt;poster, fanart2&gt;fanart, drop '0' values), properties dict support, isPlayable honoring, info-tag block extracted into shared _set_info helper
+- Kodi module: sysaddon/syshandle imports, open_settings (settings dialog with optional row focus), window_id, set_view_mode
+
+[B]4.1.X[/B]
+- Code modernization, clean up and rework of some parts
+- Add transliteration function
+- Allow multiple inputstream_properties
+- Improve/fix getter module
+
+[B]4.0.X[/B]
+- New stripped and reworked version from a lot of unnecessary stuff, python 3 only
+- Add ability to set licence for streams
+- Directory builder can now add all items at once (performance gain)
+- Removed progress dialog capability for builder (wasn't particularly effective or useful anyway)
+- Allow genre to be a list
+
+[B]3.1.X[/B]
+- Update user agent strings
+- Added a few more utilities
+- Add offscreen boolean parameter for ListItem
+- Bug fixes
+
+[B]3.0.X[/B]
+- Utilize certifi for net module
+- Add ability to save locally unencrypted m3u8 ts video content
+- Update user agent strings
+- Change the way kodi version is obtained
+- Add limit and username/password auth to net module
+- Convert url bytes object to string (python 3 only)</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.unicache" name="Unicache module" version="1.0.2" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">Unicache module</summary>
+        <description lang="en">Unicache module provides a simple framework to cache function or other statement outputs</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.unicache</source>
+        <news>[B]1.0.2[/B]
+- Close the cache database connection after use so it is no longer left open
+- Hash non-string cache key arguments safely instead of failing
+- Handle missing or empty cache entries without errors
+- Minor clean up of the cache database helper
+
+[B]1.0.1[/B]
+- First public release
+
+[B]1.0.0[/B]
+- Initial (unreleased) version</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="script.module.urldispatcher" name="URL dispatcher" version="1.1.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+    </requires>
+    <extension point="xbmc.python.module" library="resources/lib" />
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en">URL dispatcher</summary>
+        <description lang="en">URL dispatcher, useful for url routing</description>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/script.module.urldispatcher</source>
+        <news>[B]1.0.0[/B]
+Initial version</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+</addons>

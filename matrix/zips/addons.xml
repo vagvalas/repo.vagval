@@ -103,22 +103,23 @@
 			Rework for Seren 2.0
 		</news>
 	</extension>
-</addon><addon id="plugin.program.vagval" version="2.0.0" name="VAGVAL Wizard" provider-name="vagvalas">
-  <requires>
-    <import addon="xbmc.python" version="3.0.1" />
-    <import addon="script.module.certifi" version="2023.5.7" />
-  </requires>
-  <extension point="xbmc.python.pluginsource" library="default.py"><provides>executable</provides></extension>
-  <extension point="xbmc.service" library="service.py" />
-  <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">Install VAGVAL builds on Kodi 20 and 21</summary>
-    <description lang="en_GB">Lists the builds for your Kodi version and installs them safely on Windows, macOS, Apple TV, Linux and Android. Keeps your logins, makes a backup first, and sets up each device's own binary add-ons.</description>
-    <platform>all</platform>
-    <license>GPL-3.0-only</license>
-    <source>https://github.com/vagvalas/repo.vagval</source>
-    <news>v2.0.0: rewritten wizard — cross-platform builds, safe install, backups</news>
-    <assets><icon>icon.png</icon><fanart>fanart.png</fanart></assets>
-  </extension>
+</addon><addon id="plugin.program.vagval" version="1.6.1" name="VAGVAL's wizard" provider-name="vagvalas">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="default.py">
+        <provides>executable</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <summary>VagVal wizard</summary>
+        <description>No builds are offered right now. A new VagVal wizard is coming soon.</description>
+        <assets>
+        <icon>icon.png</icon>
+        <fanart>fanart.png</fanart>
+        </assets>
+        <platform>all</platform>
+        <language>en</language>
+    </extension>
 </addon><addon id="plugin.video.fenlight" name="Fen Light" provider-name="Tikipeter" version="2.0.07">
     <requires>
         <import addon="xbmc.python" version="3.0.0" />

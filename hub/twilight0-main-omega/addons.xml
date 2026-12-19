@@ -1,0 +1,573 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addons>
+<addon id="plugin.audio.eradio.gr" version="4.0.0" name="E-Radio" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.tulip" version="4.1.2" />
+        <import addon="script.module.urldispatcher" version="1.1.0" />
+        <import addon="script.module.netclient" version="1.1.2" />
+        <import addon="script.module.unicache" version="1.0.0" />
+        <import addon="script.module.fuzzywuzzy" version="0.17.0" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="addon.py">
+        <provides>audio</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <platform>all</platform>
+        <reuselanguageinvoker>true</reuselanguageinvoker>
+        <summary lang="en">E-Radio addon for Kodi</summary>
+        <description lang="en">Tune-in to greek radios and listen live</description>
+        <description lang="el">Με το E-Radio ακούτε όλα τα ελληνικά ραδιόφωνα</description>
+        <disclaimer lang="en">This addon is not published nor endorsed by e-radio.gr</disclaimer>
+        <disclaimer lang="el">Το πρόσθετο αυτό δεν έχει δημοσιευθεί, ούτε εγκριθεί από το e-radio.gr</disclaimer>
+        <language>en el</language>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/plugin.audio.eradio.gr</source>
+        <website>http://www.e-radio.gr/</website>
+        <news>[B]4.0.0[/B]
+- Port to modern stack: tulip 4.x, urldispatcher, netclient, unicache, fuzzywuzzy
+- Fix playback: respect liveProtocol (https) when resolving streams
+- Migrate endpoints and artwork to https
+- Disable developer's picks (dead feed, was breaking listings and search)
+- Fix search duplicate-title mismatches, harden JSON parsing
+- Fix Greek labels stripped by wrong response decoding (utf-8 enforced)
+- Versioned function cache so updates never serve stale listings
+- Skip stations with blank titles instead of showing "Unknown"
+
+[B]3.0.X[/B]
+- Rework of main module and replace routing method with urldispatcher
+- Enhance search function with fuzzywuzzy
+- Caching tweaks
+- Various bug fixes
+
+[B]2.1.0[/B]
+- Change cache method
+
+[B]2.0.0[/B]
+- Version made to be compatible with Kodi Matrix (&amp; Python 3.X)
+- Improved performance by enabling reuse language invoker
+- Various minor tweaks
+
+[B]1.3.1[/B]
+- Refined radio list function to avoid creating duplicates
+
+[B]1.3.0[/B]
+- Removed screenshots
+- Developer's picks are now inserted to "All stations" menu item as well
+- Stations will now be sorted according to title by default
+- Added search functionality
+- Cosmetics</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+            
+            
+            
+        </assets>
+    </extension>
+</addon>
+<addon id="plugin.video.alivegr" name="AliveGR" version="3.0.0~beta8" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.1" />
+        <import addon="resource.images.alivegr.artwork" version="3.0.6" />
+
+        <import addon="script.module.resolveurl" version="5.1.210" />
+        <import addon="script.module.resolveurl.pluginsgr" version="0.3.13" />
+
+        <import addon="script.module.scrapetube" version="2.8.5" />
+        <import addon="script.module.netclient" version="1.2.0" />
+        <import addon="script.module.unicache" version="1.0.0" />
+        <import addon="script.module.parsers" version="1.0.0" />
+        <import addon="script.module.tulip" version="4.2.0" />
+        <import addon="script.module.fuzzywuzzy" version="0.17.0" />
+        <import addon="script.module.websocket" version="1.6.4" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="router.py">
+        <provides>video audio image executable</provides>
+    </extension>
+    <extension point="xbmc.service" library="resources/lib/modules/service.py" start="login" />
+    <extension point="xbmc.addon.metadata">
+        <platform>all</platform>
+        <reuselanguageinvoker>true</reuselanguageinvoker>
+        <summary lang="en">AliveGR addon</summary>
+        <description lang="en_GB">AliveGR is an addon allowing streaming content available mostly in Greek language.</description>
+        <disclaimer lang="en_GB">AliveGR's author does not host, stream or distribute any of the content displayed inside this software and cannot be held responsible for the quality or availability of the listed streams.
+On demand content is scraped from various websites and is freely available on the internet on public domains. This software acts only as a search engine.
+Kindly note that AliveGR is not an official part of the media player you are running, and therefore not to be mentioned within official support channels, this addon has nothing to do with the media player itself, nor it’s intended use, it is simply a third party plugin which has been added to your system and it is provided "as is" with no warranty.</disclaimer>
+        <summary lang="el_GR">Πρόσθετο AliveGR</summary>
+        <description lang="el_GR">Το πρόσθετο AliveGR επιτρέπει τη θέαση ροών με περιεχόμενο κυρίως εις την Ελληνική γλώσσα.</description>
+        <disclaimer lang="el_GR">Ο δημιουργός του AliveGR δε φιλοξενεί ή παρέχει οποιοδήποτε από τα απεικονιζόμενα πολυμέσα και περιεχόμένο εντός του μενού του και δεν μπορεί να θεωρηθεί υπεύθυνος για την ποιότητα ή την διαθεσιμότητα των ροών.
+Το περιεχόμενο αναπαραγωγής κατά βούληση φιλτράρεται από διάφορες ιστοσελίδες ελεύθερα διαθέσιμες στο διαδίκτυο σε δημόσιους ιστότοπους. Το παρόν λογισμικό ενεργεί μόνο ως μηχανή αναζήτησης.
+Παρακαλώ προσέξτε ότι το AliveGR δεν είναι επίσημο κομμάτι του αναπαραγωγέα πολυμέσων Kodi ή της καθορισμένης χρήσης του, είναι απλά μία μικροεφαρμογή που προστέθηκε στο σύστημά σας και που παρέχεται "όπως είναι" χωρίς καμία εγγύηση καλής λειτουργίας.</disclaimer>
+        <language>en el</language>
+        <license>GPL-3.0-only</license>
+        <forum>https://github.com/Twilight0/plugin.video.alivegr/discussions</forum>
+        <source>https://github.com/Twilight0/plugin.video.alivegr</source>
+        <website>https://alivegr.app/</website>
+        <news>+ [COLOR green]3.0.0 beta and alpha series[/COLOR] [I]10-03-2026 - 11-10-2026[/I]
+- PVR IPTV Simple Client bridge: automated setup with multi-instance support and custom M3U playlist generation
+- Greek XMLTV EPG integration and channel mapping (https://ext.greektv.app/epg/epg.xml.gz)
+- Live TV channel zapping: channel lineup is loaded into video playlist for instant next/previous channel switching
+- Synchronize M3U playlist and PVR manager automatically whenever user selects a stream preference in Live TV
+- Remove intrusive player repeat commands and add manual Kodi player repeat mode toggle in Developer settings
+- Add missing project links (Official Website, Ko-fi, Patreon) with dedicated iconography to Info section
+- Update live TV section with new channels, fewer groups, and new remote source
+- Support per-stream schema for live TV with individual DRM key and HTTP header pairs
+- Add "Choose Stream" context menu with persistent stream preference saving and silent fallback
+- Fix inputstream.adaptive DRM decryption license unpacking
+- Fix Greek-Movies host parsing TypeError on grouped episode links
+- Removed dependency for logos resource addon, logos are now pulled from a network source and cached locally
+- Major refactoring, remove/prune legacy and compatibility code
+- New artwork and icon theme (gemini)
+- M3U8 module dependency removed and stream choice is now always adaptive (inputstream adaptive decides accordingly)
+- Groups and indexing methods can now be changed from either a context menu or from a dedicated button on top
+- Added the option to autostart the addon on Kodi launch (defaults to off)
+- Updated Privacy Policy and DMCA texts
+- Genres are now translated
+- Removed localhost HTTP proxy functionality and moved it to PluginsGR
+- Add more stream sources and refactor indexers to mix lists (temporarily removed, will add again with newer framework)
+- Added test suite
+- Refactored file operating modules for settings-related files to use storage.py module
+- Refactor how internal API calls are made, removing legacy base64 obfuscation techniques</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+            <screenshot>resources/media/main_menu.jpg</screenshot>
+            <screenshot>resources/media/live_streams.jpg</screenshot>
+            <screenshot>resources/media/networks.jpg</screenshot>
+            <screenshot>resources/media/movies.jpg</screenshot>
+            <screenshot>resources/media/tv_series.jpg</screenshot>
+            <screenshot>resources/media/kids_movies.jpg</screenshot>
+            <screenshot>resources/media/search.jpg</screenshot>
+            <screenshot>resources/media/newspapers_frontpages.jpg</screenshot>
+            <screenshot>resources/media/music.jpg</screenshot>
+        </assets>
+    </extension>
+</addon>
+<addon id="plugin.video.alphatv.gr" version="3.0.1" name="ALPHA Player" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+		<import addon="script.module.tulip" version="4.1.5" />
+		<import addon="script.module.urldispatcher" version="1.1.0" />
+		<import addon="script.module.netclient" version="1.2.0" />
+		<import addon="script.module.unicache" version="1.0.1" />
+		<import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.resolveurl.pluginsgr" version="0.3.2" />
+		<import addon="script.module.scrapetube" version="2.8.4" />
+		<import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+	</requires>
+	<extension point="xbmc.python.pluginsource" library="router.py">
+		<provides>video</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<platform>all</platform>
+		<reuselanguageinvoker>true</reuselanguageinvoker>
+		<summary lang="en_GB">ALPHA Player addon for Kodi</summary>
+		<summary lang="el_GR">Πρόσθετο ALPHA Player για το Kodi</summary>
+		<description lang="en_GB">ALPHA live and on-demand broadcasts, Greece and Cyprus</description>
+		<description lang="el_GR">Ζωντανές και on demand υπηρεσίες του ALPHA, Ελλάδα και Κύπρος</description>
+		<disclaimer lang="en_GB">This addon offers content available in Greece and Cyprus and is not published nor endorsed by alphatv.gr or alphacyprus.com.cy</disclaimer>
+		<disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και την Κύπρο και δεν έχει δημοσιευθεί ούτε εγκριθεί από το alphatv.gr ή το alphacyprus.com.cy</disclaimer>
+		<license>GPL-3.0-only</license>
+		<source>https://github.com/Twilight0/plugin.video.alphatv.gr</source>
+		<website>http://www.alphatv.gr/</website>
+		<size>380000</size>
+		<news>[B]3.0.1[/B]
+- Fix country selector
+
+[B]3.0.0[/B]
+- Complete rework for the new WordPress based alphatv.gr, whose Isobar ajax endpoints no longer exist and whose REST API is disabled
+- Live, shows, series, news bulletins and article archives rebuilt on the new theme
+- Complete show/series catalogue from the sitemaps, with season browsing for series
+- Cyprus indexer rebuilt on the plain Drupal pages
+- Stream resolution delegated to ResolveURL / the PluginsGR AlphaGR resolver
+- Added Movies section for Greece and Cyprus with concurrent deep scraping of metadata (cast, director, writer, duration, year, tagline, rating)
+- Added movie trailer search via scrapetube with select dialog and native YouTube resolution through ResolveURL
+- Non-blocking page indicator overlay with configurable screen position and margins
+- Separate bookmarks databases per region (Greece and Cyprus)
+- 6-hour function caching for movie catalog listings
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache
+
+[B]2.4.0[/B]
+- Revert of cache change back to traditional get
+- Bug fixes accross the board
+- Utilize youtube addon for resolving some videos
+
+[B]2.3.2[/B]
+- Bug fix</news>
+		<assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
+		<language>en el</language>
+	</extension>
+</addon>
+<addon id="plugin.video.antenna.gr" version="4.0.0" name="ANT1 Player" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+		<import addon="script.module.tulip" version="4.1.5" />
+		<import addon="script.module.urldispatcher" version="1.1.0" />
+		<import addon="script.module.netclient" version="1.2.0" />
+		<import addon="script.module.unicache" version="1.0.1" />
+		<import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.resolveurl.pluginsgr" version="0.3.2" />
+		<import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+	</requires>
+	<extension point="xbmc.python.pluginsource" library="router.py">
+		<provides>video</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<platform>all</platform>
+		<reuselanguageinvoker>true</reuselanguageinvoker>
+		<summary lang="en_GB">ANT1 Player addon for Kodi</summary>
+		<summary lang="el_GR">Πρόσθετο ANT1 Player για το Kodi</summary>
+		<description lang="en_GB">ANT1 live and on-demand broadcasts, Greece and Cyprus</description>
+		<description lang="el_GR">Ζωντανές και on demand υπηρεσίες του ANT1, Ελλάδα και Κύπρος</description>
+		<disclaimer lang="en_GB">This addon offers content available in Greece and Cyprus and is not published nor endorsed by antenna.gr or ant1live.com</disclaimer>
+		<disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και την Κύπρο και δεν έχει δημοσιευθεί ούτε εγκριθεί από το antenna.gr ή το ant1live.com</disclaimer>
+		<license>GPL-3.0-only</license>
+		<source>https://github.com/Twilight0/plugin.video.antenna.gr</source>
+		<website>http://www.antenna.gr/</website>
+		<size>380000</size>
+		<news>[B]4.0.0[/B]
+- Complete rework for the current antenna.gr: four live channels with program titles, full shows index with categories, per-show video archives, news and lifestyle sections with server-side paging, sports highlights, Web TV latest and the soundis radio stations
+- Added the Cyprus region (ant1live.com) with its own live channel, news, entertainment, podcast, series and movie sections, mirroring the Alpha Player GR/CY split; region switching via a dedicated selector line or the context menu
+- Stream resolution delegated to ResolveURL / the PluginsGR Ant1GR and Ant1CY resolvers
+- Gated ANT1+ items surface an info dialog instead of a failed playback
+- Full detail metadata for Cyprus movies and episodes: cover fanart, posters, plot, director, cast, year and genre
+- Per-section artwork in the addon style (white on black) plus the original icon set
+- Fixed empty show categories with a fallback to the filtered full index
+- Dropped the plugin.video.youtube dependency, its embedded API key and the YouTube context menu
+- Removed the games section (browser games, unplayable in Kodi)
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache
+
+[B]3.0.1[/B]
+- Fix tubed_API key
+
+[B]3.0.0[/B]
+- Rework on the libraries</news>
+		<assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
+		<language>en el</language>
+	</extension>
+</addon>
+<addon id="plugin.video.ert.gr" version="5.0.0" name="ERTflix" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.tulip" version="4.1.5" />
+        <import addon="script.module.urldispatcher" version="1.1.0" />
+        <import addon="script.module.netclient" version="1.2.0" />
+        <import addon="script.module.unicache" version="1.0.1" />
+        <import addon="script.module.inputstreamhelper" version="0.5.0" />
+        <import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="router.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <platform>all</platform>
+        <reuselanguageinvoker>true</reuselanguageinvoker>
+        <language>en el</language>
+        <summary lang="en_GB">ERTflix addon for Kodi</summary>
+        <summary lang="el_GR">Πρόσθετο ERTflix για το Kodi</summary>
+        <description lang="en_GB">ERT live and on-demand broadcasts (OpenTV backend)</description>
+        <description lang="el_GR">Ζωντανές και on demand υπηρεσίες της ΕΡΤ (OpenTV backend)</description>
+        <disclaimer lang="en_GB">This addon offers content available in Greece and is not published nor endorsed by ert.gr</disclaimer>
+        <disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και δεν έχει δημοσιευθεί ούτε εγκριθεί από το ert.gr</disclaimer>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/plugin.video.ert.gr</source>
+        <website>https://www.ertflix.gr/</website>
+        <news>[B]5.0.0[/B]
+- Reworked addon for OpenTV/Nagra backend (Samsung Tizen portal API)
+- Anonymous auth, new catalog (hierarchy/rails), live TV via btv/services
+- VOD series/seasons/episodes resolvers with signed playback URLs + Widevine
+- Reworked search
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache
+- Removed YouTube bridge and legacy ert.gr scrapers</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+<addon id="plugin.video.megatv.com" version="1.0.0" name="MEGA Player" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+		<import addon="script.module.tulip" version="4.1.5" />
+		<import addon="script.module.urldispatcher" version="1.1.0" />
+		<import addon="script.module.netclient" version="1.2.0" />
+		<import addon="script.module.unicache" version="1.0.1" />
+		<import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.resolveurl.pluginsgr" version="0.3.2" />
+		<import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+	</requires>
+	<extension point="xbmc.python.pluginsource" library="router.py">
+		<provides>video</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<platform>all</platform>
+		<reuselanguageinvoker>true</reuselanguageinvoker>
+		<summary lang="en_GB">MEGA Player addon for Kodi</summary>
+		<summary lang="el_GR">Πρόσθετο MEGA Player για το Kodi</summary>
+		<description lang="en_GB">MEGA live and on-demand broadcasts</description>
+		<description lang="el_GR">Ζωντανές και on demand υπηρεσίες του MEGA</description>
+		<disclaimer lang="en_GB">This addon offers content available in Greece and is not published nor endorsed by megatv.com</disclaimer>
+		<disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και δεν έχει δημοσιευθεί ούτε εγκριθεί από το megatv.com</disclaimer>
+		<license>GPL-3.0-only</license>
+		<source>https://github.com/Twilight0/plugin.video.megatv.com</source>
+		<website>https://www.megatv.com/</website>
+		<size>380000</size>
+		<news>[B]1.0.0[/B]
+- Initial version
+- Live (Vindral, resolved via ResolveURL / PluginsGR MegaTV resolver), TV shows by section, latest videos, Mega Kids, news and programme guide
+- Collections: Mega Classics and Archive tags, Season 2025-2026, Comedy/Drama playlists, Golden Classics videos and MegaNews hub
+- Episode listings cover every video flavor (ftv/fltv/ktvshows, megasports, goldenclassics) and walk the site's episode pagination for long shows, with concurrent page enrichment for faster loading
+- Search through the site's WordPress REST API (shows and episodes)
+- Shows with no published episodes (e.g. older classics like "Το Νησί") fall back to the show trailer
+- Video listings quote the parent show ("Show - Episode"), so date-titled entries are identifiable
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache</news>
+		<assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
+		<language>en el</language>
+	</extension>
+</addon>
+<addon id="plugin.video.novasports.gr" version="3.0.0" name="Novasports.gr" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0" />
+        <import addon="script.module.tulip" version="4.1.5" />
+        <import addon="script.module.urldispatcher" version="1.1.0" />
+        <import addon="script.module.netclient" version="1.2.0" />
+        <import addon="script.module.unicache" version="1.0.1" />
+        <import addon="script.module.scrapetube" version="2.8.4" />
+        <import addon="script.module.resolveurl" version="5.1.210" />
+        <import addon="script.module.resolveurl.pluginsgr" version="0.3.4" />
+        <import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="router.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <platform>all</platform>
+        <reuselanguageinvoker>true</reuselanguageinvoker>
+        <summary lang="en_GB">Novasports.gr addon for Kodi</summary>
+        <summary lang="el_GR">Πρόσθετο Novasports.gr για το Kodi</summary>
+        <description lang="en_GB">On-demand Videos and TV Shows from novasports.gr</description>
+        <description lang="el_GR">Βίντεο on demand και εκπομπές από το novasports.gr</description>
+        <disclaimer lang="en_GB">This addon offers content available in Greece and is not published nor endorsed by novasports.gr</disclaimer>
+        <disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και δεν έχει δημοσιευθεί ούτε εγκριθεί από το novasports.gr</disclaimer>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/Twilight0/plugin.video.novasports.gr</source>
+        <website>http://www.novasports.gr/</website>
+        <size>460800</size>
+        <news>[B]3.0.0[/B]
+- Complete rework for the new WordPress based novasports.gr
+- All four video providers are resolved (Kwik, Glomex, Connatix/FirstView, YouTube)
+- External subtitles for Kwik, Glomex and Connatix clips
+- Browse by sport, competition, team and show
+- Matchcenter with date navigation, jumping to the competition's videos
+- Search, paginated listings and per page setting
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache
+- Live section rebuilt on the NovaSports YouTube channel (scrapetube), since the site no longer offers live streams
+- Scheduled broadcasts notify when they start instead of failing to play
+
+[B]2.2.0[/B]
+- Change cache method
+- Tweak label indexes</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+        <language>en el</language>
+    </extension>
+</addon>
+<addon id="plugin.video.skai.gr" version="4.0.0" name="SKAI Player" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+		<import addon="script.module.tulip" version="4.1.5" />
+		<import addon="script.module.urldispatcher" version="1.1.0" />
+		<import addon="script.module.netclient" version="1.2.0" />
+		<import addon="script.module.unicache" version="1.0.1" />
+		<import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.resolveurl.pluginsgr" version="0.3.5" />
+		<import addon="script.module.scrapetube" version="2.8.4" />
+		<import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+	</requires>
+	<extension point="xbmc.python.pluginsource" library="router.py">
+		<provides>video</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<platform>all</platform>
+		<reuselanguageinvoker>true</reuselanguageinvoker>
+		<summary lang="en_GB">SKAI Player addon for Kodi</summary>
+		<summary lang="el_GR">Πρόσθετο SKAI Player για το Kodi</summary>
+		<description lang="en_GB">SKAI live and on-demand broadcasts</description>
+		<description lang="el_GR">Ζωντανές και on demand υπηρεσίες του ΣΚΑΪ</description>
+		<disclaimer lang="en_GB">This addon offers content available in Greece and is not published nor endorsed by skai.gr</disclaimer>
+		<disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και δεν έχει δημοσιευθεί ούτε εγκριθεί από το skai.gr</disclaimer>
+		<license>GPL-3.0-only</license>
+		<source>https://github.com/Twilight0/plugin.video.skai.gr</source>
+		<website>https://www.skai.gr/tv/</website>
+		<size>380000</size>
+		<news>[B]4.0.0[/B]
+- Complete rework for the current skai.gr, whose skaitv.gr pages and old video section no longer exist
+- Live TV and live radio, TV shows, trending, cinema trailers and radio podcasts rebuilt on the new layouts
+- Programme guide (/tv/programma/) as a custom WindowXML dialog with day strip, schedule rows and LIVE badge
+- Cinema trailers with per-film metadata, like the Alpha add-on's movie listings
+- Stream resolution delegated to ResolveURL / the PluginsGR SkaiResolver (live m3u8, episode/trailer media files, YouTube embeds via YouTubeGR)
+- Non-blocking page indicator overlay with configurable screen position and margins
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache</news>
+		<assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
+		<language>en el</language>
+	</extension>
+</addon>
+<addon id="plugin.video.star.gr" version="3.0.0" name="STAR Player" provider-name="Twilight0">
+	<requires>
+		<import addon="xbmc.python" version="3.0.0" />
+		<import addon="script.module.tulip" version="4.1.5" />
+		<import addon="script.module.urldispatcher" version="1.1.0" />
+		<import addon="script.module.netclient" version="1.2.0" />
+		<import addon="script.module.unicache" version="1.0.1" />
+		<import addon="script.module.resolveurl" version="5.1.210" />
+		<import addon="script.module.resolveurl.pluginsgr" version="0.3.5" />
+		<import addon="inputstream.adaptive" version="21.0.0" optional="true" />
+	</requires>
+	<extension point="xbmc.python.pluginsource" library="router.py">
+		<provides>video</provides>
+	</extension>
+	<extension point="xbmc.addon.metadata">
+		<platform>all</platform>
+		<reuselanguageinvoker>true</reuselanguageinvoker>
+		<summary lang="en_GB">STAR Player addon for Kodi</summary>
+		<summary lang="el_GR">Πρόσθετο STAR Player για το Kodi</summary>
+		<description lang="en_GB">STAR live and on-demand broadcasts</description>
+		<description lang="el_GR">Ζωντανές και on demand υπηρεσίες του STAR</description>
+		<disclaimer lang="en_GB">This addon offers content available in Greece and is not published nor endorsed by star.gr</disclaimer>
+		<disclaimer lang="el_GR">Το πρόσθετο αυτό προσφέρει περιεχόμενο διαθέσιμο στην Ελλάδα και δεν έχει δημοσιευθεί ούτε εγκριθεί από το star.gr</disclaimer>
+		<license>GPL-3.0-only</license>
+		<source>https://github.com/Twilight0/plugin.video.star.gr</source>
+		<website>https://www.star.gr/</website>
+		<size>380000</size>
+		<news>[B]3.0.0[/B]
+- Complete rework for the rebuilt star.gr, whose starx.gr pages, ajax endpoints and old video section no longer exist
+- Live, TV shows, video hubs, news and StarX rebuilt on the new layouts
+- Full 37k video catalogue from the video sitemaps, newest first with page navigation
+- Programme guide (/tv/programma/) as a custom WindowXML dialog with day strip, schedule rows and now-airing badge
+- Stream resolution delegated to ResolveURL / the PluginsGR StarGR resolver (live m3u8, kwik m3u8, episode contentUrl, YouTube embeds via YouTubeGR)
+- Non-blocking page indicator overlay with configurable screen position and margins
+- Modernized stack: tulip 4.x, urldispatcher, netclient, unicache</news>
+		<assets>
+			<icon>icon.png</icon>
+			<fanart>fanart.jpg</fanart>
+		</assets>
+		<language>en el</language>
+	</extension>
+</addon>
+<addon id="resource.images.alivegr.artwork" name="AliveGR Artwork" version="3.0.8" provider-name="Twilight0">
+	<extension point="kodi.resource.images" compile="false" type="AliveGR" />
+	<requires>
+		<import addon="kodi.resource" version="1.0.0" />
+	</requires>
+	<extension point="xbmc.addon.metadata">
+		<summary lang="en">AliveGR's main artwork</summary>
+		<description lang="en">Artwork is distributed separately to allow easier maintenance and consume less bandwidth</description>
+		<platform>all</platform>
+	</extension>
+</addon>
+<addon id="service.subtitles.subtitles.gr" name="Subtitles.gr" version="4.3.0" provider-name="Twilight0">
+    <requires>
+        <import addon="xbmc.python" version="3.0.1" />
+        <import addon="script.module.tulip" version="4.1.6" />
+        <import addon="script.module.parsers" version="1.0.0" />
+        <import addon="script.module.unicache" version="1.0.2" />
+        <import addon="script.module.netclient" version="1.3.0" />
+        <import addon="script.module.fuzzywuzzy" version="0.17.0" />
+        <import addon="script.module.curlcffi" version="0.16.4" optional="true" />
+    </requires>
+    <extension point="xbmc.subtitle.module" library="service.py">
+    </extension>
+    <extension point="xbmc.python.script" library="default.py">
+        <provides>executable</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <reuselanguageinvoker>false</reuselanguageinvoker>
+        <summary lang="en_GB">Subtitle service addon "subtitles.gr"</summary>
+        <summary lang="el_GR">Υπηρεσιακό πρόσθετο υποτίτλων "subtitles.gr"</summary>
+        <description lang="en_GB">Search and download subtitles from various sites</description>
+        <description lang="el_GR">Εύρεση και λήψη υποτίτλων από διαφόρους ιστοτόπους</description>
+        <disclaimer lang="en_GB">This service is only for Greek subtitles. It is not published nor endorsed by any of the sites supported.</disclaimer>
+        <disclaimer lang="el_GR">Υπηρεσία μόνο ελληνικών υποτίτλων. Δεν έχει δημοσιευθεί, ούτε εγκριθεί από οποιοδήποτε υποστηριζόμενο ιστότοπο.</disclaimer>
+        <license>GPL-3.0-only</license>
+        <website>http://www.subtitles.gr/</website>
+        <source>https://github.com/Twilight0/service.subtitles.subtitles.gr/</source>
+        <platform>all</platform>
+        <news>[B]4.3.0[/B]
+- Transport without native modules: when curl_cffi cannot load (Android addon dirs sit on a noexec mount and can never dlopen), requests go through netclient 1.3.0's modernized stdlib handshake (Chrome150 cipher order, ALPN, no legacy protocols) with the non-JS User-Agent; curl_cffi stays first choice wherever it loads. Proven on Kodi 22 (Python 3.14 + OpenSSL 3.x), where the modern handshake passes bot checks with no impersonation at all
+- Provider toggles no longer gated on the curl_cffi addon: Subs4Series, SubDL, Addic7ed and Translate stay user-controlled, with a group note on what each setup needs
+- New action adds Greek to Kodi's own subtitle language list, keeping existing entries
+- New opt-in Load local subtitle entry above results when kept subtitles exist, opening Kodi's file picker for any .srt/.sub/.ssa/.ass
+- Kodi Nexus minimum (xbmc.python 3.0.1); module floors rolled forward (tulip 4.1.6, unicache 1.0.2, netclient 1.3.0)
+- SubZTV quotes scraped hrefs centrally, fixing the ascii-codec crash on non-ASCII episode URLs
+- Blocked Subs4Series searches log the Cloudflare Ray ID and egress IP and dump the challenge body to special://temp for inspection
+
+[B]4.2.0[/B]
+- Subs4Series captcha-gated downloads complete through a browser hand-off: QR dialog, tick in your browser, subtitle lands in Kodi
+- Served page in Kodi's language, with a one-install Violentmonkey userscript; bookmarklet stays as fallback
+- Listener port fixed at 50190; separate download-timeout setting removed
+
+[B]4.1.1[/B]
+- English results alongside Greek with per-provider tags and flags
+- YIFI English, Addic7ed toggle, Greek-first ranking, translated files keep listing names
+- Failed downloads notify instead of failing silently
+- One-click Subs4Series cookie import through a local bookmarklet page
+
+[B]4.1.0[/B]
+- Machine-translation fallback (opt-in, off by default): when no Greek subtitles are found, English listings are fetched and translated to Greek at download time via Google translate, marked [TR]
+- Translation runs in ~20-cue batches with cancellable progress, keeps original timing, asserts cue alignment, always saves the result as UTF-8; needs curl_cffi like the other bot-walled sources
+- New Addic7ed provider (series, English) as translation source: no login, anonymous direct downloads
+- SubDL, TVsubtitles and Moviesubtitles can now list English subtitles alongside Greek (distinct result tags)
+- Local saved subtitles surface as [SAVED] results with zero network traffic, matched by title, year and season/episode
+- New action to delete saved subtitles through a multiselect dialog, with count confirmation
+- Translate toggle and delete action in settings, greyed until their requirements are met; help text for every new setting in English and Greek
+- Refreshed README with source table, feature list and curl_cffi guide
+
+[B]4.0.0[/B]
+- Add Subs4Free/Subs4Series, GreekSubs.net, YIFI, TVsubtitles.net and Moviesubtitles.org providers
+- Remove Vipsubs.gr, Xsubs.tv and Podnapisi.net providers (dead sites)
+- Disable Subtitles.gr (unreachable) by default
+- Subs4Free (movies only) fixed via curl user-agent; its series side is bot-walled on all tested networks
+- Rewrite GreekSubs.net and YIFI searches for the current site layouts, IMDB search support
+- Pass IMDB id to providers that support it for more accurate matches
+- Fix sorting by rating/downloads, fix Xsubs result handling before its removal
+- Restructure code into providers and utils packages
+- Port to current framework modules (tulip 4, parsers, unicache, netclient, fuzzywuzzy)
+- Drop Python 2 compatibility, replace tulip.compat with standard library
+- Various other tweaks
+
+[B]3.7.0[/B]
+- Increase maximum possible timeout for search requests
+- Add separate setting for subtitles.gr sub download timeout
+- Utilize fuzzywuzzy to find synced subtitles (minimum match ratio 50, default 75, max 100)
+- Replace futures module with tulip solution
+- Various other tweaks
+
+[B]3.6.2[/B]
+- Bug fixes for subtitles save function on vipsubs
+
+[B]3.6.1[/B]
+- Broaden search results for vipsubs.gr
+- Allow subtitle to be saved both locally and within the manual choice
+- Ask before overwriting existing subs</news>
+        <assets>
+            <icon>icon.png</icon>
+            <fanart>fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>
+</addons>

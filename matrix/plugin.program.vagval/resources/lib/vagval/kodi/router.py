@@ -35,7 +35,7 @@ from vagval.core.installer import make_backup, restore_backup, start_preset
 from vagval.core.keepmap import KeepMap
 from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails
 from vagval.core.package import PackageError
-from vagval.core.presetrun import REPOSITORY_ID, SetupResult, run_preset_setup
+from vagval.core.presetrun import REPOSITORY_ID, SetupResult, replaced_addons, run_preset_setup
 from vagval.core.presets import (
     ADDON_PREFIX,
     PART_LANGUAGE,
@@ -47,9 +47,10 @@ from vagval.core.presets import (
     majors_with_presets,
     part_keys,
     presets_for_kodi,
+    select_parts,
     ticked_from_rows,
 )
-from vagval.core.record import InstallRecord, WizardPaths, read_pending, read_record
+from vagval.core.record import InstallRecord, WizardPaths, read_pending, read_record, write_record
 from vagval.core.reset import installed_addons, keep_choice_for, smart_keep, smart_preview
 from vagval.core.versions import in_range, kodi_major
 from vagval.kodi import env as kodi
@@ -145,6 +146,14 @@ def _record(fs: FS, paths: WizardPaths) -> Optional[InstallRecord]:
         return None
 
 
+def _retry_parts(record: Optional[InstallRecord], preset: Optional[Preset]) -> List[str]:
+    """The record's failed parts that the catalog's preset still has, in part order: what a retry runs. Empty when
+    the record is of another preset, or the preset is not in the catalog."""
+    if record is None or preset is None or record.build_id != preset.id:
+        return []
+    return [key for key in part_keys(preset) if key in record.failed_parts]
+
+
 def _while_holding(holder: str, work: Callable[[], _T]) -> Optional[_T]:
     """Run work holding the busy lock as holder, and return what it returns. When something else holds it, tell the
     user to wait and return None without running work."""
@@ -167,19 +176,19 @@ def _home(listing: Listing, params: Params) -> None:
     """Finish setup (when there is setup to finish), the installed preset with its update and its retry, then
     Presets, DNS check, Backup / Restore, Maintenance, About and, set apart, FULL reset. The catalog is fetched only
     when a preset is installed, to compare versions, with a short timeout (HOME_FETCH_TIMEOUT_S); when that fails
-    the cached or bundled copy is compared instead."""
+    the cached or bundled copy is compared instead. Retry is offered only for failed parts the catalog's preset still
+    has."""
     fs, paths = KodiFS(), ui.wizard_paths()
     if _setup_unfinished(fs, paths):
         listing.add(text(S.FINISH_SETUP), "maint", op="finish_setup")
     record = _record(fs, paths)
     if record is not None:
         listing.add(text(S.INSTALLED_PRESET, name=record.name, version=record.version))
-        opener = kodi.make_kodi_opener(timeout=HOME_FETCH_TIMEOUT_S)
-        presets = presets_for_kodi(ui.load_presets(opener)[0], kodi.kodi_version())
-        update = find_update(presets, record.build_id, record.version)
+        catalog = ui.load_presets(kodi.make_kodi_opener(timeout=HOME_FETCH_TIMEOUT_S))[0]
+        update = find_update(presets_for_kodi(catalog, kodi.kodi_version()), record.build_id, record.version)
         if update is not None:
             listing.add(text(S.PRESET_UPDATE, name=update.name, version=update.version), "preset", id=update.id)
-        if record.failed_parts:
+        if _retry_parts(record, find_preset(catalog, record.build_id)):
             listing.add(text(S.RETRY_FAILED, name=record.name), "retry", id=record.build_id)
     listing.add(text(S.PRESETS), "presets", folder=True)
     listing.add(text(S.DNS_CHECK), "dns")
@@ -304,15 +313,21 @@ def _install_refusal(parts: List[str], fetch_error: str, ops: KodiPlatformOps) -
 
 
 def _confirm_question(preset: Preset, parts: List[str], mode: str, ops: KodiPlatformOps) -> str:
-    """What the mode will do. On top: how many addons it installs. Smart reset: the addons it removes and the ones
-    it keeps because the user left them unticked, and that Kodi closes at the end."""
+    """What the mode will do. On top: how many addons it installs, and the old addons its replace steps remove
+    (presetrun.replaced_addons). Smart reset: the addons it removes and the ones it keeps because the user left them
+    unticked (each list cut to ui.capped), and that Kodi closes at the end."""
+    home = ui.wizard_paths().home
     if mode == "on_top":
         addons = sum(1 for key in parts if key.startswith(ADDON_PREFIX))
-        return text(S.CONFIRM_ON_TOP, count=addons + (PART_SKIN in parts) + (PART_LANGUAGE in parts))
-    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
+        count = addons + (PART_SKIN in parts) + (PART_LANGUAGE in parts)
+        replaced = replaced_addons(KodiFS(), home, select_parts(preset, parts))
+        if replaced:
+            return text(S.CONFIRM_ON_TOP_REPLACES, count=count, names=", ".join(replaced))
+        return text(S.CONFIRM_ON_TOP, count=count)
+    installed = installed_addons(KodiFS(), home)
     removed, kept = smart_preview(installed, smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin())))
     question = ui.with_detail(text(S.CONFIRM_SMART, count=len(removed)), removed) + CR
-    question += text(S.SMART_KEPT, kept=", ".join(kept)) if kept else text(S.SMART_KEPT_NONE)
+    question += text(S.SMART_KEPT, kept=", ".join(ui.capped(kept))) if kept else text(S.SMART_KEPT_NONE)
     return ui.with_closing_note(question)
 
 
@@ -396,9 +411,11 @@ def _retry_now(preset_id: str) -> None:
         if preset is None:
             ui.ok(text(S.PRESET_GONE))
             return
-        record = _record(KodiFS(), ui.wizard_paths())
-        failed = set(record.failed_parts) if record is not None and record.build_id == preset_id else set()
-        parts = [key for key in part_keys(preset) if key in failed]
+        fs, paths = KodiFS(), ui.wizard_paths()
+        record = _record(fs, paths)
+        parts = _retry_parts(record, preset)
+        if record is not None and record.build_id == preset_id and set(record.failed_parts) - set(parts):
+            _forget_dropped_parts(fs, paths, record, parts)
         if not parts:  # Home was listed before the last run: show it as it is now
             ui.log("retry of %s: nothing to retry" % preset_id)
             xbmc.executebuiltin("Container.Refresh")
@@ -415,6 +432,17 @@ def _retry_now(preset_id: str) -> None:
             return
         if not _show_result(_run_setup(ops, km, ui.ProgressSetupUI)):
             return
+
+
+def _forget_dropped_parts(fs: FS, paths: WizardPaths, record: InstallRecord, kept: List[str]) -> None:
+    """The record keeps only the failed parts the catalog's preset still has (kept): the others can never be
+    retried, and Home would offer them for good. Not saved: logged, the retry goes on."""
+    ui.log("retry of %s: forgetting the failed parts the preset no longer has: %s" % (
+        record.build_id, ", ".join(key for key in record.failed_parts if key not in kept)))  # fmt: skip
+    try:
+        write_record(fs, paths, dataclasses.replace(record, failed_parts=list(kept)))
+    except OSError as exc:
+        ui.log("cannot save the install record: %s" % ui.describe(exc), xbmc.LOGWARNING)
 
 
 def _clear_cache() -> None:

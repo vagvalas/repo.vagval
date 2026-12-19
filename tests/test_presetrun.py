@@ -13,6 +13,7 @@ from vagval.core.presetrun import (
     SetupUI,
     coerce_setting_value,
     ensure_repository,
+    replaced_addons,
     retry_parts,
     run_preset_setup,
 )
@@ -533,6 +534,30 @@ def test_retry_parts_maps_failures():
 def test_retry_parts_of_nothing_and_of_giving_up_is_nothing():
     assert retry_parts([], p) == [] and retry_parts(["gave_up", "repository"], p) == []
 
+
+
+def test_replaced_addons_names_what_the_replace_steps_remove(tmp_path):
+    fs, paths = at(tmp_path)
+    put_addon(paths, "alivegr-old", "PLUGIN.VIDEO.ALIVEGR")  # matched by its addon.xml id, ignoring case
+    put_addon(paths, "plugin.video.alivegr", "plugin.video.alivegr")  # the preset's own addon: never
+    put_addon(paths, "repository.vagval", "plugin.video.AliveGR")  # a protected folder: never
+    put_addon(paths, "x", "y")
+    ticked = select_parts(p, {"addon:plugin.video.alivegr", "skin"})
+    assert replaced_addons(fs, paths.home, ticked) == ["PLUGIN.VIDEO.ALIVEGR"]
+    assert replaced_addons(fs, paths.home, select_parts(p, {"skin"})) == []  # AliveGR unticked: no replace step
+    ops = FakePresetOps(present={"repository.vagval"}, installable={"plugin.video.alivegr"})
+    write_preset_marker(fs, paths, marker_for({"addon:plugin.video.alivegr"}))
+    run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert [c for c in ops.enabled_calls if not c[1]] == [("PLUGIN.VIDEO.ALIVEGR", False)]  # the same one, only
+
+
+def test_replaced_addons_never_names_the_wizard_or_what_it_needs(tmp_path):
+    fs, paths = at(tmp_path)
+    put_addon(paths, "plugin.program.vagval", "plugin.program.vagval")
+    local = preset_from_dict(preset_dict(addons=[
+        {"id": "plugin.video.alivegr", "category": "live", "replaces": ["plugin.program.VagVal"]},
+    ]))  # fmt: skip
+    assert replaced_addons(fs, paths.home, local) == []
 
 
 def test_replaces_never_remove_the_wizard_or_what_it_needs(tmp_path):

@@ -168,6 +168,7 @@ class S:
     SETUP_GAVE_UP = 30271
     REPLACE_FAILED = 30272
     INSTALLED_LIST = 30273
+    CONFIRM_ON_TOP_REPLACES = 30274
     CONFIRM_FULL_RESET = 30280
     CONFIRM_FULL_RESET_AGAIN = 30281
     DNS_CHECKING = 30290
@@ -231,13 +232,18 @@ def show_unexpected(what: str) -> None:
     ok(text(S.UNEXPECTED))
 
 
+def capped(items: List[str]) -> List[str]:
+    """The first DETAIL_LINES items, then how many more there are (S.AND_MORE): a list shown to the user stays short
+    enough for what follows it to be seen."""
+    if len(items) <= DETAIL_LINES:
+        return list(items)
+    return list(items[:DETAIL_LINES]) + [text(S.AND_MORE, count=len(items) - DETAIL_LINES)]
+
+
 def with_detail(message: str, detail: Union[str, List[str]]) -> str:
     """message, then the lines of detail under it: the first DETAIL_LINES, then how many more there are."""
     lines = detail.splitlines() if isinstance(detail, str) else list(detail)
-    lines = [line for line in lines if line.strip()]
-    if len(lines) > DETAIL_LINES:
-        lines = lines[:DETAIL_LINES] + [text(S.AND_MORE, count=len(lines) - DETAIL_LINES)]
-    return CR.join([message] + lines)
+    return CR.join([message] + capped([line for line in lines if line.strip()]))
 
 
 def close_kodi(message: str, detail: str = "") -> None:
@@ -484,8 +490,9 @@ def step_text(code: str, subject: str, done: int, total: int) -> str:
 
 class DialogSetupUI(SetupUI):
     """Phase B's steps in a Kodi progress dialog, opened at the first step (a setup with nothing to do shows none) and
-    closed by close(). Kodi closes its dialogs while it reloads a skin: a call to one that is gone raises RuntimeError,
-    which is swallowed, and the next step opens a new dialog."""
+    closed by close(). Neither ever raises (SetupUI.step's promise): what goes wrong is logged at LOGWARNING and the
+    dialog dropped, so the next step opens a new one. That is how a dialog Kodi closed while it reloaded a skin (a
+    RuntimeError) is dealt with."""
 
     def __init__(self) -> None:
         self._dialog = None  # type: Any
@@ -499,14 +506,15 @@ class DialogSetupUI(SetupUI):
         """Show percent and message in it."""
 
     def step(self, code: str, subject: str, done: int, total: int) -> None:
-        percent = done * 100 // total if total > 0 else 0
-        message = step_text(code, subject, done, total)
         try:
+            percent = done * 100 // total if total > 0 else 0
+            message = step_text(code, subject, done, total)
             if self._dialog is None:
                 self._dialog = self._open()
             self._update(self._dialog, percent, message)
-        except RuntimeError as exc:
-            log("the setup's progress dialog is gone (%s): the next step opens a new one" % exc)
+        except Exception as exc:
+            log("the setup's progress dialog failed (%s): the next step opens a new one" % describe(exc),
+                xbmc.LOGWARNING)  # fmt: skip
             self.close()
 
     def close(self) -> None:
@@ -514,8 +522,8 @@ class DialogSetupUI(SetupUI):
         if dialog is not None:
             try:
                 dialog.close()
-            except RuntimeError:
-                pass
+            except Exception as exc:
+                log("the setup's progress dialog did not close: %s" % describe(exc), xbmc.LOGWARNING)
 
 
 class ProgressSetupUI(DialogSetupUI):

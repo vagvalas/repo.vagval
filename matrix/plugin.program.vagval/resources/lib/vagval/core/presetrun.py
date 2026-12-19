@@ -262,6 +262,38 @@ def _addon_id_in(fs: FS, folder: str) -> Optional[str]:
         return None
 
 
+def _replaced_ids(preset: Preset) -> List[str]:
+    """The old ids the preset's addons replace, in preset order, each once, never a protected one (the replace steps
+    there are)."""
+    olds = [old for addon in preset.addons for old in addon.replaces if old.lower() not in _PROTECTED]
+    return list(dict.fromkeys(olds))
+
+
+def replace_matches(fs: FS, home: str, old: str, ours: Set[str]) -> List[Tuple[str, str]]:
+    """(folder, addon id as addon.xml spells it) of each addons/ folder a replace of old removes: its addon.xml id is
+    old ignoring case, but never exactly one of ours (the preset's own addon ids: plugin.video.alivegr replacing
+    plugin.video.AliveGR), nor the wizard, its repository or certifi (rules.PROTECTED_ADDONS, by folder name or id)."""
+    addons = os.path.join(home, "addons")
+    found = []  # type: List[Tuple[str, str]]
+    for folder in fs.listdir(addons)[0]:
+        if folder.lower() in _PROTECTED:
+            continue
+        path = os.path.join(addons, folder)
+        ident = _addon_id_in(fs, path)
+        if ident is None or ident.lower() != old.lower() or ident in ours or ident.lower() in _PROTECTED:
+            continue
+        found.append((path, ident))
+    return found
+
+
+def replaced_addons(fs: FS, home: str, preset: Preset) -> List[str]:
+    """The installed addons (ids as their addon.xml spells them) Phase B's replace steps would remove for preset, cut
+    down to its ticked parts (presets.select_parts), each once: what the On top question names."""
+    ours = {addon.id for addon in preset.addons}
+    names = [ident for old in _replaced_ids(preset) for _, ident in replace_matches(fs, home, old, ours)]
+    return list(dict.fromkeys(names))
+
+
 def _ensure_enabled(ops: PresetOps, addon_id: str) -> None:
     if not ops.is_enabled(addon_id):
         ops.set_enabled(addon_id, True)
@@ -299,10 +331,8 @@ class _PhaseB:
         order = install_order(preset)
         if order:
             steps.append(("repository", "repository", REPOSITORY_ID, self._repository))
-        for addon in preset.addons:
-            for old in addon.replaces:
-                if old.lower() not in _PROTECTED:
-                    steps.append(("replace:" + old, "replace", old, self._replacer(old)))
+        for old in _replaced_ids(preset):
+            steps.append(("replace:" + old, "replace", old, self._replacer(old)))
         for addon_id in order:
             steps.append(("install:" + addon_id, "install", self.labels[addon_id], self._installer(addon_id)))
         language = sorted(preset.language.items(), key=lambda item: item[0] != _LANGUAGE_KEY)
@@ -339,24 +369,13 @@ class _PhaseB:
 
     def _replacer(self, old: str) -> Callable[[List[str]], bool]:
         def run(failures: List[str]) -> bool:
-            """Remove every addons/ folder whose addon.xml id is old, ignoring case, but never one whose id is
-            exactly an addon of the preset (plugin.video.alivegr replacing plugin.video.AliveGR), nor the wizard,
-            its repository or certifi (rules.PROTECTED_ADDONS, by folder name or id)."""
-            addons = os.path.join(self.paths.home, "addons")
-            ours = {addon.id for addon in self.preset.addons}
-            removed = False
-            for folder in self.fs.listdir(addons)[0]:
-                if folder.lower() in _PROTECTED:
-                    continue
-                path = os.path.join(addons, folder)
-                ident = _addon_id_in(self.fs, path)
-                if ident is None or ident.lower() != old.lower() or ident in ours or ident.lower() in _PROTECTED:
-                    continue
+            """Disable and remove every addons/ folder replace_matches finds for old."""
+            matches = replace_matches(self.fs, self.paths.home, old, {addon.id for addon in self.preset.addons})
+            for path, ident in matches:
                 self.ops.set_enabled(ident, False)
                 if self.fs.rmtree(path) and not failures:  # files stayed
                     failures.append("replace:" + old)
-                removed = True
-            if removed:
+            if matches:
                 self.ops.refresh_repos()
             return True
 

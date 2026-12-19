@@ -10,6 +10,7 @@ rule for it.
 
 import json
 import os
+import shutil
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -20,6 +21,7 @@ from helpers import preset_dict
 from vagval import PRESETS_URL
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallOutcome
+from vagval.core.record import read_json
 from vagval.core.presetrun import SetupResult
 from vagval.core.presets import parse_presets
 from vagval.core.record import InstallRecord, read_preset_marker, read_record, write_record
@@ -152,6 +154,17 @@ def test_home_offers_retry_when_parts_failed(fakes):
     assert params_of(fakes.listing[1]["url"]) == {"action": "retry", "id": "confluence-gr"}
 
 
+def test_home_offers_no_retry_for_parts_the_catalog_dropped(fakes):
+    write_rec(failed_parts=["addon:plugin.video.gone"])  # the owner took that addon out of the preset
+    assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Presets"]
+
+
+def test_home_offers_no_retry_for_a_preset_that_left_the_catalog(fakes):
+    write_rec(failed_parts=["subtitles"])
+    fakes.opener.serve(PRESETS_URL, doc(preset_dict(id="another-preset")))
+    assert ITEMS()[:2] == ["Installed preset: Confluence GR v1.0.0", "Presets"]
+
+
 # ---- the presets screen ----------------------------------------------------------------------------
 
 
@@ -282,6 +295,47 @@ def test_on_top_settings_only_still_run_offline(fakes):
     assert set_ids() == SUBTITLE_SETTINGS and OFFLINE not in messages()
 
 
+def put_old_alivegr(fakes):
+    """Build_21's plugin.video.AliveGR in place of the new plugin.video.alivegr (one folder on a case-insensitive
+    disk)."""
+    addons = os.path.join(fakes.home, "addons")
+    for name in os.listdir(addons):
+        if name.lower() == "plugin.video.alivegr":
+            shutil.rmtree(os.path.join(addons, name))
+    os.makedirs(os.path.join(addons, "plugin.video.AliveGR"))
+    with open(os.path.join(addons, "plugin.video.AliveGR", "addon.xml"), "wb") as fh:
+        fh.write(b'<addon id="plugin.video.AliveGR" version="1.0.0" name="AliveGR" provider-name="x" />')
+
+
+def test_on_top_names_the_old_addons_a_ticked_addon_replaces(fakes):
+    put_old_alivegr(fakes)
+    fakes.multiselect_answer = [0, 1]  # the Live TV group: AliveGR, which replaces plugin.video.AliveGR
+    fakes.select_answers = [0]
+    fakes.yesno_answers([False])
+    install_preset()
+    assert messages("yesno") == [
+        "Installs 1 addons and applies the ticked settings. These old addons are replaced by their new versions: "
+        "plugin.video.AliveGR. Continue?"
+    ]
+
+
+def test_on_top_says_nothing_is_removed_when_nothing_is_replaced(fakes):
+    fakes.multiselect_answer = [0, 1]  # the new plugin.video.alivegr is installed already: it is never replaced
+    fakes.select_answers = [0]
+    fakes.yesno_answers([False])
+    install_preset()
+    assert messages("yesno") == ["Installs 1 addons and applies the ticked settings. Nothing is removed. Continue?"]
+
+
+def test_on_top_names_no_replacement_for_an_unticked_addon(fakes):
+    put_old_alivegr(fakes)
+    fakes.multiselect_answer = [8]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([False])
+    install_preset()
+    assert messages("yesno") == ["Installs 0 addons and applies the ticked settings. Nothing is removed. Continue?"]
+
+
 def test_on_top_lists_what_installed_first_and_shows_each_step(fakes):
     fakes.after_builtin("InstallAddon(service.subtitles.greeksubs)", then_has_addon=True)
     fakes.multiselect_answer = [4, 5]  # the Subtitles group: GreekSubs
@@ -337,6 +391,36 @@ def test_smart_reset_question_when_nothing_of_the_users_is_kept(fakes):
     assert msg.startswith("A backup is made first. Then 11 addons are removed:" + CR)
     kept = "Kept: your library, watched history, favourites, sources and logins. Continue?"
     assert msg.endswith(CR + kept + CR + CLOSES)
+
+
+def test_smart_reset_question_caps_a_long_kept_list(fakes):
+    for n in range(15):  # with Language unticked, every installed language resource stays
+        folder = os.path.join(fakes.home, "addons", "resource.language.x%02d" % n)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "addon.xml"), "wb") as fh:
+            fh.write(b'<addon id="resource.language.x%02d" version="1.0.0" />' % n)
+    fakes.multiselect_answer = [0, 1, 2, 3, 4, 5, 6, 8, 9, 10]  # every row but Language
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    install_preset()
+    last = fakes.dialogs[-1]["message"].split(CR)[-2:]
+    kept = ["resource.language.el_gr"] + ["resource.language.x%02d" % n for n in range(9)]
+    assert last == ["Kept: your library, watched history, favourites, sources and logins, and these addons: "
+                    + ", ".join(kept) + ", \u2026and 6 more. Continue?", CLOSES]
+
+
+def test_smart_reset_question_lists_exactly_what_the_reset_removes(fakes, monkeypatch):
+    outcomes = []
+    real = router.start_preset
+    monkeypatch.setattr(router, "start_preset", lambda *args: outcomes.append(real(*args)) or outcomes[-1])
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    install_preset()
+    lines = messages("yesno")[0].split(CR)
+    named = lines[1:next(n for n, line in enumerate(lines) if line.startswith("Kept:"))]
+    assert outcomes[0].ok and len(named) == 7
+    assert sorted(named) == sorted(outcomes[0].report.removed_addons)
 
 
 def test_smart_reset_closes_kodi_after_phase_a(fakes):
@@ -427,7 +511,7 @@ def test_retry_runs_the_failed_parts_the_catalog_still_has(fakes):
     route([BASE, "-1", "?action=retry&id=confluence-gr"])
     assert set_ids() == SUBTITLE_SETTINGS and not installs() and dialogs("yesno") == []
     assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
-    assert read_record(LocalFS(), paths()).failed_parts == ["addon:plugin.video.gone"]  # not in the catalog any more
+    assert read_record(LocalFS(), paths()).failed_parts == []  # the part the catalog dropped is forgotten too
     assert LOCK not in fakes.window_props
 
 
@@ -451,10 +535,13 @@ def test_retry_waits_for_another_install(fakes):
     assert messages() == [BUSY] and set_ids() == [] and fakes.window_props[LOCK] == "install"
 
 
-def test_retry_with_nothing_left_to_retry_refreshes_home(fakes):
-    write_rec(failed_parts=[])
+def test_retry_with_nothing_left_to_retry_forgets_the_dropped_parts_and_refreshes_home(fakes):
+    write_rec(failed_parts=["addon:plugin.video.gone"])
     route([BASE, "-1", "?action=retry&id=confluence-gr"])
     assert set_ids() == [] and fakes.dialogs == [] and "Container.Refresh" in fakes.builtins
+    assert read_record(LocalFS(), paths()).failed_parts == []
+    STATE.plugin_calls.clear()
+    assert "Retry what failed in Confluence GR" not in ITEMS()
 
 
 def test_retry_of_addons_while_offline_is_refused(fakes):
@@ -580,6 +667,20 @@ def test_a_setup_ui_opens_no_dialog_before_the_first_step(fakes):
     ui.ProgressSetupUI().close()
     ui.BackgroundSetupUI().close()
     assert fakes.progress == [] and fakes.progress_bg == []
+
+
+def test_a_setup_step_never_raises(fakes, monkeypatch):
+    def broken_update(self, percent, message=""):
+        raise ValueError("a dialog that answers oddly")
+
+    monkeypatch.setattr(xbmcgui.DialogProgress, "update", broken_update)
+    setup_ui = ui.ProgressSetupUI()
+    setup_ui.step("settings", "subtitles", 0, 2)
+    monkeypatch.setattr(ui, "step_text", lambda *args: {}["name"])  # a translation with a field the code lacks
+    setup_ui.step("install", "Umbrella", 1, 2)
+    setup_ui.close()
+    warnings = [line for level, line in fakes.log_records if level == 2]  # xbmc.LOGWARNING
+    assert any("ValueError" in line for line in warnings) and any("KeyError" in line for line in warnings)
 
 
 def test_a_dialog_kodi_closed_during_a_skin_reload_is_no_error(fakes, monkeypatch):

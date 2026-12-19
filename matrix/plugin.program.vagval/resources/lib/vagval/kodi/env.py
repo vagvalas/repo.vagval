@@ -11,7 +11,8 @@ Waits go through xbmc.Monitor().waitForAbort and stop at once when Kodi is shutt
 import json
 import os
 import shutil
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+import socket
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 import xbmc
 import xbmcaddon
@@ -22,6 +23,7 @@ from vagval import ADDON_ID
 from vagval.core.download import Opener, make_opener
 from vagval.core.firstrun import WIZARD_TITLE, KodiOps
 from vagval.core.fs import CHUNK, FS
+from vagval.core.presetrun import PresetOps, coerce_setting_value
 
 # ---- paths and strings -------------------------------------------------------------------------------
 
@@ -291,8 +293,8 @@ def _accepted(reply: Dict[str, Any]) -> bool:
     return "result" in reply and "error" not in reply
 
 
-class KodiPlatformOps(KodiOps):
-    """core.firstrun.KodiOps over Kodi's builtins and JSON-RPC."""
+class KodiPlatformOps(PresetOps):
+    """core.presetrun.PresetOps (and so core.firstrun.KodiOps) over Kodi's builtins, JSON-RPC and xbmcaddon."""
 
     def __init__(self) -> None:
         self.platform = detect_platform()
@@ -368,6 +370,39 @@ class KodiPlatformOps(KodiOps):
     def aborting(self) -> bool:
         return bool(self._monitor.abortRequested())
 
+    # ---- presets ----
+
+    def set_kodi_setting(self, setting_id: str, value: str) -> bool:
+        reply = _rpc("Settings.GetSettingValue", {"setting": setting_id})
+        result = reply.get("result")
+        if not isinstance(result, dict) or "value" not in result:  # a setting this Kodi does not have
+            return False
+        try:
+            coerced = coerce_setting_value(result["value"], value)
+        except ValueError:  # never send Kodi a value of the wrong kind
+            return False
+        return _accepted(_rpc("Settings.SetSettingValue", {"setting": setting_id, "value": coerced}))
+
+    def set_addon_setting(self, addon_id: str, setting_id: str, value: str) -> bool:
+        try:
+            addon = xbmcaddon.Addon(addon_id)
+            addon.setSetting(setting_id, value)
+            return bool(addon.getSetting(setting_id) == value)
+        except RuntimeError:  # Kodi's answer for an addon it does not know
+            return False
+
+    def set_skin_setting(self, setting_id: str, value: Union[str, bool]) -> None:
+        if value is True:
+            xbmc.executebuiltin("Skin.SetBool(%s)" % setting_id)
+        elif value is False:
+            xbmc.executebuiltin("Skin.Reset(%s)" % setting_id)
+        else:
+            quoted = str(value).replace("\\", "\\\\").replace('"', '\\"')
+            xbmc.executebuiltin('Skin.SetString(%s,"%s")' % (setting_id, quoted))
+
+    def wait(self, seconds: float) -> bool:
+        return bool(self._monitor.waitForAbort(seconds))
+
     # ---- waiting ----
 
     def _question_is_up(self) -> bool:
@@ -379,3 +414,24 @@ class KodiPlatformOps(KodiOps):
             if self._monitor.waitForAbort(_POLL_S):
                 return
             waited += _POLL_S
+
+
+# ---- the small questions the screens ask -------------------------------------------------------------
+
+
+def lookup_host(name: str) -> None:
+    """Resolve name through the system resolver; raises OSError (socket.gaierror) when it does not resolve."""
+    socket.gethostbyname(name)
+
+
+def read_os_release() -> str:
+    """/etc/os-release ("" when it cannot be read): it tells LibreELEC and CoreELEC from other Linux."""
+    try:
+        return KodiFS().read_bytes("/etc/os-release").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def ui_language() -> str:
+    """Kodi's language as a lower-case two-letter code, "en" when Kodi does not say."""
+    return (xbmc.getLanguage(xbmc.ISO_639_1) or "").strip().lower() or "en"

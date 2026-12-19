@@ -11,6 +11,7 @@ import xbmc
 
 from vagval.core.firstrun import WIZARD_TITLE, KodiOps
 from vagval.core.fs import FS
+from vagval.core.presetrun import PresetOps
 from vagval.kodi import env
 from vagval.kodi.env import KodiFS, KodiPlatformOps, detect_platform
 
@@ -751,3 +752,95 @@ def test_show_summary_joins_lines_with_cr(fakes):
 def test_show_summary_without_lines(fakes):
     KodiPlatformOps().show_summary("Done", [])
     assert fakes.dialogs[-1]["message"] == ""
+
+
+# ---- presets: settings -----------------------------------------------------------------------------
+
+
+def test_kodi_platform_ops_is_preset_ops():
+    assert issubclass(KodiPlatformOps, PresetOps)
+
+
+def test_set_kodi_setting_coerces_to_the_current_type(fakes):  # Review Focus 4
+    fakes.kodi_settings = {"subtitles.languages": ["English"], "subtitles.fontsize": 28, "subtitles.overridefonts": False}
+    ops = KodiPlatformOps()
+    assert ops.set_kodi_setting("subtitles.languages", "Greek,English")
+    assert fakes.jsonrpc[-1]["params"] == {"setting": "subtitles.languages", "value": ["Greek", "English"]}
+    assert ops.set_kodi_setting("subtitles.fontsize", "44") and fakes.kodi_settings["subtitles.fontsize"] == 44
+    assert ops.set_kodi_setting("subtitles.overridefonts", "true") and fakes.kodi_settings["subtitles.overridefonts"] is True
+
+
+def test_set_kodi_setting_unknown_to_this_kodi_is_false(fakes):  # Review Focus 4
+    assert not KodiPlatformOps().set_kodi_setting("subtitles.height", "38")
+    assert [r["method"] for r in fakes.jsonrpc] == ["Settings.GetSettingValue"]
+
+
+def test_set_kodi_setting_with_a_value_of_the_wrong_kind_is_false(fakes):
+    fakes.kodi_settings = {"subtitles.fontsize": 28}
+    assert not KodiPlatformOps().set_kodi_setting("subtitles.fontsize", "big")
+    assert "Settings.SetSettingValue" not in [r["method"] for r in fakes.jsonrpc]
+
+
+def test_set_kodi_setting_refused_by_kodi_is_false(fakes):
+    fakes.kodi_settings = {"x.y": "a"}
+    fakes.jsonrpc_replies["Settings.SetSettingValue"] = {"error": {"code": -32602, "message": "Invalid params."}}
+    assert not KodiPlatformOps().set_kodi_setting("x.y", "b")
+
+
+def test_set_addon_setting_goes_through_xbmcaddon_and_reads_back(fakes):
+    fakes.installed["plugin.video.umbrella"] = True
+    assert KodiPlatformOps().set_addon_setting("plugin.video.umbrella", "sources.timeout", "30")
+    assert fakes.addon_settings[("plugin.video.umbrella", "sources.timeout")] == "30"
+
+
+def test_set_addon_setting_for_an_unknown_addon_is_false(fakes):
+    assert not KodiPlatformOps().set_addon_setting("plugin.video.nothere", "a", "1")
+
+
+def test_set_addon_setting_that_does_not_read_back_is_false(fakes):
+    fakes.installed["plugin.video.umbrella"] = True
+    fakes.addon_setting_rejects.add(("plugin.video.umbrella", "x"))
+    assert not KodiPlatformOps().set_addon_setting("plugin.video.umbrella", "x", "1")
+
+
+@pytest.mark.parametrize("value, builtin", [
+    (True, "Skin.SetBool(autoscroll)"), (False, "Skin.Reset(autoscroll)"),
+    ('Ταινίες, "νέες" (2026)', 'Skin.SetString(autoscroll,"Ταινίες, \\"νέες\\" (2026)")'),
+    ("a\\b", 'Skin.SetString(autoscroll,"a\\\\b")')])
+def test_set_skin_setting_builtins(fakes, value, builtin):  # Review Focus 3
+    KodiPlatformOps().set_skin_setting("autoscroll", value)
+    assert fakes.builtins[-1] == builtin
+
+
+def test_wait_is_virtual_and_reports_shutdown(fakes):
+    ops = KodiPlatformOps()
+    assert ops.wait(10) is False and fakes.waits == [10]
+    fakes.abort_requested = True
+    assert ops.wait(1) is True
+
+
+# ---- the small questions the screens ask -------------------------------------------------------------
+
+
+def test_lookup_host_resolves_through_socket(monkeypatch):
+    seen = []
+    monkeypatch.setattr(env.socket, "gethostbyname", lambda name: seen.append(name) or "1.2.3.4")
+    assert env.lookup_host("a.bash.ws") is None and seen == ["a.bash.ws"]
+
+
+def test_read_os_release_reads_the_file_and_is_empty_without_it(fakes, monkeypatch):
+    monkeypatch.setattr(env.KodiFS, "read_bytes", lambda self, p: "ID=libreelec\n".encode() if p == "/etc/os-release" else b"")
+    assert env.read_os_release() == "ID=libreelec\n"
+
+    def missing(self, p):
+        raise FileNotFoundError(p)
+
+    monkeypatch.setattr(env.KodiFS, "read_bytes", missing)
+    assert env.read_os_release() == ""
+
+
+def test_ui_language_is_lower_case_and_defaults_to_english(fakes):
+    fakes.language = "EL"
+    assert env.ui_language() == "el"
+    fakes.language = ""
+    assert env.ui_language() == "en"

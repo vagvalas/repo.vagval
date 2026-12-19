@@ -14,7 +14,7 @@ router tests hand to the wizard in place of the network.
 import json
 import os
 import xml.etree.ElementTree as ET
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # The wizard addon whose resources/settings.xml and strings.po the fake xbmcaddon reads.
 ADDON_DIR = os.path.join(
@@ -58,6 +58,8 @@ class FakeKodi:
         self.skin_keeps = True  # ...and a click on it keeps the new skin
         self.skin_applies = True  # False: the setting is accepted but the skin does not change
         self.jsonrpc_replies = {}  # type: Dict[str, Any]  # method -> reply dict, callable(params) or raw string
+        self.kodi_settings = {}  # type: Dict[str, Any]  # guisettings id -> value (a bool, int, float, str or list)
+        self.language = "en"  # xbmc.getLanguage(ISO_639_1)
         self.logs = []  # type: List[str]
         self.log_records = []  # type: List[Any]  # (level, message) of every xbmc.log
 
@@ -78,6 +80,8 @@ class FakeKodi:
         }  # type: Dict[str, Dict[str, str]]
         self.settings = {}  # type: Dict[str, str]  # what was set; getSetting falls back to settings.xml's defaults
         self.settings_opened = 0
+        self.addon_settings = {}  # type: Dict[Tuple[str, str], str]  # (addon id, setting id) -> value of other addons
+        self.addon_setting_rejects = set()  # type: Set[Tuple[str, str]]  # setSetting stores nothing for these
 
         # xbmcgui
         self.dialogs = []  # type: List[Dict[str, Any]]
@@ -281,7 +285,30 @@ class FakeKodi:
             return {"result": {"addon": details}}
         if method == "Settings.SetSettingValue" and params.get("setting") == "lookandfeel.skin":
             return self._set_skin(str(params.get("value")))
+        if method == "Settings.GetSettingValue":
+            if params.get("setting") not in self.kodi_settings:
+                return invalid
+            return {"result": {"value": self.kodi_settings[params["setting"]]}}
+        if method == "Settings.SetSettingValue":
+            return self._set_kodi_setting(str(params.get("setting")), params.get("value"))
         return {"error": {"code": -32601, "message": "Method not found."}}
+
+    def _set_kodi_setting(self, setting: str, value: Any) -> Dict[str, Any]:
+        """Kodi stores a value of the kind the setting has and refuses any other (a bool is not a number)."""
+        invalid = {"error": {"code": -32602, "message": "Invalid params."}}
+        if setting not in self.kodi_settings:
+            return invalid
+        old = self.kodi_settings[setting]
+        if isinstance(old, bool) or isinstance(value, bool):
+            ok = type(old) is type(value)
+        elif isinstance(old, (int, float)):
+            ok = isinstance(value, (int, float))
+        else:
+            ok = type(old) is type(value)
+        if not ok:
+            return invalid
+        self.kodi_settings[setting] = value
+        return {"result": "OK"}
 
     def _set_skin(self, skin: str) -> Dict[str, Any]:
         if self.skin_applies and skin != self.skin:

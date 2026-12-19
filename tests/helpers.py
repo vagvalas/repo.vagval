@@ -7,10 +7,11 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallUI
+from vagval.core.presetrun import PresetOps
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -376,3 +377,112 @@ def preset_dict(**over) -> dict:
     }
     doc.update(over)
     return doc
+
+
+class FakePresetOps(PresetOps):
+    """Kodi as a preset run sees it. present: installed addons (exact ids); installable: what InstallAddon can get;
+    disabled: installed but disabled; rejected_settings / rejected_addon_settings: Kodi settings and (addon, setting)
+    pairs Kodi refuses; abort_after_installs: aborting() turns True once that many installs were made.
+
+    Every call is in `events`, one entry each: "install:<id>", "enable:<id>:<bool>", "refresh",
+    "skin:<id>", "set:<setting>", "addon:<addon>:<setting>" and "skinsetting:<setting>". The other lists hold what
+    Kodi took (a refused setting is only in `events`).
+    """
+
+    def __init__(
+        self, platform="osx", present=(), installable=(), disabled=(), skin="skin.estuary", skin_ok=True,
+        rejected_settings=(), rejected_addon_settings=(), abort_after_installs=None,
+    ):  # fmt: skip
+        self.platform = platform
+        self.present = set(present)
+        self.installable = set(installable)
+        self.disabled = set(disabled)
+        self.skin = skin
+        self.skin_ok = skin_ok
+        self.rejected_settings = set(rejected_settings)
+        self.rejected_addon_settings = set(rejected_addon_settings)
+        self.abort_after_installs = abort_after_installs
+        self.install_calls = []  # type: List[str]
+        self.enabled_calls = []  # type: List[Tuple[str, bool]]
+        self.refreshed = 0
+        self.waits = []  # type: List[float]
+        self.kodi_set = []  # type: List[Tuple[str, str]]
+        self.skin_set = []  # type: List[str]
+        self.skin_settings = []  # type: List[Tuple[str, Union[str, bool]]]
+        self.addon_settings = {}  # type: Dict[Tuple[str, str], str]
+        self.events = []  # type: List[str]
+        self.summaries = []  # type: List[Tuple[str, List[str]]]
+
+    @property
+    def summary(self):
+        return self.summaries[-1] if self.summaries else None
+
+    def has_addon(self, addon_id):
+        return addon_id in self.present
+
+    def install_addon(self, addon_id, timeout_s):
+        self.events.append("install:" + addon_id)
+        self.install_calls.append(addon_id)
+        if addon_id in self.installable:
+            self.present.add(addon_id)
+            return True
+        return addon_id in self.present
+
+    def is_enabled(self, addon_id):
+        return addon_id in self.present and addon_id not in self.disabled
+
+    def set_enabled(self, addon_id, enabled):
+        self.events.append("enable:%s:%s" % (addon_id, enabled))
+        self.enabled_calls.append((addon_id, enabled))
+        if addon_id not in self.present:
+            return False
+        if enabled:
+            self.disabled.discard(addon_id)
+        else:
+            self.disabled.add(addon_id)
+        return True
+
+    def refresh_repos(self):
+        self.events.append("refresh")
+        self.refreshed += 1
+
+    def current_skin(self):
+        return self.skin
+
+    def set_skin(self, skin):
+        self.events.append("skin:" + skin)
+        self.skin_set.append(skin)
+        if self.skin_ok:
+            self.skin = skin
+        return self.skin == skin
+
+    def ask_restore(self, build_name):
+        return False
+
+    def show_summary(self, title, lines):
+        self.summaries.append((title, list(lines)))
+
+    def aborting(self):
+        return self.abort_after_installs is not None and len(self.install_calls) >= self.abort_after_installs
+
+    def set_kodi_setting(self, setting_id, value):
+        self.events.append("set:" + setting_id)
+        if setting_id in self.rejected_settings:
+            return False
+        self.kodi_set.append((setting_id, value))
+        return True
+
+    def set_addon_setting(self, addon_id, setting_id, value):
+        self.events.append("addon:%s:%s" % (addon_id, setting_id))
+        if addon_id not in self.present or (addon_id, setting_id) in self.rejected_addon_settings:
+            return False
+        self.addon_settings[(addon_id, setting_id)] = value
+        return True
+
+    def set_skin_setting(self, setting_id, value):
+        self.events.append("skinsetting:" + setting_id)
+        self.skin_settings.append((setting_id, value))
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.aborting()

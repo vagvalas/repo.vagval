@@ -3,6 +3,7 @@ sleeps."""
 
 from fakestate import STATE
 
+ISO_639_1 = 0
 LOGDEBUG, LOGINFO, LOGWARNING, LOGERROR, LOGFATAL = 0, 1, 2, 3, 4
 
 
@@ -20,6 +21,10 @@ def getCondVisibility(condition):
 
 def getSkinDir():
     return STATE.skin
+
+
+def getLanguage(format=0, region=False):
+    return STATE.language
 
 
 def getInfoLabel(infotag):

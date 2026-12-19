@@ -128,23 +128,21 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
                 status: Callable[[str], str], problems: List[str]) -> List[AddonEntry]:
-    """Keep entries whose zip answers. An inconclusive check never drops or downgrades:
-    it keeps the last good entry, or the new one when there is none. A missing zip
-    falls back to the last good entry while that zip still answers, else drops."""
+    """Keep entries whose zip answers. An inconclusive check (timeout, 5xx, 429) counts
+    as ok for placement: the new entry stays, so a transient error never downgrades or
+    drops anything, nor makes the consistency pass drop a dependent. Only a missing zip
+    (404/410) falls back to the last good entry while that zip still answers, else drops."""
     kept = []  # type: List[AddonEntry]
     for entry in entries:
         url = _zip_url(d.datadir, entry)
         state = status(url)
-        if state == "ok":
+        if state != "missing":
             kept.append(entry)
+            if state == "unknown":
+                problems.append("%s %s: zip check inconclusive, kept %s"
+                                % (entry.addon_id, entry.version, entry.version))
             continue
         old = last.get(entry.addon_id)
-        if state == "unknown":
-            keep = old if old is not None else entry
-            kept.append(keep)
-            problems.append("%s %s: zip check inconclusive, kept %s"
-                            % (entry.addon_id, entry.version, keep.version))
-            continue
         old_state = "missing"
         if old is not None and _zip_url(d.datadir, old) != url:
             old_state = status(_zip_url(d.datadir, old))

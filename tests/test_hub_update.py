@@ -742,16 +742,16 @@ def test_unexpected_exception_in_one_source_fails_only_that_source(tmp_path):
     assert read_bytes(index_path(hub, UMB_DIR)) == render_index([])
 
 
-def test_inconclusive_zip_check_keeps_last_good_entry(tmp_path):
+def test_inconclusive_zip_check_of_new_version_keeps_new_version(tmp_path):
+    # Coordinator ruling (fix wave, concern 1): "unknown" counts as ok for placement.
     cfg, _, root, hub = env(tmp_path)
     run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03"),)))
-    before = read_bytes(index_path(hub, UMB_DIR))
     report = run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.04"),),
                                                  unknown={(UMB, "6.8.04")}))
-    assert read_bytes(index_path(hub, UMB_DIR)) == before
-    assert "plugin.video.umbrella 6.8.04: zip check inconclusive, kept 6.8.03" \
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
+    assert "plugin.video.umbrella 6.8.04: zip check inconclusive, kept 6.8.04" \
         in report.problems
-    assert report.changes == []
+    assert report.changes == ["plugin.video.umbrella 6.8.03 → 6.8.04"]
     assert report.failed_sources == []
 
 
@@ -782,6 +782,22 @@ def test_inconclusive_dependency_zip_check_drops_nothing(tmp_path):
     report = run_update(cfg, hub, root, net)
     assert versions(hub, UMB_DIR) == {UMB: "6.8.04", "lib.x": "1.0"}
     assert not any("dropped" in p for p in report.problems)
+
+
+def test_inconclusive_check_of_new_dependency_never_drops_its_dependent(tmp_path):
+    # Fix wave, concern 1: an unknown check must not let I3 drop the addon that needs
+    # the dependency's new version.
+    cfg, _, root, hub = env(tmp_path)
+    run_update(cfg, hub, root, make_net(feed=((UMB, "6.8.03", [("lib.x", "1.0", False)]),
+                                              ("lib.x", "1.0"))))
+    net = make_net(feed=((UMB, "6.8.04", [("lib.x", "1.1", False)]), ("lib.x", "1.1")),
+                   unknown={("lib.x", "1.1")})
+    net.ok_urls.add(umb_zip("lib.x", "1.0"))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04", "lib.x": "1.1"}
+    assert "lib.x 1.1: zip check inconclusive, kept 1.1" in report.problems
+    assert not any("dropped" in p for p in report.problems)
+    assert report.changes == ["lib.x 1.0 → 1.1", "plugin.video.umbrella 6.8.03 → 6.8.04"]
 
 
 def test_missing_zip_keeps_previous_version_when_its_check_is_inconclusive(tmp_path):

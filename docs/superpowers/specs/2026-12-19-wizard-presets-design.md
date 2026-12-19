@@ -1,7 +1,7 @@
 # VagVal Wizard — presets instead of builds — design
 
 Date: 2026-12-19
-Status: draft, waiting for the owner's approval
+Status: approved by owner 2026-12-19 (execute with subagents, no check-ins until the device test)
 Builds on: `2026-10-20-wizard-v2-design.md` (wizard v2: written, reviewed, never released) and the VagVal Hub (`repository.vagval` 1.5, live since 2026-12-19, design on `main` at `docs/superpowers/specs/2026-12-19-vagval-hub-design.md`)
 Replaces: wizard 1.6.1 (live; it lists no builds) and wizard v2's build model
 

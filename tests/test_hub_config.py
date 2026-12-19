@@ -68,6 +68,12 @@ def _mutate(raw, mutation):
         s0["name"] = "Umbrella"
     elif mutation == "duplicate source name":
         s1["name"] = "umbrella"
+    elif mutation == "builtin not a list":
+        raw["builtin"] = "script.module.pil"
+    elif mutation == "builtin with a non-string id":
+        raw["builtin"] = ["script.module.pil", 3]
+    elif mutation == "builtin with an empty id":
+        raw["builtin"] = ["script.module.pil", ""]
     else:
         raise AssertionError(mutation)
 
@@ -78,7 +84,10 @@ def _mutate(raw, mutation):
     ("owner names unknown source", "owners"),
     ("folder without github", "github"),
     ("bad source name 'Umbrella'", "name"),
-    ("duplicate source name", "duplicate")])
+    ("duplicate source name", "duplicate"),
+    ("builtin not a list", "builtin"),
+    ("builtin with a non-string id", "builtin"),
+    ("builtin with an empty id", "builtin")])
 def test_load_config_rejects(tmp_path, mutation, message):
     raw = _raw()
     _mutate(raw, mutation)
@@ -87,3 +96,16 @@ def test_load_config_rejects(tmp_path, mutation, message):
     with pytest.raises(ConfigError) as exc:
         load_config(str(p))
     assert message in str(exc.value)
+
+
+def test_builtin_defaults_to_empty(small_config):
+    assert small_config.builtin == frozenset()
+
+
+def test_builtin_is_read_as_a_set(tmp_path):
+    raw = _raw()
+    raw["builtin"] = ["script.module.pil", "inputstream.adaptive", "script.module.pil"]
+    p = tmp_path / "sources.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    assert load_config(str(p)).builtin == frozenset(
+        ["script.module.pil", "inputstream.adaptive"])

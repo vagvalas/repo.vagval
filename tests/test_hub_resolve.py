@@ -21,8 +21,9 @@ def hdir(src, sdir="omega"):
     return HubDir("%s-%s-omega" % (src, sdir), src, sdir, "omega", "20.0.0", None, "d/")
 
 
-def cfg(*sources, owners=None, overrides=()):
-    return Config("http://b/", (TIER,), dict(owners or {}), frozenset(overrides), tuple(sources))
+def cfg(*sources, owners=None, overrides=(), builtin=()):
+    return Config("http://b/", (TIER,), dict(owners or {}), frozenset(overrides), tuple(sources),
+                  builtin=frozenset(builtin))
 
 
 def ids(result, name):
@@ -231,5 +232,33 @@ def test_resolve_official_checked_before_guard():
     feeds = {d.name: feed(addon_xml("p", "1", [("script.module.requests", None, False)]))}
     r = resolve_tier(TIER, cfg(s), [d], feeds, {"script.module.requests": "2.31.0"},
                      {"script.module.requests"})
+    assert ids(r, d.name) == ["p"]
+    assert r.problems == []
+
+
+def test_resolve_builtin_dep_left_to_kodi():
+    # script.module.pil ships with Kodi (addon-manifest.xml), not in the official index
+    s = source("tiki", ["plugin.video.fen"])
+    d = hdir("tiki")
+    feeds = {d.name: feed(addon_xml("plugin.video.fen", "4.0.50",
+                                    [("script.module.pil", None, False),
+                                     ("script.module.requests", "2.19.1", False)]))}
+    official = {"script.module.requests": "2.31.0"}
+    r = resolve_tier(TIER, cfg(s, builtin=["script.module.pil"]), [d], feeds, official, set())
+    assert ids(r, d.name) == ["plugin.video.fen"]
+    assert r.problems == []
+
+    r = resolve_tier(TIER, cfg(s), [d], feeds, official, set())
+    assert r.placed == {}
+    assert r.problems == [
+        "omega: dropped plugin.video.fen (unresolvable dependency script.module.pil)"]
+
+
+def test_resolve_builtin_dep_never_listed_even_if_a_source_has_it():
+    s = source("s", ["p"])
+    d = hdir("s")
+    feeds = {d.name: feed(addon_xml("p", "1", [("script.module.pil", "1.1.7", False)]),
+                          addon_xml("script.module.pil", "9.9.9"))}
+    r = resolve_tier(TIER, cfg(s, builtin=["script.module.pil"]), [d], feeds, {}, set())
     assert ids(r, d.name) == ["p"]
     assert r.problems == []

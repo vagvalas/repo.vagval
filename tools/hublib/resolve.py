@@ -68,7 +68,8 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
             entry, parent = todo.pop()
             for req in entry.requires:
                 dep = req.addon_id
-                if req.optional or dep.startswith(_BUILTIN_PREFIXES):
+                if (req.optional or dep.startswith(_BUILTIN_PREFIXES)
+                        or dep in config.builtin):
                     continue
                 if dep in official:
                     if at_least(official[dep], req.version):

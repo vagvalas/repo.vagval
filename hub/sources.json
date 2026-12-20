@@ -8,6 +8,10 @@
   ],
   "owners": {"script.module.resolveurl": "smrzips"},
   "overrides": ["plugin.video.fenlight"],
+  "never": [
+    "repository.redwizard", "repository.bugatsinho", "repository.magicoGR",
+    "repository.umbrella", "repository.kodifitzwell", "plugin.video.gratisred"
+  ],
   "builtin": [
     "audioencoder.kodi.builtin.aac", "audioencoder.kodi.builtin.wma",
     "game.controller.default", "game.controller.keyboard", "game.controller.mouse",

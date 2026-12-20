@@ -129,10 +129,11 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
                 status: Callable[[str], str], problems: List[str]) -> List[AddonEntry]:
-    """Keep entries whose zip answers. An inconclusive check (timeout, 5xx, 429) counts
-    as ok for placement: the new entry stays, so a transient error never downgrades or
-    drops anything, nor makes the consistency pass drop a dependent. Only a missing zip
-    (404/410) falls back to the last good entry while that zip still answers, else drops."""
+    """Keep entries whose zip answers. An inconclusive check (timeout, 5xx, 429, or a
+    redirect to another host, which is not followed) counts as ok for placement: the new
+    entry stays, so a transient error never downgrades or drops anything, nor makes the
+    consistency pass drop a dependent. Only a missing zip (404/410) falls back to the
+    last good entry while that zip still answers, else drops."""
     kept = []  # type: List[AddonEntry]
     for entry in entries:
         url = _zip_url(d.datadir, entry)

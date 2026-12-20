@@ -12,7 +12,11 @@ from xml.sax.saxutils import escape, quoteattr
 
 from hublib.feeds import FeedError
 
-__all__ = ["REPO", "addon_xml", "index_xml", "make_zip", "FakeNet"]
+__all__ = ["REPO", "KODI_UA", "addon_xml", "index_xml", "make_zip", "FakeNet"]
+
+# The Kodi User-Agent the redwizard source sends (hub/sources.json).
+KODI_UA = ("Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 "
+           "Version/21.3-(21.3.0)-Git:20251031")
 
 
 def addon_xml(id, version, requires=(), path=None, summary="") -> bytes:

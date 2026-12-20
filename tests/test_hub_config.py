@@ -5,6 +5,8 @@ import pytest
 
 from hub_fakes import *  # noqa: F401,F403
 from hublib.config import ConfigError, hub_dirs, load_config
+from hublib.feeds import parse_index
+from hublib.resolve import is_repository_addon
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "fixtures", "hub", "sources_small.json")
@@ -76,6 +78,14 @@ def _mutate(raw, mutation):
         raw["builtin"] = ["script.module.pil", ""]
     elif mutation == "owner contradicts another source's pick":
         raw["owners"]["plugin.video.fen"] = "umbrella"
+    elif mutation == "never not a list":
+        raw["never"] = "repository.redwizard"
+    elif mutation == "never with a non-string id":
+        raw["never"] = ["repository.redwizard", 3]
+    elif mutation == "never with an empty id":
+        raw["never"] = ["repository.redwizard", " "]
+    elif mutation == "pick on the never list":
+        raw["never"] = ["repository.redwizard", "plugin.video.umbrella"]
     elif mutation == "user_agent empty":
         s0["user_agent"] = ""
     elif mutation == "user_agent blank":
@@ -101,6 +111,10 @@ def _mutate(raw, mutation):
     ("builtin with a non-string id", "builtin"),
     ("builtin with an empty id", "builtin"),
     ("owner contradicts another source's pick", "plugin.video.fen"),
+    ("never not a list", "never"),
+    ("never with a non-string id", "never"),
+    ("never with an empty id", "never"),
+    ("pick on the never list", "plugin.video.umbrella"),
     ("user_agent empty", "user_agent"),
     ("user_agent blank", "user_agent"),
     ("user_agent not a string", "user_agent"),
@@ -129,8 +143,17 @@ def test_builtin_is_read_as_a_set(tmp_path):
         ["script.module.pil", "inputstream.adaptive"])
 
 
-KODI_UA = ("Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 "
-           "Version/21.3-(21.3.0)-Git:20251031")
+def test_never_defaults_to_empty(small_config):
+    assert small_config.never == frozenset()
+
+
+def test_never_is_read_as_a_set(tmp_path):
+    raw = _raw()
+    raw["never"] = ["repository.redwizard", "plugin.video.gratisred", "repository.redwizard"]
+    p = tmp_path / "sources.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    assert load_config(str(p)).never == frozenset(
+        ["repository.redwizard", "plugin.video.gratisred"])
 
 
 def test_user_agent_defaults_to_none(small_config):
@@ -164,13 +187,34 @@ def test_real_sources_json_is_consistent():
     assert cfg.builtin
 
 
-# Their repos also serve piracy addons, YouTube forks or dead copies: installing one
-# would hand users that whole catalogue.
+# The owner's never list: these repos also serve piracy addons, YouTube forks or dead
+# copies (installing one hands users that whole catalogue), and Gratis Red is piracy.
 NEVER_LISTED = ("repository.redwizard", "repository.bugatsinho", "repository.magicoGR",
-                "repository.umbrella", "repository.kodifitzwell")
+                "repository.umbrella", "repository.kodifitzwell", "plugin.video.gratisred")
 
 
-def test_real_sources_json_never_picks_a_forbidden_repository():
+def test_real_sources_json_keeps_the_never_list():
     cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
-    picked = set(addon for s in cfg.sources for addon in s.pick)
-    assert picked.isdisjoint(NEVER_LISTED)
+    assert set(NEVER_LISTED) <= cfg.never  # load_config refuses a pick on it
+
+
+def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addons():
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    source_of = {d.name: d.source for d in hub_dirs(cfg)}
+    picks = {s.name: set(s.pick) for s in cfg.sources}
+    hub = os.path.join(REPO, "hub")
+    bad = []
+    for name in sorted(os.listdir(hub)):
+        path = os.path.join(hub, name, "addons.xml")
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as f:
+            entries = parse_index(f.read())
+        for addon_id, entry in sorted(entries.items()):
+            if addon_id in cfg.never or addon_id in NEVER_LISTED:
+                bad.append("%s: %s is on the never list" % (name, addon_id))
+            if is_repository_addon(entry) and \
+                    addon_id not in picks.get(source_of.get(name, ""), ()):
+                bad.append("%s: repository addon %s is not a pick of its source"
+                           % (name, addon_id))
+    assert bad == []

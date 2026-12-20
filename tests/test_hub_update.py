@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 import hub_fakes  # noqa: F401  (sets up sys.path)
-from hub_fakes import REPO, FakeNet, addon_xml, index_xml, make_zip
+from hub_fakes import KODI_UA, REPO, FakeNet, addon_xml, index_xml, make_zip
 
 import make_hub
 from hublib.config import hub_dirs, load_config
@@ -50,11 +50,13 @@ LIBS = {"name": "libs", "kind": "feed", "pick": [LIB],
         "dirs": [{"name": "main", "info": LIBS_INFO, "datadir": LIBS_DATA}]}
 
 
-def write_config(tmp_path, sources, tiers):
+def write_config(tmp_path, sources, tiers, never=None):
     raw = {"schema": 1, "base_url": HUB,
            "tiers": [{"name": t, "minversion": TIERS[t][0], "maxversion": TIERS[t][1],
                       "official": OFFICIAL[t]} for t in tiers],
            "owners": {}, "overrides": [], "sources": list(sources)}
+    if never is not None:
+        raw["never"] = list(never)
     path = tmp_path / "sources.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
     return str(path)
@@ -83,9 +85,9 @@ def setup_root(tmp_path, own=(), released=(), repository_addon=True):
     return str(root)
 
 
-def env(tmp_path, sources=(UMBRELLA,), tiers=("omega",), **root_kw):
+def env(tmp_path, sources=(UMBRELLA,), tiers=("omega",), never=None, **root_kw):
     """(config, config path, repo root, hub root)."""
-    path = write_config(tmp_path, sources, tiers)
+    path = write_config(tmp_path, sources, tiers, never)
     root = setup_root(tmp_path, **root_kw)
     return load_config(path), path, root, os.path.join(root, "hub")
 
@@ -1037,9 +1039,6 @@ def test_every_released_dir_has_a_valid_index_and_md5_after_a_mixed_run(tmp_path
 
 # ---------------------------------------------------------------- per-source User-Agent
 
-KODI_UA = ("Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 "
-           "Version/21.3-(21.3.0)-Git:20251031")
-
 
 def test_source_user_agent_is_used_for_its_index_and_zip_checks(tmp_path):
     cfg, _, root, hub = env(tmp_path, sources=(dict(UMBRELLA, user_agent=KODI_UA), LIBS))
@@ -1089,3 +1088,78 @@ def test_picked_repository_addon_is_listed_with_its_dirs(tmp_path):
     assert d.findtext("info") == "https://dev.example/addons.xml"
     assert d.findtext("checksum") == "https://dev.example/addons.xml.md5"
     assert d.findtext("datadir") == "https://dev.example/zips/"
+
+
+# ---------------------------------------------------------------- never-listed / repository deps
+
+def test_update_never_lists_a_repository_addon_that_a_pick_imports(tmp_path):
+    cfg, _, root, hub = env(tmp_path)
+    net = make_net(feed=((UMB, "6.8.04", [("repository.umbrella", None, False)]),
+                         ("repository.umbrella", "2.2.6")))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {}
+    assert report.problems == [
+        "omega: repository.umbrella refused: a repository addon is listed only as an "
+        "explicit pick",
+        "omega: dropped plugin.video.umbrella (needs repository.umbrella, a repository "
+        "addon nobody picks)"]
+
+
+def test_update_never_lists_a_never_listed_dependency(tmp_path):
+    cfg, _, root, hub = env(tmp_path, never=["script.module.gearsscrapers"])
+    net = make_net(feed=((UMB, "6.8.04", [("script.module.gearsscrapers", None, False)]),
+                         ("script.module.gearsscrapers", "1.7.6")))
+    report = run_update(cfg, hub, root, net)
+    assert versions(hub, UMB_DIR) == {}
+    assert report.problems == [
+        "omega: script.module.gearsscrapers refused: on the never list",
+        "omega: dropped plugin.video.umbrella (needs script.module.gearsscrapers, which is "
+        "on the never list)"]
+
+
+def test_main_exits_2_when_a_pick_is_on_the_never_list(tmp_path, capsys):
+    path = write_config(tmp_path, (UMBRELLA,), ("omega",), never=[UMB])
+    root = setup_root(tmp_path)
+    rc = main(["update", "--sources", path, "--hub", os.path.join(root, "hub"),
+               "--repo-root", root])
+    assert rc == 2
+    assert "never" in capsys.readouterr().err
+    assert not os.path.exists(os.path.join(root, "hub"))
+
+
+def test_zip_check_of_a_shared_zip_url_runs_once_per_user_agent(tmp_path):
+    # Two sources on one datadir: srca (Kodi 21 only) and srcb (Kodi 22+) both pull
+    # script.module.dep from it, each with its own User-Agent. The host answers only
+    # srcb's: the check of srca must not be reused for srcb.
+    shared = "https://shared.example/zips/"
+    dep = "script.module.dep"
+    srca = {"name": "srca", "kind": "feed", "pick": ["plugin.a"], "user_agent": "UA-A",
+            "dirs": [{"name": "main", "info": "https://shared.example/a.xml",
+                      "datadir": shared, "maxversion": "21.89.99"}]}
+    srcb = {"name": "srcb", "kind": "feed", "pick": ["plugin.b"], "user_agent": "UA-B",
+            "dirs": [{"name": "main", "info": "https://shared.example/b.xml",
+                      "datadir": shared, "minversion": "21.90.0"}]}
+    cfg, _, root, hub = env(tmp_path, sources=(srca, srcb), tiers=("omega", "piers"))
+
+    def zip_url(addon_id):
+        return "%s%s/%s-1.0.zip" % (shared, addon_id, addon_id)
+
+    class ByAgent(FakeNet):
+        def url_status(self, url, user_agent=None):
+            FakeNet.url_status(self, url, user_agent)
+            return "ok" if url != zip_url(dep) or user_agent == "UA-B" else "missing"
+
+    pages = {u: index_xml(addon_xml("script.module.requests", "2.31.0"))
+             for u in OFFICIAL.values()}
+    pages["https://shared.example/a.xml"] = index_xml(
+        addon_xml("plugin.a", "1.0", [(dep, None, False)]), addon_xml(dep, "1.0"))
+    pages["https://shared.example/b.xml"] = index_xml(
+        addon_xml("plugin.b", "1.0", [(dep, None, False)]), addon_xml(dep, "1.0"))
+    net = ByAgent(pages)
+    report = run_update(cfg, hub, root, net)
+    checks = [(url, ua) for kind, url, ua in net.agents if kind == "check"]
+    assert checks.count((zip_url(dep), "UA-A")) == 1
+    assert checks.count((zip_url(dep), "UA-B")) == 1
+    assert versions(hub, "srca-main-omega") == {}
+    assert versions(hub, "srcb-main-piers") == {"plugin.b": "1.0", dep: "1.0"}
+    assert "script.module.dep: zip missing, dropped" in report.problems

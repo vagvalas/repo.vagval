@@ -34,6 +34,10 @@ Once the bot runs, don't hand-edit `hub/<dir>/addons.xml`: the next run rewrites
 ### Adding or removing an addon from a developer that is already linked
 Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change once `HUB_ENABLED` is on.
 
+### `overrides` and `never` in `hub/sources.json`
+- `overrides` lets the hub list an id that repository.vagval also serves. `plugin.video.fenlight` is there because `matrix/` still holds the orphan Fen Light 2.0.07, while the hub lists Fen Light+ from thejason40. Drop the override when that orphan is retired from `matrix/`.
+- `never` lists ids the hub never lists, as a pick or as a dependency, whoever offers them: repository addons whose repos also serve piracy addons or YouTube forks, and piracy addons. Picking one is a config error. A repository addon is listed only when its own source picks it, never pulled in as a dependency.
+
 ### Linking a new developer
 Add a source to `hub/sources.json`, then run by hand, from the repository root:
 

@@ -1,13 +1,16 @@
 """Applying a preset: what it needs from Kodi (PresetOps), and Phase B (run_preset_setup, spec §6.4).
 
-PresetOps is KodiOps plus the four things only a preset does: set a Kodi setting, set an addon's setting, set a skin
-setting, and wait. The Kodi side is vagval.kodi.env.KodiPlatformOps; tests use helpers.FakePresetOps.
+PresetOps is KodiOps plus the things only a preset does: set a Kodi setting, set an addon's setting, set a skin
+setting, wait, and say which addons Kodi's repositories have. The Kodi side is vagval.kodi.env.KodiPlatformOps; tests
+use helpers.FakePresetOps.
 
 Phase B runs from the preset marker (preset_pending.json), which carries the preset cut down to its ticked parts, so
 it needs no catalog. Its steps, in order (each runs only when the preset has something for it):
 1. "repository": repository.vagval enabled and re-read (ensure_repository), when anything is to be installed.
 2. "replace:<old>": an addon a ticked one replaces is disabled and its addons/ folder removed (its addon_data stays).
-3. "install:<id>": the language resource, the skin, then the addons (presets.install_order), through Kodi.
+3. "install:<id>": the language resource, the skin, then the addons (presets.install_order), through Kodi. Kodi is
+   asked once per run which addons its repositories have (PresetOps.installable_ids): one they do not have fails at
+   once instead of waiting PRESET_INSTALL_TIMEOUT_S, and is retried like one that timed out.
 4. "settings:language", "settings:subtitles", "settings:kodi": the Kodi settings of those parts, by JSON-RPC.
 5. "skin": switch to the skin, then its skin settings.
 6. "settings:look": the lookandfeel.* Kodi settings, after the switch, since Kodi checks them against the skin.
@@ -15,10 +18,11 @@ it needs no catalog. Its steps, in order (each runs only when the preset has som
 8. "logins" (smart reset only): the logins Phase A saved, put back through Kodi (an addon of the preset that did not
    install keeps them waiting for a retry).
 Each finished step is added to the marker's done list, with the failures it had, before the next one starts: a Kodi
-killed mid-way resumes at the next start with the first step not done. The attempt is counted before any work and
-the setup given up after firstrun.MAX_ATTEMPTS. A step never stops the run for something that failed: that is
-recorded (SetupResult.failures) and the setup goes on. Kodi shutting down stops it before the next step, and an
-install or skin switch that fails because of it is no failure: that step runs again at the next start.
+killed mid-way resumes at the next start with the first step not done. The attempt is counted before any work (never
+while Kodi is shutting down: then nothing starts) and the setup given up after firstrun.MAX_ATTEMPTS. A step never
+stops the run for something that failed: that is recorded (SetupResult.failures) and the setup goes on. Kodi shutting
+down stops it before the next step, and an install or skin switch that fails because of it is no failure: that step
+runs again at the next start.
 
 Files go through the FS passed in, Kodi through PresetOps. Pure Python, no Kodi imports.
 """
@@ -27,7 +31,7 @@ import dataclasses
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from .firstrun import MAX_ATTEMPTS, KodiOps
 from .fs import FS
@@ -88,6 +92,12 @@ class PresetOps(KodiOps):
     @abstractmethod
     def wait(self, seconds: float) -> bool:
         """Wait; True when Kodi is shutting down."""
+
+    def installable_ids(self) -> Optional[Iterable[str]]:
+        """The ids of the addons Kodi can install from its repositories now (installed ones may be among them); None
+        when Kodi does not say. Compared ignoring case; an empty answer says nothing either. This default never
+        says."""
+        return None
 
 
 def _item(kind: Optional[str], value: str) -> Any:
@@ -321,6 +331,8 @@ class _PhaseB:
         self.preset = preset
         self.labels = _labels(preset)
         self.notes = []  # type: List[str]
+        self._installable = None  # type: Optional[Set[str]]  # PresetOps.installable_ids, lower case; None: unknown
+        self._asked = False
 
     # ---- the steps ----
 
@@ -381,10 +393,22 @@ class _PhaseB:
 
         return run
 
+    def _offered(self, addon_id: str) -> bool:
+        """False when Kodi's repositories do not have addon_id; True when they do, or when Kodi does not say. Kodi is
+        asked the first time this run needs it (PresetOps.installable_ids)."""
+        if not self._asked:
+            self._asked = True
+            ids = self.ops.installable_ids()
+            self._installable = {i.lower() for i in ids} if ids else None
+        return self._installable is None or addon_id.lower() in self._installable
+
     def _installer(self, addon_id: str) -> Callable[[List[str]], bool]:
         def run(failures: List[str]) -> bool:
             if self.ops.has_addon(addon_id):
                 _ensure_enabled(self.ops, addon_id)
+            elif not self._offered(addon_id):  # no wait for what can never come: the same failure as a timeout
+                failures.append("install:" + addon_id)
+                self.notes.append("install:%s: not available in Kodi's repositories" % addon_id)
             elif self.ops.install_addon(addon_id, PRESET_INSTALL_TIMEOUT_S):
                 _ensure_enabled(self.ops, addon_id)
             elif self.ops.aborting():
@@ -535,7 +559,8 @@ def run_preset_setup(
 ) -> Optional[SetupResult]:
     """Phase B of the preset the marker names (see the module docstring); None when there is no marker.
 
-    The attempt is counted in the marker before any work (OSError propagates, nothing done). Past MAX_ATTEMPTS, or
+    Kodi already shutting down: "aborted" at once, nothing done and no attempt counted. Otherwise the attempt is
+    counted in the marker before any work (OSError propagates, nothing done). Past MAX_ATTEMPTS, or
     when the marker's preset does not parse, the setup is given up: status "gave_up", failures ["gave_up"] (see
     _give_up, _unusable). Kodi shutting down gives "aborted": the marker stays with the steps done so far, nothing is
     recorded. Otherwise every step runs; the install record is written (InstallRecord: the preset, complete, its
@@ -555,6 +580,8 @@ def run_preset_setup(
         preset = preset_from_dict(marker.preset)
     except PresetError:
         return _unusable(fs, paths, marker)
+    if ops.aborting():  # Kodi is shutting down: a start it cuts short must not use up one of the attempts
+        return _PhaseB(fs, paths, ops, km, marker, preset).result("aborted")
     marker = dataclasses.replace(marker, attempts=max(marker.attempts, 0) + 1)
     write_preset_marker(fs, paths, marker)
     if marker.attempts > MAX_ATTEMPTS:

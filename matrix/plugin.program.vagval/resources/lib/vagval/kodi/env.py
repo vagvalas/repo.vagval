@@ -12,7 +12,7 @@ import json
 import os
 import shutil
 import socket
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 import xbmc
 import xbmcaddon
@@ -262,6 +262,9 @@ _SKIN_SETTING = "lookandfeel.skin"
 _CLOSES_ITSELF = "Kodi will close by itself when it finishes."
 _REOPEN = "Open Kodi again to finish."
 _REOPEN_PLATFORMS = ("tvos", "ios")
+# How Addons.GetAddons is asked which addons Kodi can install: "all" (installed and offered), else, for a Kodi that
+# does not take "all", only those not installed.
+_GETADDONS_ASKS = ({"installed": "all", "properties": ["installed"]}, {"installed": False})
 
 
 _last_warning = [""]  # the last JSON-RPC warning logged, so a poll that gets the same answer logs it once
@@ -327,6 +330,19 @@ class KodiPlatformOps(PresetOps):
             if self._monitor.waitForAbort(_POLL_S):  # Kodi is shutting down
                 return False
             waited += _POLL_S
+
+    def installable_ids(self) -> Optional[Set[str]]:
+        """Addons.GetAddons with installed "all" (what is installed and what Kodi's repositories offer), or, where a
+        Kodi does not take "all", installed false (only what they offer). None when neither gives a list of addons."""
+        for params in _GETADDONS_ASKS:
+            result = _rpc("Addons.GetAddons", params).get("result")
+            rows = result.get("addons") if isinstance(result, dict) else None
+            if isinstance(rows, list):
+                ids = {row["addonid"].lower() for row in rows
+                       if isinstance(row, dict) and isinstance(row.get("addonid"), str)}  # fmt: skip
+                if ids:
+                    return ids
+        return None
 
     def is_enabled(self, addon_id: str) -> bool:
         reply = _rpc("Addons.GetAddonDetails", {"addonid": addon_id, "properties": ["enabled"]})

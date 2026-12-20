@@ -456,6 +456,10 @@ msgctxt "#30274"
 msgid "Installs {count} addons and applies the ticked settings. These old addons are replaced by their new versions: {names}. Continue?"
 msgstr ""
 
+msgctxt "#30277"
+msgid "You're offline. Setup continues the next time Kodi starts."
+msgstr ""
+
 msgctxt "#30280"
 msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. A backup is made first. Continue?"
 msgstr ""

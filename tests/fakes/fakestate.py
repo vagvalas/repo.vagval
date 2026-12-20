@@ -53,6 +53,9 @@ class FakeKodi:
         self.conditions = set()  # type: Set[str]  # lower-case conditions that are true
         self.windows = set()  # type: Set[str]  # lower-case names of the dialogs that are on screen
         self.installed = {}  # type: Dict[str, bool]  # lower-case addon id -> enabled
+        # Addons.GetAddons: the ids Kodi's repositories offer besides what is installed; None: it answers an error
+        self.repo_addons = None  # type: Optional[Set[str]]
+        self.getaddons_all = True  # False: an older Kodi that refuses {"installed": "all"} (Invalid params)
         self.skin = "skin.estuary"
         self.skin_confirm = True  # changing the skin asks "keep this skin?" in yesnodialog
         self.skin_keeps = True  # ...and a click on it keeps the new skin
@@ -293,6 +296,8 @@ class FakeKodi:
             if "enabled" in params.get("properties", []):
                 details["enabled"] = self.installed[addon]
             return {"result": {"addon": details}}
+        if method == "Addons.GetAddons":
+            return self._get_addons(params)
         if method == "Settings.SetSettingValue" and params.get("setting") == "lookandfeel.skin":
             return self._set_skin(str(params.get("value")))
         if method == "Settings.GetSettingValue":
@@ -306,6 +311,28 @@ class FakeKodi:
         if method == "Settings.SetSettingValue":
             return self._set_kodi_setting(str(params.get("setting")), params.get("value"))
         return {"error": {"code": -32601, "message": "Method not found."}}
+
+    def _get_addons(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Addons.GetAddons over STATE.installed and STATE.repo_addons. As Kodi does, an answer with no addons has no
+        "addons" key."""
+        if self.repo_addons is None:
+            return {"error": {"code": -32601, "message": "Method not found."}}
+        installed = params.get("installed", True)
+        if installed == "all" and not self.getaddons_all:
+            return {"error": {"code": -32602, "message": "Invalid params."}}
+        offered = {addon.lower() for addon in self.repo_addons} - set(self.installed)
+        if installed == "all":
+            ids = set(self.installed) | offered
+        elif installed is False:
+            ids = offered
+        else:
+            ids = set(self.installed)
+        rows = [{"addonid": addon, "type": "xbmc.python.pluginsource", "installed": addon in self.installed}
+                for addon in sorted(ids)]  # fmt: skip
+        result = {"limits": {"start": 0, "end": len(rows), "total": len(rows)}}  # type: Dict[str, Any]
+        if rows:
+            result["addons"] = rows
+        return {"result": result}
 
     def _set_kodi_setting(self, setting: str, value: Any) -> Dict[str, Any]:
         """Kodi stores a value of the kind the setting has and refuses any other (a bool is not a number)."""

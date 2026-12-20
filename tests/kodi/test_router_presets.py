@@ -352,6 +352,38 @@ def test_on_top_lists_what_installed_first_and_shows_each_step(fakes):
     assert fakes.progress[-1] == ("close", ())
 
 
+def test_an_addon_kodis_repositories_do_not_have_fails_without_waiting(fakes):
+    """I2: Kodi says which addons it can install (Addons.GetAddons); one its repositories do not have fails at once,
+    in virtual time, instead of after the install timeout, and is offered for a retry like one that timed out."""
+    fakes.repo_addons = {"service.subtitles.greeksubs"}  # Umbrella is not among them
+    fakes.multiselect_answer = [2, 3]  # the Movies header and Umbrella's row
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True, False])  # Continue; no retry now
+    install_preset()
+    assert installs() == [] and sum(fakes.waits) < 60  # the repository's settle time, never the 300 s install wait
+    assert messages("yesno")[-1].endswith(RETRY_NOW) and "Umbrella" in messages("yesno")[-1]
+    assert read_record(LocalFS(), paths()).failed_parts == ["addon:plugin.video.umbrella"]
+
+
+def test_an_addon_kodis_repositories_have_is_installed(fakes):
+    fakes.repo_addons = {"plugin.video.umbrella"}
+    fakes.after_builtin("InstallAddon(plugin.video.umbrella)", then_has_addon=True, after=2.0)
+    fakes.multiselect_answer = [2, 3]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert installs() == ["InstallAddon(plugin.video.umbrella)"] and sum(fakes.waits) < 60
+    assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
+
+
+def test_an_install_is_waited_for_when_kodi_does_not_say_what_it_can_install(fakes):
+    fakes.multiselect_answer = [2, 3]  # Addons.GetAddons answers an error (the fake's default)
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True, False])
+    install_preset()
+    assert installs() == ["InstallAddon(plugin.video.umbrella)"] and sum(fakes.waits) >= 300
+
+
 def test_failed_parts_are_offered_again_and_retried(fakes):
     fakes.multiselect_answer = [2, 3]  # the Movies header and Umbrella's row
     fakes.select_answers = [0]

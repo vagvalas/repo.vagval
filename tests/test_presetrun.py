@@ -195,6 +195,48 @@ def test_a_present_addon_is_enabled_instead_of_installed(tmp_path):
     assert (r.status, r.installed) == ("ready", ["plugin.video.umbrella"])
 
 
+def test_an_addon_kodis_repositories_do_not_have_fails_at_once_like_a_timeout(tmp_path):
+    """I2: Kodi is asked once per run which addons it can install (case aside); one it cannot is not waited for: it
+    fails at once, and is retried like an install that timed out."""
+    fs, paths = at(tmp_path)
+    known = {"Resource.Language.El_GR", "SKIN.confluence", "plugin.video.AliveGR", "service.subtitles.greeksubs"}
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, known=known)
+    write_preset_marker(fs, paths, marker_for(ALL))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert "plugin.video.umbrella" not in ops.install_calls and len(ops.install_calls) == 4
+    assert r.failures == ["install:plugin.video.umbrella", "layout-missing:plugin.video.umbrella"]
+    assert r.retry == ["addon:plugin.video.umbrella", "layout:plugin.video.umbrella"]
+    assert read_record(fs, paths).failed_parts == r.retry
+    assert r.notes == ["install:plugin.video.umbrella: not available in Kodi's repositories"]
+    assert ops.known_asked == 1
+
+
+def test_an_addon_kodis_repositories_have_is_installed(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, known=INSTALLABLE)
+    write_preset_marker(fs, paths, marker_for(ALL))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert len(ops.install_calls) == 5 and (r.status, r.failures, r.notes) == ("ready", [], [])
+    assert ops.known_asked == 1
+
+
+def test_installs_are_waited_for_when_kodi_does_not_say_what_it_can_install(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval"}, installable={"plugin.video.alivegr"}, known=set())
+    write_preset_marker(fs, paths, marker_for({"addon:plugin.video.alivegr", "addon:plugin.video.umbrella"}))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert ops.install_calls == ["plugin.video.alivegr", "plugin.video.umbrella"]  # an empty answer says nothing
+    assert (r.failures, r.notes) == (["install:plugin.video.umbrella"], [])
+
+
+def test_kodi_is_not_asked_what_it_can_install_when_nothing_needs_installing(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval", "plugin.video.umbrella"}, known=set())
+    write_preset_marker(fs, paths, marker_for({"addon:plugin.video.umbrella"}))
+    assert run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock()).status == "ready"
+    assert ops.known_asked == 0
+
+
 def test_without_the_repository_installs_still_try(tmp_path):
     fs, paths = at(tmp_path)
     ops = FakePresetOps(installable={"plugin.video.umbrella"})
@@ -225,13 +267,17 @@ def test_each_step_is_saved_before_the_next_and_shutdown_keeps_the_marker(tmp_pa
     assert read_record(fs, paths) is None
 
 
-def test_shutdown_before_the_first_step_keeps_the_marker_with_the_attempt_counted(tmp_path):
+def test_a_setup_never_starts_while_kodi_shuts_down_and_counts_no_attempt(tmp_path):
+    """F1: Kodi is already shutting down: "aborted" before the attempt is counted, the marker as it was."""
     fs, paths = at(tmp_path)
     ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, abort_after_installs=0)
-    write_preset_marker(fs, paths, marker_for(ALL))
-    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
-    m = read_preset_marker(fs, paths)
-    assert r.status == "aborted" and (m.done, m.attempts) == ([], 1) and ops.events == []
+    write_preset_marker(fs, paths, marker_for(ALL, attempts=2))
+    before = read(paths.preset_marker)
+    ui = RecordingUI()
+    r = run_preset_setup(fs, paths, ops, KM, ui, Clock())
+    assert (r.status, r.failures, r.retry, r.name) == ("aborted", [], [], "Confluence GR")
+    assert read(paths.preset_marker) == before and ops.events == [] and ui.steps == []
+    assert read_record(fs, paths) is None
 
 
 def test_an_install_cut_short_by_shutdown_is_no_failure_and_runs_again(tmp_path):

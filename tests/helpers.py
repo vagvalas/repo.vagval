@@ -382,7 +382,9 @@ def preset_dict(**over) -> dict:
 class FakePresetOps(PresetOps):
     """Kodi as a preset run sees it. present: installed addons (exact ids); installable: what InstallAddon can get;
     disabled: installed but disabled; rejected_settings / rejected_addon_settings: Kodi settings and (addon, setting)
-    pairs Kodi refuses; abort_after_installs: aborting() turns True once that many installs were made.
+    pairs Kodi refuses; abort_after_installs: aborting() turns True once that many installs were made; known: what
+    installable_ids answers (the ids Kodi's repositories have; None: Kodi does not say), each call counted in
+    known_asked.
 
     Every call is in `events`, one entry each: "install:<id>", "enable:<id>:<bool>", "refresh",
     "skin:<id>", "set:<setting>", "addon:<addon>:<setting>" and "skinsetting:<setting>". The other lists hold what
@@ -391,7 +393,7 @@ class FakePresetOps(PresetOps):
 
     def __init__(
         self, platform="osx", present=(), installable=(), disabled=(), skin="skin.estuary", skin_ok=True,
-        rejected_settings=(), rejected_addon_settings=(), abort_after_installs=None,
+        rejected_settings=(), rejected_addon_settings=(), abort_after_installs=None, known=None,
     ):  # fmt: skip
         self.platform = platform
         self.present = set(present)
@@ -402,6 +404,8 @@ class FakePresetOps(PresetOps):
         self.rejected_settings = set(rejected_settings)
         self.rejected_addon_settings = set(rejected_addon_settings)
         self.abort_after_installs = abort_after_installs
+        self.known = known
+        self.known_asked = 0
         self.install_calls = []  # type: List[str]
         self.enabled_calls = []  # type: List[Tuple[str, bool]]
         self.refreshed = 0
@@ -427,6 +431,10 @@ class FakePresetOps(PresetOps):
             self.present.add(addon_id)
             return True
         return addon_id in self.present
+
+    def installable_ids(self):
+        self.known_asked += 1
+        return None if self.known is None else set(self.known)
 
     def is_enabled(self, addon_id):
         return addon_id in self.present and addon_id not in self.disabled

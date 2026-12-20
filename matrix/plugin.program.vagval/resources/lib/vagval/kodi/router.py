@@ -3,8 +3,8 @@
 route(sys.argv) runs one plugin call: argv is [base_url, handle, "?action=...&..."]. A screen (home, presets, backups,
 maintenance, about) is a directory listing; every other action is what a clicked item does (Kodi runs it
 with handle -1) and shows dialogs. service_main() runs once at Kodi start: it finishes a pending install, runs Phase B
-of a waiting preset (after a smart reset, or an On top setup Kodi stopped), checks for a preset update once a day,
-and returns.
+of a waiting preset (after a smart reset, or an On top setup Kodi stopped; offline or while Kodi shuts down it waits
+for the next start), checks for a preset update once a day, and returns.
 
 Installing a preset (the "preset" action, spec §6.3-6.4): the checklist (everything ticked), the mode question (On
 top or Smart reset), the question that says what will happen, then Phase A in a progress dialog. A smart reset closes
@@ -757,7 +757,9 @@ def _setup_work(fs: FS, paths: WizardPaths) -> bool:
 
 def _first_start() -> None:
     """Holding the busy lock: v2's first start (an install or restore to finish, an interrupted change to offer the
-    backup of), then, unless that found an interrupted change, Phase B of a waiting preset in the background."""
+    backup of), then, unless that found an interrupted change, Phase B of a waiting preset in the background. Phase B
+    waits for the next start, with no attempt counted, while Kodi shuts down, and while the device is offline (the
+    keepmap fetch failed with "network", as the preset flow tells it): a notification says so."""
     window = xbmcgui.Window(HOME_WINDOW)
     holder = window.getProperty(FIRSTRUN_PROPERTY)
     if holder:
@@ -767,7 +769,10 @@ def _first_start() -> None:
     try:
         fs, paths = KodiFS(), ui.wizard_paths()
         # The keepmap is fetched only when there is work: no network call on an ordinary Kodi start.
-        km = ui.load_keepmap(kodi.make_kodi_opener()) if _setup_work(fs, paths) else ui.bundled_keepmap()
+        if _setup_work(fs, paths):
+            km, fetch_error = ui.load_keepmap_and_fetch_error(kodi.make_kodi_opener())
+        else:
+            km, fetch_error = ui.bundled_keepmap(), ""
 
         def restore(backup_zip: str) -> None:
             _restore_with(backup_zip, km)
@@ -777,9 +782,16 @@ def _first_start() -> None:
         first = run_first_start(fs, paths, ops, km, restore=restore)
         if first is not None and first.status == "interrupted":
             return  # the waiting preset was forgotten with the change it belonged to
+        if (first is not None and first.status == "aborted") or ops.aborting():
+            return  # Kodi is shutting down: Phase B starts at the next start, with no attempt used up
         marker = read_preset_marker(fs, paths)
-        if marker is not None:
-            _setup_then_retry(marker.preset_id, ops, km, ui.BackgroundSetupUI)
+        if marker is None:
+            return
+        if fetch_error == "network":  # its installs could only time out: the attempt is kept for a start online
+            ui.log("offline: the setup of %s waits for the next start" % marker.preset_id)
+            ui.notify(text(S.SETUP_WAITS_OFFLINE))
+            return
+        _setup_then_retry(marker.preset_id, ops, km, ui.BackgroundSetupUI)
     finally:
         window.clearProperty(FIRSTRUN_PROPERTY)
 

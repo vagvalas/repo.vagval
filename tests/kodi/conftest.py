@@ -19,7 +19,7 @@ if FAKES in sys.path:
     sys.path.remove(FAKES)
 sys.path.insert(0, FAKES)
 
-from fakestate import STATE  # noqa: E402  (needs the path above)
+from fakestate import ADDON_DIR, STATE  # noqa: E402  (needs the path above)
 
 
 @pytest.fixture(autouse=True)
@@ -77,14 +77,17 @@ PRESET_KODI_SETTINGS = {
 
 @pytest.fixture
 def preset_env(fakes):
-    """A Kodi for the preset screens: the catalog (one preset, helpers.preset_dict()) is served at PRESETS_URL,
-    repository.vagval is installed, the skin in use is skin.confluence, Kodi has every setting the preset sets
-    (PRESET_KODI_SETTINGS) and the home and temp folders are helpers.make_reset_home's."""
+    """A Kodi for the preset screens, online: the catalog (one preset, helpers.preset_dict()) is served at PRESETS_URL
+    and the bundled keepmap at KEEPMAP_URL, repository.vagval is installed, the skin in use is skin.confluence, Kodi
+    has every setting the preset sets (PRESET_KODI_SETTINGS) and the home and temp folders are
+    helpers.make_reset_home's."""
     from helpers import make_reset_home, preset_dict
-    from vagval import PRESETS_URL
+    from vagval import KEEPMAP_URL, PRESETS_URL
 
     preset = preset_dict()
     fakes.opener.serve(PRESETS_URL, json.dumps({"schema": 1, "presets": [preset]}).encode("utf-8"))
+    with open(os.path.join(ADDON_DIR, "resources", "keepmap.json"), "rb") as fh:
+        fakes.opener.serve(KEEPMAP_URL, fh.read())
     fakes.installed["repository.vagval"] = True
     fakes.skin = "skin.confluence"
     wanted = {key for part in ("language", "subtitles", "kodi_settings") for key in preset[part]}

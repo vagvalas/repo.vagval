@@ -635,6 +635,33 @@ def test_install_addon_polls_with_json_rpc_until_kodi_reports_the_addon(fakes):
     assert not any("HasAddon" in condition for condition in fakes.cond_log)
 
 
+def getaddons_calls(fakes):
+    return [call["params"] for call in fakes.jsonrpc if call["method"] == "Addons.GetAddons"]
+
+
+def test_installable_ids_are_what_kodi_has_installed_and_can_install(fakes):
+    fakes.installed["plugin.video.seren"] = True
+    fakes.repo_addons = {"plugin.video.Umbrella"}
+    assert KodiPlatformOps().installable_ids() == {"plugin.video.seren", "plugin.video.umbrella"}
+    assert getaddons_calls(fakes) == [{"installed": "all", "properties": ["installed"]}]
+
+
+def test_installable_ids_ask_for_the_addons_not_installed_where_all_is_refused(fakes):
+    fakes.installed["plugin.video.seren"] = True
+    fakes.repo_addons = {"plugin.video.umbrella"}
+    fakes.getaddons_all = False
+    assert KodiPlatformOps().installable_ids() == {"plugin.video.umbrella"}
+    assert getaddons_calls(fakes) == [{"installed": "all", "properties": ["installed"]}, {"installed": False}]
+
+
+@pytest.mark.parametrize("reply", [None, "not json", {"result": {"limits": {"total": 0}}}, {"result": "OK"}])
+def test_installable_ids_are_none_when_kodi_gives_no_usable_answer(fakes, reply):
+    if reply is not None:  # None: the fake answers an error ("Method not found")
+        fakes.jsonrpc_replies["Addons.GetAddons"] = reply
+    assert KodiPlatformOps().installable_ids() is None
+    assert len(getaddons_calls(fakes)) == 2
+
+
 # ---- KodiPlatformOps: enabling, repositories, skin, dialogs -------------------------------------------
 
 

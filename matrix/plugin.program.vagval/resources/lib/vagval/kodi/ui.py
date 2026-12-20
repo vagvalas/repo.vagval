@@ -171,6 +171,7 @@ class S:
     REPLACE_FAILED = 30272
     INSTALLED_LIST = 30273
     CONFIRM_ON_TOP_REPLACES = 30274
+    SETUP_WAITS_OFFLINE = 30277
     CONFIRM_FULL_RESET = 30280
     CONFIRM_FULL_RESET_AGAIN = 30281
     DNS_CHECKING = 30290
@@ -319,13 +320,19 @@ def _cache_file(name: str) -> str:
 def load_keepmap(opener: Opener) -> KeepMap:
     """The published keepmap when it can be fetched and is valid (and then kept in the wizard's cache), else the copy
     fetched last time, else the bundled one (remote.load_document)."""
+    return load_keepmap_and_fetch_error(opener)[0]
+
+
+def load_keepmap_and_fetch_error(opener: Opener) -> Tuple[KeepMap, str]:
+    """(keepmap, fetch_error): load_keepmap's keepmap, and remote.load_document's fetch_error ("" when the fetch
+    worked; "network" means the device is offline)."""
     km, source, fetch_error = load_document(
         KodiFS(), lambda: fetch_bytes(KEEPMAP_URL, opener), parse_keepmap, _cache_file("keepmap.json"),
         BUNDLED_KEEPMAP,
     )  # fmt: skip
     if fetch_error:
         log("the keepmap could not be fetched (%s): using the %s one" % (fetch_error, source or "bundled"))
-    return km if km is not None else bundled_keepmap()  # the bundled one always parses; if not, say why
+    return (km if km is not None else bundled_keepmap()), fetch_error  # the bundled one always parses; if not, say why
 
 
 def presets_url() -> str:

@@ -17,6 +17,7 @@ from fakestate import STATE
 from helpers import preset_dict
 from vagval import DNS_HELP_URL, KEEPMAP_URL, PRESETS_URL
 from vagval.core.dns import help_text, parse_dns_help
+from vagval.core.firstrun import FirstRunResult
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallOutcome
 from vagval.core.presets import preset_from_dict, preset_to_dict, select_parts
@@ -55,6 +56,7 @@ SUBTITLE_SETTINGS = [
     "subtitles.languages", "subtitles.fontsize", "subtitles.colorpick", "subtitles.tv", "locale.subtitlelanguage",
 ]  # fmt: skip
 UPDATE_NOTICE = "Preset Confluence GR v1.0.1 is out. Open the wizard to update."
+SETUP_WAITS_OFFLINE = "You're offline. Setup continues the next time Kodi starts."
 S = "2026-12-19 10:00:00"
 LOGINS = {"plugin.video.fenlight": {"trakt.token": "T"}}  # a db store: it waits while the addon's database is missing
 
@@ -110,12 +112,12 @@ def set_ids():
     return [r["params"]["setting"] for r in STATE.jsonrpc if r["method"] == "Settings.SetSettingValue"]
 
 
-def write_marker(mode="smart", parts=("subtitles",), applied_at=S):
+def write_marker(mode="smart", parts=("subtitles",), applied_at=S, attempts=0):
     """The preset marker Phase A leaves: Confluence GR cut down to parts."""
     preset = preset_from_dict(preset_dict())
     write_preset_marker(LocalFS(), paths(), PresetMarker(
         "confluence-gr", "Confluence GR", "1.0.0", mode, list(parts), preset_to_dict(select_parts(preset, parts)),
-        applied_at=applied_at,
+        applied_at=applied_at, attempts=attempts,
     ))  # fmt: skip
 
 
@@ -535,6 +537,52 @@ def test_service_shows_nothing_when_kodi_shuts_down_during_phase_b(fakes, preset
     service_main()
     assert fakes.dialogs == []  # no result, no error and no update notice while Kodi closes
     assert read_preset_marker(LocalFS(), paths()) is not None  # Phase B goes on at the next start
+
+
+def test_service_starts_no_phase_b_while_kodi_shuts_down(fakes, preset_env, monkeypatch):  # F1
+    write_marker(attempts=1)
+    monkeypatch.setattr(router, "run_preset_setup", lambda *args: pytest.fail("Phase B while Kodi shuts down"))
+    fakes.abort_requested = True
+    service_main()
+    assert read_preset_marker(LocalFS(), paths()).attempts == 1 and fakes.dialogs == [] and fakes.progress_bg == []
+
+
+def test_service_starts_no_phase_b_after_a_first_start_kodi_cut_short(fakes, preset_env, monkeypatch):  # F1
+    write_marker()
+    monkeypatch.setattr(router, "run_first_start", lambda *args, **kwargs: FirstRunResult("aborted", []))
+    monkeypatch.setattr(router, "run_preset_setup", lambda *args: pytest.fail("Phase B after an aborted first start"))
+    service_main()
+    assert read_preset_marker(LocalFS(), paths()).attempts == 0 and fakes.progress_bg == []
+
+
+def test_service_offline_leaves_phase_b_to_the_next_start_with_no_attempt_used(fakes, preset_env, monkeypatch):
+    """I2: the keepmap fetch says the network is down: Phase B waits for the next start, counts no attempt, and a
+    notification says so."""
+    fakes.opener.fail(KEEPMAP_URL)
+    write_marker(attempts=1)
+    monkeypatch.setattr(router, "run_preset_setup", lambda *args: pytest.fail("Phase B while offline"))
+    service_main()
+    assert messages("notification") == [SETUP_WAITS_OFFLINE] and dialogs("ok") == []
+    assert read_preset_marker(LocalFS(), paths()).attempts == 1 and fakes.progress_bg == []
+    assert LOCK not in fakes.window_props
+
+
+def test_service_runs_the_waiting_phase_b_once_back_online(fakes, preset_env):
+    fakes.opener.fail(KEEPMAP_URL)
+    write_marker()
+    service_main()
+    assert set_ids() == [] and read_preset_marker(LocalFS(), paths()).attempts == 0
+    with open(ui.BUNDLED_KEEPMAP, "rb") as fh:
+        fakes.opener.serve(KEEPMAP_URL, fh.read())
+    service_main()
+    assert set_ids() == SUBTITLE_SETTINGS and read_preset_marker(LocalFS(), paths()) is None
+
+
+def test_service_runs_phase_b_when_the_keepmap_fetch_fails_for_another_reason(fakes, preset_env):
+    fakes.opener.serve(KEEPMAP_URL, b"<html>captive portal</html>")  # not offline: the bundled keepmap will do
+    write_marker()
+    service_main()
+    assert set_ids() == SUBTITLE_SETTINGS and messages("notification") == []
 
 
 def test_service_removes_a_damaged_preset_marker_and_keeps_its_logins(fakes, monkeypatch):  # T9 ruling (b)

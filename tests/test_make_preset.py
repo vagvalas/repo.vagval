@@ -68,6 +68,36 @@ def test_dry_run_prints_the_preset_and_writes_nothing(profile, repo_root, capsys
     assert not os.path.exists(presets_path(repo_root))
 
 
+def name_addon(profile, folder, name, requires=()):
+    """Give the profile's addon folder an addon.xml whose name attribute is name."""
+    imports = "".join('<import addon="%s"/>' % r for r in requires)
+    write_text(os.path.join(profile, "addons", folder, "addon.xml"),
+               '<addon id="%s" version="1.0.0" name="%s" provider-name="t"><requires>%s</requires></addon>'
+               % (folder, name, imports))
+
+
+def test_each_addon_gets_its_name_from_addon_xml_without_kodi_formatting(profile, repo_root, capsys):
+    name_addon(profile, "plugin.video.umbrella", "[COLOR gold][B]Umbrella[/B][/COLOR]", ["script.module.requests"])
+    name_addon(profile, "service.subtitles.greeksubs", "Greek[CR]Subs")
+    name_addon(profile, "plugin.video.seren", "", ["context.seren"])
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    names = {a["id"]: a.get("name", "") for a in printed(capsys)["addons"]}
+    assert names == {"plugin.video.alivegr": "plugin.video.alivegr",  # the fixture's addon.xml names it by its id
+                     "plugin.video.seren": "", "plugin.video.umbrella": "Umbrella",
+                     "service.subtitles.greeksubs": "Greek Subs"}
+
+
+def test_a_hand_written_name_wins_over_addon_xml(profile, repo_root, capsys):
+    name_addon(profile, "plugin.video.umbrella", "Umbrella", ["script.module.requests"])
+    old = preset_dict(version="1.0.3")
+    old["addons"][1]["name"] = "Umbrella (debrid)"
+    write_json(presets_path(repo_root), {"schema": 1, "presets": [old]})
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    names = {a["id"]: a.get("name", "") for a in printed(capsys)["addons"]}
+    assert names["plugin.video.umbrella"] == "Umbrella (debrid)" and names["plugin.video.alivegr"] == "AliveGR"
+    assert names["plugin.video.seren"] == "plugin.video.seren"  # not in the old entry: addon.xml's name
+
+
 def test_dry_run_counts_what_it_left_out(profile, repo_root, capsys):
     assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
     out = capsys.readouterr().out
@@ -383,7 +413,7 @@ def test_write_merges_and_bumps_the_version(profile, repo_root, capsys):
         "AliveGR", ("plugin.video.AliveGR",))
     assert addons["plugin.video.umbrella"].login_hint == old["addons"][1]["login_hint"]
     assert addons["service.subtitles.greeksubs"].name == "GreekSubs"
-    assert (addons["plugin.video.seren"].name, addons["plugin.video.seren"].replaces) == ("", ())
+    assert (addons["plugin.video.seren"].name, addons["plugin.video.seren"].replaces) == ("plugin.video.seren", ())
     assert presets[1].description == old["description"]
 
     with open(presets_path(repo_root), "rb") as fh:

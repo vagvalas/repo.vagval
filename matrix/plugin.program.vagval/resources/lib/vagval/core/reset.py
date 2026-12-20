@@ -15,7 +15,9 @@ A smart reset (smart_remove) removes only addons outside a keep set, with their 
 the library, watched history, favourites, sources, every Kodi setting and any addon_data whose addon it does not
 remove (a leftover, or an addon Kodi installed outside the home). smart_keep works the keep set out from the
 installed addons (installed_addons) and the parts the user left unticked (keep_choice_for), with their dependencies.
-A FULL reset (full_remove) is the wipe plus a guisettings.xml cut down to the device's own settings.
+A FULL reset (full_remove) is the wipe plus a guisettings.xml cut down to the device's own settings. smart_preview and
+full_preview say beforehand which addons each removes; user_facing tells the addons a user knows by name from the
+helpers the questions only count, and AddonInfo.name is the name the user reads (plain_addon_name).
 
 Addon ids are compared lower-cased everywhere: Windows, macOS and Android file systems ignore case, and an old
 plugin.video.AliveGR is the same addon as plugin.video.alivegr.
@@ -147,6 +149,28 @@ def wipe_home(fs: FS, home: str, locked: List[str], emptied: List[str]) -> None:
 # ---- the installed addons --------------------------------------------------------------------------
 
 
+# The Kodi label formatting an addon.xml name may carry: [COLOR ...], [B], [I], [UPPERCASE], [LOWERCASE],
+# [CAPITALIZE] and their closing tags. [CR] is a line break.
+_NAME_TAG = re.compile(r"\[/?(?:COLOR|B|I|UPPERCASE|LOWERCASE|CAPITALIZE)(?:\s[^\[\]]*)?\]", re.IGNORECASE)
+_NAME_BREAK = re.compile(r"\[CR\]", re.IGNORECASE)
+# Addons a user knows by name (spec: the questions name only these): every other kind is a helper (a library, a
+# scraper, artwork, a repository, a language, a decoder, ...) and is only counted.
+_USER_FACING = ("plugin.", "skin.", "pvr.", "weather.", "service.subtitles.", "script.")
+_HELPER_SCRIPTS = ("script.module.", "script.common.")
+
+
+def plain_addon_name(name: str) -> str:
+    """An addon.xml name as plain text: Kodi's formatting tags removed, [CR] read as a space, the spaces made single."""
+    return " ".join(_NAME_TAG.sub("", _NAME_BREAK.sub(" ", name)).split())
+
+
+def user_facing(addon_id: str) -> bool:
+    """True for an addon a user knows by name, by its id: plugin.*, skin.*, pvr.*, weather.*, service.subtitles.*, and
+    script.* except script.module.* and script.common.*. Ids are compared ignoring case."""
+    lower = addon_id.lower()
+    return lower.startswith(_USER_FACING) and not lower.startswith(_HELPER_SCRIPTS)
+
+
 @dataclass(frozen=True)
 class AddonInfo:
     addon_id: str  # as addon.xml spells it; the folder name when addon.xml is unusable
@@ -154,6 +178,12 @@ class AddonInfo:
     requires: Tuple[str, ...]  # every <requires><import addon=...>, in order, optional ones included
     binary: bool  # ships native code built for this device (rules.is_binary_addon)
     readable: bool = True  # False when addon.xml cannot be read or parsed (it may still be a binary addon)
+    name: str = ""  # addon.xml's name, as plain text (plain_addon_name); "" when it has none or is unusable
+
+    @property
+    def label(self) -> str:
+        """How the user reads the addon: its name, else its id."""
+        return self.name or self.addon_id
 
 
 def _addon_info(fs: FS, addon_dir: str, folder: str) -> Optional[AddonInfo]:
@@ -164,12 +194,13 @@ def _addon_info(fs: FS, addon_dir: str, folder: str) -> Optional[AddonInfo]:
     try:
         data = fs.read_bytes(xml_path)
         ident = addon_id(data)
-        imports = (imp.get("addon", "").strip() for imp in ET.fromstring(data).findall("requires/import"))
+        root = ET.fromstring(data)
+        imports = (imp.get("addon", "").strip() for imp in root.findall("requires/import"))
         requires = tuple(name for name in imports if name)
         binary = is_binary_addon(data, fs.walk_files(addon_dir))
     except (OSError, ValueError, LookupError):  # unreadable, unparseable, no id, or an unknown encoding
         return AddonInfo(folder, folder, (), False, readable=False)
-    return AddonInfo(ident, folder, requires, binary)
+    return AddonInfo(ident, folder, requires, binary, name=plain_addon_name(root.get("name", "")))
 
 
 def installed_addons(fs: FS, home: str) -> Dict[str, AddonInfo]:
@@ -267,6 +298,16 @@ def smart_preview(installed: Dict[str, AddonInfo], keep: Set[str]) -> Tuple[List
     removed = [info.addon_id for key, info in installed.items() if key not in wanted]
     kept = [info.addon_id for key, info in installed.items() if key in wanted and key not in always]
     return sorted(removed, key=str.lower), sorted(kept, key=str.lower)
+
+
+def full_preview(installed: Dict[str, AddonInfo]) -> Tuple[List[str], List[str]]:
+    """(removed, system): the installed addons a FULL reset removes, and this device's own addons it keeps (binary
+    ones, and ones whose addon.xml cannot be read, which may be binary), as wipe_home decides. The wizard, its
+    repository and certifi stay too and are in neither. Ids as addon.xml spells them, sorted ignoring case."""
+    pinned = _pinned(installed)
+    removed = [info.addon_id for key, info in installed.items() if key not in _PROTECTED and key not in pinned]
+    system = [info.addon_id for key, info in installed.items() if key in pinned and key not in _PROTECTED]
+    return sorted(removed, key=str.lower), sorted(system, key=str.lower)
 
 
 # ---- the removals ----------------------------------------------------------------------------------

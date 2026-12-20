@@ -7,9 +7,10 @@
 
 It reads the profile (never changes it) and prints the preset for review:
 - the top-level addons (the ones no other installed addon requires) that the Hub, our own tiers or Kodi's official
-  repo serve for that Kodi version, each with its category from presets/categories.json. Addons served nowhere are
-  reported and left out; with --offline Kodi's repo is not read and addons found nowhere else are kept, unverified
-  until CI checks Kodi's repo;
+  repo serve for that Kodi version, each with its category from presets/categories.json and its name from its
+  addon.xml as plain text (vagval.core.reset.plain_addon_name: Kodi's [COLOR], [B], ... removed). Addons served
+  nowhere are reported and left out; with --offline Kodi's repo is not read and addons found nowhere else are kept,
+  unverified until CI checks Kodi's repo;
   Installed addons another installed addon requires are named as dependencies and left out;
 - the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
   settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists,
@@ -18,8 +19,9 @@ It reads the profile (never changes it) and prints the preset for review:
   presets/exclude.json lists (presetlib.exclude: an addon's internal "already done" flags and the like).
 
 With --write it merges the preset into presets/presets.json: the same id is replaced in place, keeping the addon
-names, replaces and login hints written there by hand (and the description, when --description is not given), and
-its version is bumped when anything else changed; a new id starts at 1.0.0. It never commits or pushes.
+names, replaces and login hints written there (a name written there wins over addon.xml's) and the description, when
+--description is not given; its version is bumped when anything else changed; a new id starts at 1.0.0. It never
+commits or pushes.
 
 Exit codes: 0 ok; 2 a setting that looks like a login (by its id, or a URL with a user name in it) or like personal
 data (a user name, an e-mail address, an account), named, never its value; 3 anything else that went wrong (a bad
@@ -234,14 +236,15 @@ def bump_version(version: str) -> str:
 
 def _carry_over(old: Preset, new: Preset, keep_description: bool) -> Preset:
     """new with what the owner wrote by hand in old: the name, replaces and login hint of every addon still in the
-    preset (ids compared ignoring case; a value new has itself wins), and old's description when keep_description."""
+    preset (ids compared ignoring case), and old's description when keep_description. old's name wins (new's comes
+    from addon.xml and only fills an empty one); for replaces and the login hint a value new has itself wins."""
     by_id = {a.id.lower(): a for a in old.addons}
     addons = []  # type: List[PresetAddon]
     for addon in new.addons:
         was = by_id.get(addon.id.lower())
         if was is not None:
             addon = dataclasses.replace(
-                addon, name=addon.name or was.name, login_hint=addon.login_hint or was.login_hint,
+                addon, name=was.name or addon.name, login_hint=addon.login_hint or was.login_hint,
                 replaces=addon.replaces or tuple(r for r in was.replaces if r != addon.id),
             )
         addons.append(addon)
@@ -496,7 +499,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     preset = Preset(
         id=args.preset, name=args.name, description=args.description or "", version=FIRST_VERSION,
         kodi_min=kodi_min, kodi_max=kodi_max,
-        addons=tuple(PresetAddon(i, category_of[i]) for i in kept),
+        addons=tuple(PresetAddon(i, category_of[i], name=installed[i.lower()].name) for i in kept),
         skin=SkinPart(skin_id, skin_settings), language=language, subtitles=subtitles,
         kodi_settings=kodi_settings, addon_layouts=layouts,
     )

@@ -11,12 +11,15 @@ from vagval.core.reset import (
     AddonInfo,
     KeepChoice,
     dependency_closure,
+    full_preview,
     full_remove,
     installed_addons,
     keep_choice_for,
+    plain_addon_name,
     smart_keep,
     smart_preview,
     smart_remove,
+    user_facing,
 )
 
 fs = LocalFS()
@@ -69,6 +72,75 @@ def test_installed_addons_keys_by_lower_cased_id_and_keeps_the_spelling(tmp_path
 
 def test_installed_addons_of_a_home_without_addons_is_empty(tmp_path):
     assert installed_addons(fs, str(tmp_path)) == {}
+
+
+# ---- names and user-facing addons ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("raw, plain", [
+    ("Umbrella", "Umbrella"),
+    ("[COLOR gold][B]Umbrella[/B][/COLOR]", "Umbrella"),
+    ("[color FF12A0C7]The[/color] [I]Crew[/I]", "The Crew"),
+    ("[UPPERCASE]fen[/UPPERCASE] [LOWERCASE]LIGHT[/LOWERCASE] [CAPITALIZE]x[/CAPITALIZE]", "fen LIGHT x"),
+    ("Subtitles[CR]Greek", "Subtitles Greek"),
+    ("  a \t b \n c  ", "a b c"),
+    ("[BOLD] stays [Not a tag]", "[BOLD] stays [Not a tag]"),
+    ("", ""),
+])  # fmt: skip
+def test_plain_addon_name_strips_kodi_formatting_and_collapses_whitespace(raw, plain):
+    assert plain_addon_name(raw) == plain
+
+
+def test_installed_addons_read_the_plain_name(tmp_path):
+    home = str(tmp_path)
+    fs.write_bytes(at(home, "addons/plugin.video.umbrella/addon.xml"),
+                   b'<addon id="plugin.video.umbrella" name="[COLOR gold]Umbrella[/COLOR]" version="1"/>')
+    fs.write_bytes(at(home, "addons/script.module.six/addon.xml"), b'<addon id="script.module.six" version="1"/>')
+    fs.write_bytes(at(home, "addons/broken.addon/addon.xml"), b"<addon id=")
+    info = installed_addons(fs, home)
+    assert info["plugin.video.umbrella"].name == "Umbrella" and info["plugin.video.umbrella"].label == "Umbrella"
+    assert info["script.module.six"].name == "" and info["script.module.six"].label == "script.module.six"
+    assert info["broken.addon"].name == "" and info["broken.addon"].label == "broken.addon"
+
+
+@pytest.mark.parametrize("addon_id, shown", [
+    ("plugin.video.umbrella", True), ("Plugin.Video.AliveGR", True), ("plugin.program.vagval", True),
+    ("skin.confluence", True), ("pvr.iptvsimple", True), ("weather.multi", True),
+    ("service.subtitles.greeksubs", True), ("script.logviewer", True), ("script.thecrew.artwork", True),
+    ("script.module.requests", False), ("Script.Module.Six", False), ("script.common.plugin.cache", False),
+    ("metadata.album.universal", False), ("metadata.common.fanart.tv", False), ("resource.images.alivegr.artwork", False),
+    ("resource.language.el_gr", False), ("repository.vagval", False), ("context.seren", False),
+    ("service.xbmc.versioncheck", False), ("inputstream.adaptive", False), ("vfs.sftp", False),
+    ("audiodecoder.fluidsynth", False), ("audioencoder.flac", False), ("peripheral.joystick", False),
+    ("game.libretro", False), ("imagedecoder.heif", False), ("kodi.binary.global.main", False),
+    ("xbmc.python", False), ("scriptmodule.x", False),
+])  # fmt: skip
+def test_user_facing_addons_by_id(addon_id, shown):
+    assert user_facing(addon_id) is shown
+
+
+def test_full_preview_lists_what_a_full_reset_removes_and_the_system_addons_that_stay(tmp_path):
+    home, temp, info = reset_home(tmp_path)
+    removed, system = full_preview(info)
+    assert system == ["broken.addon", "inputstream.adaptive"]
+    assert removed == ["plugin.video.alivegr", "plugin.video.seren", "plugin.video.umbrella",
+                       "resource.images.alivegr.artwork", "resource.language.el_gr", "script.module.cocoscrapers",
+                       "script.module.requests", "script.module.six", "script.module.skinhelper", "script.module.tulip",
+                       "skin.confluence"]
+    full_remove(fs, home, temp)
+    left = {name.lower() for name in os.listdir(at(home, "addons"))}
+    assert left == {"plugin.program.vagval", "repository.vagval", "script.module.certifi"} | set(system)
+    assert not left & {r.lower() for r in removed}
+
+
+def test_full_preview_spells_ids_as_addon_xml_does_and_sorts_ignoring_case():
+    installed = {
+        "plugin.video.alivegr": AddonInfo("plugin.video.AliveGR", "plugin.video.AliveGR", (), False),
+        "plugin.video.b": AddonInfo("plugin.video.b", "plugin.video.b", (), False),
+        "pvr.x": AddonInfo("pvr.X", "pvr.X", (), True),
+        "plugin.program.vagval": AddonInfo("plugin.program.vagval", "plugin.program.vagval", (), False),
+    }
+    assert full_preview(installed) == (["plugin.video.AliveGR", "plugin.video.b"], ["pvr.X"])
 
 
 def test_dependency_closure_follows_installed_requires_only(tmp_path):

@@ -1,7 +1,7 @@
 {"schema": 1, "addons": {
  "plugin.video.seren": {"store": "xml", "settings": ["trakt.auth","trakt.refresh","trakt.expires","trakt.username","rd.auth","rd.refresh","rd.client_id","rd.secret","rd.expiry","rd.username","premiumize.token","premiumize.username","alldebrid.apikey","alldebrid.username"]},
  "plugin.video.fenlight": {"store": "db", "db": "databases/settings.db", "table": "settings", "key": "setting_id", "value": "setting_value", "default": "setting_default",
-   "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password"]},
+   "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password","simkl.token","simkl.user","simkl.client"]},
  "plugin.video.fen": {"store": "db", "db": "databases/settings.db", "table": "settings", "key": "setting_id", "value": "setting_value", "default": "setting_default",
    "settings": ["trakt.token","trakt.refresh","trakt.expires","trakt.user","trakt.secret","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","pm.token","pm.account_id","ad.token","ad.account_id","oc.token","ed.token","tb.token","easynews_user","easynews_password"]},
  "script.module.resolveurl": {"store": "xml", "settings": ["RealDebridResolver_token","RealDebridResolver_refresh","RealDebridResolver_client_id","RealDebridResolver_client_secret","PremiumizeMeResolver_token","AllDebridResolver_token","DebridLinkResolver_token","DebridLinkResolver_refresh","DebridLinkResolver_client_id","TorBoxResolver_apikey","LinkSnappyResolver_username","LinkSnappyResolver_password"]},
@@ -13,5 +13,15 @@
  "service.subtitles.opensubtitles_by_opensubtitles_dualsub": {"store": "xml", "settings": ["OSuser","OSpass"]},
  "service.subtitles.subtitles.gr": {"store": "xml", "settings": ["xsubstv.user","xsubstv.pass"]},
  "script.trakt": {"store": "xml", "settings": ["authorization","user"]},
+ "plugin.video.prism": {"store": "xml", "settings": ["simkl.auth","simkl.refresh","simkl.token_expires","simkl.user_id","simkl.username","simkl.scope","simkl.auth_version","simkl.client_id","simkl.public_client_id","mdblist.apikey","rd.auth","rd.refresh","rd.client_id","rd.secret","rd.expiry","rd.username","premiumize.token","premiumize.username","alldebrid.apikey","alldebrid.username","oc.username","tb.username"]},
+ "plugin.video.pov": {"store": "xml", "settings": ["mdblist.token","mdblist.refresh","mdblist.expires","mdblist_user","mdblist.client_id","trakt.token","trakt.refresh","trakt.expires","trakt_user","trakt.client_id","trakt.client_secret","tmdb.session_id","tmdb.session_account_id","tmdb.token","tmdb.account_id","tmdb.username","rd.token","rd.refresh","rd.secret","rd.client_id","rd.account_id","ad.token","ad.account_id","tb.token","tb.account_id"]},
+ "plugin.video.jacktook": {"store": "xml", "settings": ["simkl_access_token","simkl_authenticated","simkl_client_id","mdblist_api_key","is_trakt_auth","trakt_user","trakt_client","trakt_secret","real_debrid_token","real_debrid_user","real_debid_authorized","alldebrid_token","alldebrid_user","alldebrid_authorized","premiumize_token","premiumize_user","premiumize_authorized","offcloud_token","offcloud_user","offcloud_authorized","torbox_token","torbox_user","debrider_token","easynews_user","easynews_password"]},
+ "plugin.video.otaku": {"store": "xml", "settings": ["simkl.token","simkl.refresh","simkl.userid","simkl.username","simkl.authvar","anilist.token","anilist.refresh","anilist.userid","anilist.username","mal.token","mal.refresh","mal.expiry","mal.userid","mal.username","kitsu.token","kitsu.refresh","kitsu.expiry","kitsu.userid","kitsu.username","kitsu.password"]},
+ "script.module.tmdbhelper.sync.simkl": {"store": "xml", "settings": ["authorization"]},
+ "script.module.tmdbhelper.sync.mdblist": {"store": "xml", "settings": ["apikey"]},
+ "script.module.tmdbhelper.sync.trakt": {"store": "xml", "settings": ["token"]},
+ "script.module.tmdbhelper.sync.floppy": {"store": "xml", "settings": ["server_url","api_token"]},
+ "script.simkl": {"store": "file", "files": ["identity.json"]},
+ "service.mdblist-scrobbler": {"store": "file", "files": ["oauth_tokens.json"]},
  "plugin.video.youtube": {"store": "file", "files": ["access_manager.json","api_keys.json"]}
 }}

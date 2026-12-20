@@ -191,6 +191,27 @@ def test_keepmap_knows_umbrellas_logins():
     assert any(s.endswith(".baseurl") for s in umbrella.settings)  # a self-hosted service's address
 
 
+def test_keepmap_keeps_simkl_mdblist_and_the_addons_that_had_no_entry():
+    xml_ids = {
+        "plugin.video.prism": {"simkl.auth", "simkl.refresh", "mdblist.apikey", "rd.auth", "rd.refresh",
+                               "premiumize.token", "alldebrid.apikey"},
+        "plugin.video.pov": {"mdblist.token", "trakt.token", "tmdb.session_id", "rd.token", "ad.token", "tb.token"},
+        "plugin.video.jacktook": {"simkl_access_token", "mdblist_api_key", "trakt_secret", "real_debrid_token",
+                                  "alldebrid_token", "torbox_token"},
+        "plugin.video.otaku": {"simkl.token", "anilist.token", "mal.refresh", "kitsu.password", "kitsu.token"},
+        "script.module.tmdbhelper.sync.simkl": {"authorization"},
+        "script.module.tmdbhelper.sync.mdblist": {"apikey"},
+        "script.module.tmdbhelper.sync.trakt": {"token"},
+        "script.module.tmdbhelper.sync.floppy": {"server_url", "api_token"},
+    }
+    for addon_id, ids in xml_ids.items():
+        assert KM[addon_id].store == "xml", addon_id
+        assert ids <= set(KM[addon_id].settings), addon_id
+    assert {"simkl.token", "simkl.user", "simkl.client"} <= set(KM["plugin.video.fenlight"].settings)
+    assert KM["script.simkl"].store == "file" and "identity.json" in KM["script.simkl"].files
+    assert KM["service.mdblist-scrobbler"].store == "file" and "oauth_tokens.json" in KM["service.mdblist-scrobbler"].files
+
+
 def test_bundled_keepmap_matches_published():
     assert load_keepmap(read(PUBLISHED_KEEPMAP)) == load_keepmap(read(ADDON_KEEPMAP))
     assert read(PUBLISHED_KEEPMAP) == read(ADDON_KEEPMAP)

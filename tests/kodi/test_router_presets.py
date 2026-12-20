@@ -106,6 +106,25 @@ def helpers(count):
     return "+ %d helper addons (libraries, scrapers, artwork)" % count
 
 
+BUSY_ON, BUSY_OFF = "ActivateWindow(busydialognocancel)", "Dialog.Close(busydialognocancel)"
+
+
+def busy_builtins():
+    return [b for b in STATE.builtins if "busydialognocancel" in b]
+
+
+def watch_busy(monkeypatch, *names):
+    """router.<name> for each name, and ui.show_info, wrapped: each records the busy-dialog builtins run before it."""
+    seen = {}
+    for owner, name in [(router, n) for n in names] + [(ui, "show_info")]:
+        def wrapped(*args, _real=getattr(owner, name), _name=name, **kwargs):
+            seen.setdefault(_name, busy_builtins())
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapped)
+    return seen
+
+
 def on_top(left, right, summary=ON_TOP_SUMMARY):
     """The On top question as the info fake records it."""
     return {
@@ -579,6 +598,49 @@ def test_smart_reset_question_counts_language_resources_as_helpers(fakes):
     install_preset()
     (question,) = infos()
     assert (question["right_title"], question["right"]) == ("Stays (16)", [helpers(16)])
+
+
+@pytest.mark.parametrize("mode", [0, 1])  # On top, Smart reset
+def test_back_at_the_question_changes_nothing(fakes, monkeypatch, mode):
+    monkeypatch.setattr(router, "start_preset", lambda *args: pytest.fail("Phase A after Back"))
+    fakes.window_clicks = [("click", 201, None), ("action", 92)]  # OK in the checklist, then Back at the question
+    fakes.select_answers = [mode]
+    install_preset()
+    assert len(checklists()) == 1 and len(infos()) == 1 and infos()[0]["heading"].startswith(("On top", "Smart"))
+    assert set_ids() == [] and not installs() and not os.path.exists(paths().preset_marker)
+    assert not fakes.force_closed and LOCK not in fakes.window_props
+
+
+def test_the_smart_reset_preview_runs_behind_kodis_busy_dialog(fakes, monkeypatch):
+    """Reading the installed addons can take a while on a slow box: Kodi's busy dialog shows meanwhile, and it is
+    closed before the question opens."""
+    seen = watch_busy(monkeypatch, "installed_addons", "smart_preview")
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    install_preset()
+    assert seen == {"installed_addons": [BUSY_ON], "smart_preview": [BUSY_ON], "show_info": [BUSY_ON, BUSY_OFF]}
+    assert busy_builtins() == [BUSY_ON, BUSY_OFF]
+
+
+def test_the_busy_dialog_closes_when_the_smart_reset_preview_fails(fakes, monkeypatch):
+    def broken(*args):
+        raise OSError("addons folder unreadable")
+
+    monkeypatch.setattr(router, "installed_addons", broken)
+    fakes.multiselect_answer = EVERY_ROW_BUT_ALIVEGR
+    fakes.select_answers = [1]
+    install_preset()
+    assert busy_builtins() == [BUSY_ON, BUSY_OFF] and infos() == []
+    assert messages() == ["Something went wrong. The details are in the Kodi log."]
+
+
+def test_on_top_needs_no_busy_dialog(fakes):
+    fakes.multiselect_answer = [8]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([False])
+    install_preset()
+    assert len(infos()) == 1 and busy_builtins() == []
 
 
 def test_smart_reset_question_lists_exactly_what_the_reset_removes(fakes, monkeypatch):

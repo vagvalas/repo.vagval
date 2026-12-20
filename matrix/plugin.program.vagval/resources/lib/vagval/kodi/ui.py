@@ -13,12 +13,13 @@ Every text the user reads comes from resources/language/resource.language.en_gb/
 fields in a string ({name}, {version}, ...) are filled with str.format.
 """
 
+import contextlib
 import datetime
 import os
 import re
 import traceback
 from abc import abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, Union
 from urllib.parse import urlencode
 
 import xbmc
@@ -60,6 +61,7 @@ CR = "[CR]"  # a line break in a Kodi dialog
 DETAIL_LINES = 10  # the lines of a cause shown under a message; the rest are counted
 MB = 1024 * 1024
 _USER_DEFAULTS_PLATFORMS = ("tvos", "ios")  # Kodi keeps some of its files in NSUserDefaults there
+_BUSY_DIALOG = "busydialognocancel"  # Kodi's spinner without a Cancel button (Kodi 18 and later)
 
 
 class S:
@@ -296,6 +298,17 @@ def closing_note() -> str:
 
 def with_closing_note(question: str) -> str:
     return question + CR + closing_note()
+
+
+@contextlib.contextmanager
+def busy() -> Iterator[None]:
+    """Kodi's busy dialog (with no Cancel) while the work inside runs, so a slow device does not look frozen; it is
+    closed whatever happens, before anything after it opens."""
+    xbmc.executebuiltin("ActivateWindow(%s)" % _BUSY_DIALOG)
+    try:
+        yield
+    finally:
+        xbmc.executebuiltin("Dialog.Close(%s)" % _BUSY_DIALOG)
 
 
 def close_kodi_now() -> None:
@@ -687,15 +700,28 @@ class InfoDialog(_WizardDialog):
             self._fail("onClick")
 
 
+def _helper_count(item: str) -> int:
+    """The count of an S.HELPERS line ("+ 7 helper addons (...)"); 0 for any other item."""
+    before, _, after = text(S.HELPERS).partition("{count}")
+    match = re.fullmatch(re.escape(before) + r"(\d+)" + re.escape(after), item)
+    return int(match.group(1)) if match else 0
+
+
 def _short_text(summary: str, columns: List[Column]) -> str:
     """What Kodi's own dialog says when the information dialog does not work: the summary, then one line per shown
-    column, "<title>: <its first FALLBACK_ITEMS items>, … (+n)"."""
+    column, "<title>: <its first FALLBACK_ITEMS items>, … (+n)". n counts addons: a column that ends with an S.HELPERS
+    line adds its helpers to n instead of counting the line as one item (a column short enough keeps the line)."""
     lines = [summary] if summary else []
     for title, items in columns:
-        if title:
-            named = items[:FALLBACK_ITEMS] + ([_MORE_ITEMS % (len(items) - FALLBACK_ITEMS)]
-                                              if len(items) > FALLBACK_ITEMS else [])  # fmt: skip
-            lines.append("%s: %s" % (title, ", ".join(named)))
+        if not title:
+            continue
+        helpers = _helper_count(items[-1]) if items else 0
+        named = items[:-1] if helpers else items
+        if len(named) > FALLBACK_ITEMS:
+            shown = named[:FALLBACK_ITEMS] + [_MORE_ITEMS % (len(named) - FALLBACK_ITEMS + helpers)]
+        else:
+            shown = items
+        lines.append("%s: %s" % (title, ", ".join(shown)))
     return CR.join(lines)
 
 

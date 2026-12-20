@@ -130,6 +130,19 @@ def test_a_dialog_that_cannot_be_made_asks_with_kodis_yes_no_in_short(fakes, mon
     assert any("information dialog" in line and "Traceback" in line and "XML File" in line for line in warnings)
 
 
+def test_the_fallback_counts_the_helpers_in_what_it_leaves_out(fakes, monkeypatch, tmp_path):
+    """A column that ends with the S.HELPERS line: its helpers count in "(+n)", the line itself does not."""
+    monkeypatch.setattr(ui, "ADDON_FOLDER", str(tmp_path))
+    fakes.yesno_answers([False])
+    left = LEFT + ["+ 7 helper addons (libraries, scrapers, artwork)"]  # 7 named + 7 helpers
+    right = ["Fen", "+ 2 helper addons (libraries, scrapers, artwork)"]
+    assert ui.show_info("Heading", "", "Removed (14)", left, "Stays (3)", right, "Continue", "Cancel") is False
+    assert [d["message"] for d in kind("yesno")] == [CR.join([
+        "Removed (14): Fen, Seren, Umbrella, Twilight, AliveGR, \u2026 (+9)",  # 2 named + 7 helpers left out
+        "Stays (3): Fen, + 2 helper addons (libraries, scrapers, artwork)",  # nothing left out: the line as it is
+    ])]  # fmt: skip
+
+
 def test_with_one_button_the_fallback_is_an_ok_dialog(fakes, monkeypatch, tmp_path):
     monkeypatch.setattr(ui, "ADDON_FOLDER", str(tmp_path))
     assert ui.show_info("Heading", "", "Installed (0)", [], "", [], "Close") is True
@@ -192,17 +205,51 @@ def test_the_xml_has_the_controls_the_dialog_uses_with_their_navigation():
     assert root.tag == "window" and default.text == "202" and default.get("always") == "true"
     found = controls()
     assert {i: c.get("type") for i, c in found.items()} == {
-        1: "label", 3: "textbox", 111: "label", 110: "list", 121: "label", 120: "list", 201: "button", 202: "button"}
+        1: "label", 3: "textbox", 61: "scrollbar", 111: "label", 110: "list", 121: "label", 120: "list",
+        201: "button", 202: "button",
+    }  # fmt: skip
 
     def nav(control_id, direction):
         return found[control_id].findtext(direction)
 
+    def ups(control_id):
+        return [(up.get("condition"), up.text) for up in found[control_id].findall("onup")]
+
     assert (nav(110, "onright"), nav(120, "onleft")) == ("120", "110")  # the lists: left and right between them
     assert nav(110, "ondown") == nav(120, "ondown") == "201"  # down to the buttons (201 is always shown)
     assert nav(201, "onleft") == nav(201, "onright") == "202" and nav(202, "onleft") == nav(202, "onright") == "201"
-    assert nav(201, "onup") == nav(202, "onup") == "110"
+    # up: to the summary's scrollbar while it is shown (the summary overflows), else from the buttons to the list
+    assert ups(201) == ups(202) == [("Control.IsVisible(61)", "61"), (None, "110")]
+    assert ups(110) == ups(120) == [("Control.IsVisible(61)", "61")]
+    assert nav(61, "ondown") == "110" and nav(61, "onup") is None  # down at its end: back to the list
     assert found[3].find("autoscroll") is None  # the summary never scrolls away by itself
     assert all(found[i].findtext("label") is None for i in (1, 3, 111, 121, 201, 202))  # Python sets every text
+
+
+def test_the_summary_scrolls_with_its_own_scrollbar_only_when_it_overflows():
+    found = controls()
+    textbox, bar = found[3], found[61]
+    assert textbox.findtext("pagecontrol") == "61" and int(textbox.findtext("height")) >= 300
+    assert bar.findtext("showonepage") == "false" and bar.findtext("orientation") == "vertical"
+    assert (bar.findtext("top"), bar.findtext("height")) == (textbox.findtext("top"), textbox.findtext("height"))
+    assert int(bar.findtext("left")) >= int(textbox.findtext("left")) + int(textbox.findtext("width"))
+    textures = {el.tag: el.text for el in bar if el.tag.startswith("texture")}
+    assert {"texturesliderbackground", "texturesliderbar", "texturesliderbarfocus"} <= set(textures)
+    assert set(textures.values()) == {"vagval-white.png"} and all(el.get("colordiffuse") for el in bar
+                                                                  if el.tag.startswith("texture"))  # fmt: skip
+
+
+def test_nothing_overlaps_from_the_summary_down_to_the_buttons():
+    found = controls()
+
+    def box(control_id):
+        c = found[control_id]
+        return int(c.findtext("top")), int(c.findtext("top")) + int(c.findtext("height"))
+
+    for title, rows in ((111, 110), (121, 120)):
+        assert box(3)[1] < box(title)[0] and box(title)[1] <= box(rows)[0] and box(rows)[1] < box(201)[0]
+        assert (box(rows)[1] - box(rows)[0]) % 48 == 0  # whole rows of 48
+    assert box(201) == box(202) and box(201)[1] <= 920
 
 
 @pytest.mark.parametrize("list_id", [110, 120])

@@ -191,6 +191,23 @@ def test_full_reset_stops_at_the_first_no(fakes, preset_env):
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
 
 
+def test_the_full_reset_preview_runs_behind_kodis_busy_dialog(fakes, preset_env, monkeypatch):
+    """Reading the installed addons can take a while on a slow box: Kodi's busy dialog shows meanwhile, and it is
+    closed before the question opens."""
+    on, off = "ActivateWindow(busydialognocancel)", "Dialog.Close(busydialognocancel)"
+    seen = {}
+    for owner, name in ((router, "installed_addons"), (router, "full_preview"), (ui, "show_info")):
+        def wrapped(*args, _real=getattr(owner, name), _name=name, **kwargs):
+            seen.setdefault(_name, [b for b in STATE.builtins if "busydialognocancel" in b])
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapped)
+    fakes.yesno_answers([False])
+    route([BASE, "-1", "?action=full_reset"])
+    assert seen == {"installed_addons": [on], "full_preview": [on], "show_info": [on, off]}
+    assert [b for b in STATE.builtins if "busydialognocancel" in b] == [on, off]
+
+
 def test_full_reset_closed_with_back_changes_nothing(fakes, preset_env, monkeypatch):
     monkeypatch.setattr(router, "full_reset", lambda *args, **kwargs: pytest.fail("reset ran"))
     fakes.window_clicks = [("action", 92)]

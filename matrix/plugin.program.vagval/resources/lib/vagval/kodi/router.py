@@ -437,9 +437,11 @@ def _full_reset_now() -> None:
 def _confirm_full_reset() -> bool:
     """The first FULL reset question, in the information dialog: the addons it removes (reset.full_preview, by name,
     the helpers counted) and what stays (the wizard and the repository, this device's system addons when it has some,
-    the device settings), that Kodi closes at the end; Continue or Cancel, Cancel focused. True for Continue."""
-    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
-    removed, system = full_preview(installed)
+    the device settings), that Kodi closes at the end; Continue or Cancel, Cancel focused. True for Continue. The
+    addons are read behind Kodi's busy dialog (ui.busy), closed before the question opens."""
+    with ui.busy():  # reading every addon.xml can take a while on a slow device
+        installed = installed_addons(KodiFS(), ui.wizard_paths().home)
+        removed, system = full_preview(installed)
     stays = [text(S.STAYS_WIZARD)] + ([text(S.STAYS_SYSTEM, count=len(system))] if system else [])
     stays.append(text(S.STAYS_DEVICE))
     answer = ui.show_info(
@@ -579,9 +581,11 @@ def _confirm_on_top(preset: Preset, parts: List[str]) -> bool:
 def _confirm_smart(preset: Preset, parts: List[str], ops: KodiPlatformOps) -> bool:
     """Smart reset: a backup comes first and what stays of Kodi's own, that Kodi closes at the end; the addons it
     removes and the ones it keeps because the user left them unticked (reset.smart_preview, by name, the helpers
-    counted: _addon_lines); Continue or Cancel, Cancel focused."""
-    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
-    removed, kept = smart_preview(installed, smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin())))
+    counted: _addon_lines), read behind Kodi's busy dialog (ui.busy); Continue or Cancel, Cancel focused."""
+    with ui.busy():  # reading every addon.xml can take a while on a slow device
+        installed = installed_addons(KodiFS(), ui.wizard_paths().home)
+        keep = smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin()))
+        removed, kept = smart_preview(installed, keep)
     answer = ui.show_info(
         text(S.SMART_HEADING, name=preset.name), ui.with_closing_note(text(S.SMART_SUMMARY)),
         text(S.COL_REMOVED, count=len(removed)), _addon_lines(installed, removed),

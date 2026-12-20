@@ -455,6 +455,91 @@ def test_full_reset_leaves_its_token_when_the_applying_marker_stays(env):
     assert read_json(env.fs, full_reset_done_path(env.paths)) == {"started_at": applying.started_at}
 
 
+def test_full_reset_without_a_backup_wipes_without_making_one_or_pruning_the_old_one(env, monkeypatch):
+    older = os.path.join(env.paths.backups, "full-20200101-000000.zip")
+    LocalFS().write_bytes(older, b"PK older full backup")
+    env.free_bytes = lambda: 1  # no room for a backup: none is needed
+    seen = []
+    spy = lambda fs, h, t: seen.append(read_applying(fs, env.paths)) or ApplyReport([])  # noqa: E731
+    monkeypatch.setattr(installer, "full_remove", spy)
+    out = full_reset(env, backup=False)
+    assert out.ok and out.backup == "" and backups(env) == ["full-20200101-000000.zip"]
+    assert (seen[0].build_id, seen[0].backup) == ("full-reset", "") and seen[0].version
+    assert env.ui.stages() == ["reset"] and not os.path.exists(env.paths.applying)
+
+
+def test_full_reset_backup_true_is_the_default_and_makes_the_full_backup(env):
+    out = full_reset(env, backup=True)
+    assert out.ok and os.path.basename(out.backup).startswith("full-") and backups(env) == [os.path.basename(out.backup)]
+
+
+def test_a_failed_full_reset_without_a_backup_ends_as_the_no_backup_failure(env):
+    env.fs = FailingFS(1, after_path_suffix="applying.json")  # full_remove's guisettings.xml write fails
+    out = full_reset(env, backup=False)
+    assert (out.ok, out.reason, out.backup) == (False, "apply_failed", "") and backups(env) == []
+
+
+# ---- deleting a backup ------------------------------------------------------------------------------
+
+
+def a_backup(env, name="manual-20261021-093000.zip", sidecars=True):
+    path = os.path.join(env.paths.backups, name)
+    LocalFS().write_bytes(path, b"PK backup")
+    if sidecars:
+        LocalFS().write_bytes(path + installer.LOGINS_SUFFIX, b"{}")
+        LocalFS().write_bytes(path + installer.RECORD_SUFFIX, b"{}")
+    return path
+
+
+def test_delete_backup_removes_the_zip_and_its_sidecars(env):
+    path = a_backup(env)
+    other = a_backup(env, "auto-20261020-100000.zip")
+    installer.delete_backup(env.fs, env.paths, "manual-20261021-093000.zip")
+    assert not any(os.path.exists(path + suffix) for suffix in ("", installer.LOGINS_SUFFIX, installer.RECORD_SUFFIX))
+    assert os.path.exists(other) and os.path.exists(other + installer.LOGINS_SUFFIX)
+
+
+def test_delete_backup_works_without_sidecars(env):
+    path = a_backup(env, sidecars=False)
+    installer.delete_backup(env.fs, env.paths, os.path.basename(path))
+    assert not os.path.exists(path)
+
+
+@pytest.mark.parametrize("name", ["", "../x.zip", "manual-20261021-093000.zip.logins.json", "notes.txt", "a/b-20261021-093000.zip",
+                                  "Manual-20261021-093000.zip"])
+def test_delete_backup_refuses_names_that_are_not_listed_backups(env, name):
+    keep = a_backup(env)
+    with pytest.raises(installer.BackupGone):
+        installer.delete_backup(env.fs, env.paths, name)
+    assert os.path.exists(keep)
+
+
+def test_delete_backup_of_a_backup_that_is_gone(env):
+    with pytest.raises(installer.BackupGone):
+        installer.delete_backup(env.fs, env.paths, "manual-20261021-093000.zip")
+
+
+def test_delete_backup_refuses_the_one_an_unfinished_reset_needs(env):
+    path = a_backup(env)
+    write_applying(env.fs, env.paths, Applying("full-reset", "20261021-093000", path, "2026-12-19 09:00:00"))
+    with pytest.raises(installer.BackupInUse):
+        installer.delete_backup(env.fs, env.paths, os.path.basename(path))
+    assert os.path.exists(path) and os.path.exists(path + installer.LOGINS_SUFFIX)
+    installer.delete_backup(env.fs, env.paths, a_backup_name(env))  # any other backup still goes
+
+
+def a_backup_name(env):
+    return os.path.basename(a_backup(env, "auto-20261020-100000.zip"))
+
+
+def test_delete_backup_refuses_everything_when_applying_json_is_unreadable(env):
+    path = a_backup(env)
+    LocalFS().write_bytes(env.paths.applying, b"{not json")
+    with pytest.raises(installer.BackupInUse):
+        installer.delete_backup(env.fs, env.paths, os.path.basename(path))
+    assert os.path.exists(path)
+
+
 def test_full_reset_without_room_for_a_backup_is_refused(env):
     env.free_bytes = lambda: 1
     before = snapshot(env.paths.home)

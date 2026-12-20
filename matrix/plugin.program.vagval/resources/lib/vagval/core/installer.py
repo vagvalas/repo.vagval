@@ -337,6 +337,42 @@ def _prune_auto_backups(env: InstallEnv, label: str, newest: str) -> None:
                 env.fs.delete(other_path + LOGINS_SUFFIX)
 
 
+BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what make_backup names a backup
+
+
+class BackupGone(Exception):
+    """The name is not a backup in the backups folder (not a plain backup name, or the zip is not there)."""
+
+
+class BackupInUse(Exception):
+    """The backup is the one an unfinished change needs to recover (or applying.json cannot be read to tell)."""
+
+
+def delete_backup(fs: FS, paths: WizardPaths, name: str) -> None:
+    """Delete backups/<name> with its sidecars (RECORD_SUFFIX, LOGINS_SUFFIX). Raises BackupGone for a name that is not
+    a plain backup file name or whose zip is not there, and BackupInUse for the backup applying.json names (the
+    recovery point of an unfinished reset or restore) or for any backup when applying.json is there but unreadable.
+    """
+    if not BACKUP_NAME.match(name):
+        raise BackupGone(name)
+    zip_path = os.path.join(paths.backups, name)
+    if not fs.exists(zip_path) or fs.isdir(zip_path):
+        raise BackupGone(name)
+    try:
+        applying = read_applying(fs, paths)
+    except OSError as exc:
+        raise BackupInUse("cannot read %s: %s" % (paths.applying, _describe(exc))) from exc
+    if applying is None and fs.exists(paths.applying):
+        raise BackupInUse("%s is damaged" % paths.applying)
+    if applying is not None and applying.backup and _path_key(applying.backup) == _path_key(zip_path):
+        raise BackupInUse(name)
+    if not fs.delete(zip_path):
+        raise OSError("cannot delete %s" % zip_path)
+    for sidecar in (RECORD_SUFFIX, LOGINS_SUFFIX):
+        if fs.exists(zip_path + sidecar):
+            fs.delete(zip_path + sidecar)
+
+
 def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:
     """Put the Kodi home back as backup_zip holds it: stage it, then apply it.
 
@@ -477,6 +513,10 @@ def _auto_backup(env: InstallEnv, label: str = "auto") -> InstallOutcome:
         return InstallOutcome(True, backup=make_backup(env, label))
     except Exception as exc:
         return InstallOutcome(False, "backup_failed", _describe(exc))
+
+
+def _stamp_of(now: str) -> str:
+    return datetime.datetime.strptime(now, NOW_FORMAT).strftime(_STAMP_FORMAT)
 
 
 def _backup_stamp(backup_zip: str) -> str:
@@ -637,12 +677,13 @@ def _forgotten_by_full_reset(paths: WizardPaths) -> List[str]:
     ]  # fmt: skip
 
 
-def full_reset(env: InstallEnv) -> InstallOutcome:
+def full_reset(env: InstallEnv, backup: bool = True) -> InstallOutcome:
     """FULL reset (spec §6.4a): leave only the wizard, repository.vagval, certifi, the binary addons and the device's
     settings. Installs nothing.
 
     In order: refused while a change is unfinished (unfinished_install); room for the automatic backup (no_space);
-    the backup, labelled "full" (backup_failed; only the next FULL reset prunes it); applying.json with build_id
+    the backup, labelled "full" (backup_failed; only the next FULL reset prunes it; backup=False skips the space check
+    and the backup, and then a failure after the wipe is "apply_failed" without a backup); applying.json with build_id
     FULL_RESET_ID, the backup's stamp as version and the backup (save_failed; install.json and the files in
     _forgotten_by_full_reset are read first). Then full_remove; the
     files in _forgotten_by_full_reset are removed (one that stays raises); the finished token
@@ -659,20 +700,24 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
     unfinished = _unfinished_install(env)
     if unfinished is not None:
         return unfinished
-    made = _auto_backup(env, "full")
-    if not made.ok:
-        return made
-    backup = made.backup
+    if backup:
+        made = _auto_backup(env, "full")
+        if not made.ok:
+            return made
+        backup_zip = made.backup
+    else:  # the user chose no new backup: no space check, no backup, and no "full" backup pruned
+        backup_zip = ""
 
     forgotten = _forgotten_by_full_reset(paths)
     try:
         record_bytes = _bytes_or_none(fs, paths.record)
         before = _snapshot(fs, [path for path in forgotten if path not in (paths.record, paths.pending)])
         started_at = env.now()
-        write_applying(fs, paths, Applying(FULL_RESET_ID, _backup_stamp(backup), backup, started_at))
+        stamp = _backup_stamp(backup_zip) if backup_zip else _stamp_of(started_at)
+        write_applying(fs, paths, Applying(FULL_RESET_ID, stamp, backup_zip, started_at))
     except OSError as exc:
         _quietly(lambda: clear_applying(fs, paths))  # nothing in the home changed: no reset to finish or restore
-        return InstallOutcome(False, "save_failed", _describe(exc), backup=backup)
+        return InstallOutcome(False, "save_failed", _describe(exc), backup=backup_zip)
 
     env.ui.progress("reset", 0)
     try:
@@ -681,10 +726,10 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
         write_json(fs, full_reset_done_path(paths), {"started_at": started_at})
     except Exception as exc:
         _put_back_all(fs, before)
-        return _roll_back(env, backup, record_bytes, exc)
+        return _roll_back(env, backup_zip, record_bytes, exc)
 
     detail = _finish(env)
     if not detail:  # applying.json is gone, so the token tells nothing any more
         _quietly(lambda: fs.delete(full_reset_done_path(paths)))
     env.ui.progress("reset", 100)
-    return InstallOutcome(True, detail=detail, backup=backup, report=report)
+    return InstallOutcome(True, detail=detail, backup=backup_zip, report=report)

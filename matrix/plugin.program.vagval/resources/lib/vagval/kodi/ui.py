@@ -117,6 +117,11 @@ class S:
     BACKUP_SAVED = 30123
     BACKUP_NOT_MADE = 30124
     BACKUP_GONE = 30125
+    RESTORE = 30126
+    DELETE = 30127
+    CONFIRM_DELETE_BACKUP = 30128
+    BACKUP_DELETED = 30129
+    BACKUP_IN_USE = 30130
     ABOUT_WIZARD = 30140
     ABOUT_KODI = 30141
     ABOUT_SOURCE = 30142
@@ -177,6 +182,10 @@ class S:
     SETUP_WAITS_OFFLINE = 30277
     CONFIRM_FULL_RESET = 30280
     CONFIRM_FULL_RESET_AGAIN = 30281
+    FULL_RESET_BACKUP_Q = 30282
+    MAKE_BACKUP = 30283
+    NO_BACKUP = 30284
+    CONFIRM_FULL_RESET_NO_BACKUP = 30285
     DNS_CHECKING = 30290
     DNS_OK = 30291
     DNS_PROVIDER = 30292
@@ -217,7 +226,10 @@ def ok(message: str) -> None:
     xbmcgui.Dialog().ok(text(S.TITLE), message)
 
 
-def yesno(message: str) -> bool:
+def yesno(message: str, yeslabel: str = "", nolabel: str = "") -> bool:
+    """A yes/no question; yeslabel and nolabel name the buttons when the default Yes / No would not say what they do."""
+    if yeslabel or nolabel:
+        return bool(xbmcgui.Dialog().yesno(text(S.TITLE), message, yeslabel=yeslabel, nolabel=nolabel))
     return bool(xbmcgui.Dialog().yesno(text(S.TITLE), message))
 
 
@@ -298,10 +310,13 @@ class Listing:
 
     def add(
         self, label: str, action: str = "noop", folder: bool = False, art: Optional[dict] = None, plot: str = "",
-        **params: str
+        context_menu: Optional[List[Tuple[str, str]]] = None, **params: str
     ) -> None:  # fmt: skip
-        """An item; "noop" (the default) is an item that only shows something."""
+        """An item; "noop" (the default) is an item that only shows something. context_menu is (label, builtin) pairs
+        for the item's context menu."""
         item = xbmcgui.ListItem(label=label, offscreen=True)
+        if context_menu:
+            item.addContextMenuItems(context_menu)
         if art:
             item.setArt(art)
         if plot:

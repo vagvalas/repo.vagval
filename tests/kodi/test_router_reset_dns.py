@@ -48,7 +48,9 @@ SETUP_RUNNING = "Setup is already running \u2014 wait for it to finish."
 NOTHING_TO_FINISH = "There's nothing to finish setting up."
 UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 GENERIC = "Something went wrong. The details are in the Kodi log."
-FULL_RESET_AGAIN = "Are you sure? Only Backup / Restore can bring it back."
+FULL_RESET_AGAIN = "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
+FULL_RESET_NO_BACKUP = "Are you sure? No new backup is made, so anything since your last backup can't come back."
+BACKUP_Q = "Make a new backup first? You already have {count} backups; the newest is from {date}."
 DNS_FAILED = "The DNS check couldn't run (bash.ws didn't answer). How to set Cloudflare 1.1.1.1 on {platform}:"
 DNS_PROVIDER = ("You use your provider's DNS ({names}). Switch to Cloudflare 1.1.1.1 or another public DNS. How to on "
                 "{platform}:")  # fmt: skip
@@ -158,7 +160,8 @@ def test_full_reset_asks_twice_and_names_what_goes(fakes, preset_env):
     q = messages("yesno")
     assert q[0].startswith("FULL reset removes every addon and its data")
     assert q[0].endswith("Kodi will close by itself when it finishes. Open Kodi again to finish.")
-    assert q[1] == FULL_RESET_AGAIN and len(q) == 2
+    assert "A backup is made first" not in q[0]
+    assert q[1] == FULL_RESET_AGAIN and len(q) == 2  # no backup yet: no backup question, one is made
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
     assert not fakes.force_closed and fakes.progress == [] and not os.path.isdir(paths().backups)
     assert LOCK not in fakes.window_props
@@ -184,7 +187,7 @@ def test_full_reset_after_two_yeses_backs_up_wipes_and_closes(fakes, preset_env)
 def test_a_failed_full_reset_says_why_and_kodi_stays_open(fakes, monkeypatch):
     seen = []
 
-    def full_reset(install_env):
+    def full_reset(install_env, backup=True):
         seen.append(STATE.window_props.get(LOCK))
         return InstallOutcome(False, "no_space", "900 MB needed")
 
@@ -194,6 +197,70 @@ def test_a_failed_full_reset_says_why_and_kodi_stays_open(fakes, monkeypatch):
     assert seen == ["install"]  # the reset runs holding the busy lock
     assert messages() == ["There isn't enough free space for the backup." + CR + "900 MB needed"]
     assert not fakes.force_closed and LOCK not in fakes.window_props
+
+
+def old_backups(*names):
+    for name in names:
+        put(os.path.join(paths().backups, name), b"PK old backup")
+
+
+def full_zips():
+    return sorted(n for n in os.listdir(paths().backups) if n.startswith("full-") and n.endswith(".zip"))
+
+
+def test_full_reset_with_a_backup_asks_whether_to_make_a_new_one(fakes, preset_env):
+    old_backups("auto-20261020-100000.zip", "manual-20261021-093000.zip")
+    fakes.yesno_answers([True, True, False])  # confirm, make a backup, but not sure
+    route([BASE, "-1", "?action=full_reset"])
+    asked = [d for d in dialogs("yesno")]
+    assert len(asked) == 3 and asked[1]["message"] == BACKUP_Q.format(count=2, date="2026-10-21 09:30")
+    assert (asked[1]["yeslabel"], asked[1]["nolabel"]) == ("Make a backup", "No backup")
+    assert asked[2]["message"] == FULL_RESET_AGAIN
+    assert not fakes.force_closed and full_zips() == []
+
+
+def test_full_reset_with_no_backup_chosen_makes_no_zip_and_still_wipes_and_closes(fakes, preset_env):
+    old_backups("manual-20261021-093000.zip")
+    fakes.yesno_answers([True, False, True])  # confirm, No backup, sure
+    route([BASE, "-1", "?action=full_reset"])
+    asked = messages("yesno")
+    assert asked[1] == BACKUP_Q.format(count=1, date="2026-10-21 09:30")
+    assert asked[2] == FULL_RESET_NO_BACKUP and len(asked) == 3
+    assert fakes.force_closed and full_zips() == [] and os.listdir(paths().backups) == ["manual-20261021-093000.zip"]
+    assert sorted(os.listdir(os.path.join(fakes.home, "addons"))) == [
+        "broken.addon", "inputstream.adaptive", "plugin.program.vagval", "repository.vagval", "script.module.certifi"]
+    assert not os.path.exists(paths().applying)
+
+
+def test_full_reset_with_make_a_backup_chosen_makes_a_full_zip(fakes, preset_env):
+    old_backups("manual-20261021-093000.zip")
+    fakes.yesno_answers([True, True, True])
+    route([BASE, "-1", "?action=full_reset"])
+    assert fakes.force_closed and len(full_zips()) == 1 and messages("yesno")[2] == FULL_RESET_AGAIN
+
+
+def test_full_reset_passes_the_backup_choice_to_the_core(fakes, preset_env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(router, "full_reset", lambda install_env, backup=True: seen.append(backup) or InstallOutcome(
+        False, "no_space"))
+    fakes.yesno_answers([True, True])  # no backup exists: no backup question, one is made
+    route([BASE, "-1", "?action=full_reset"])
+    old_backups("manual-20261021-093000.zip")
+    for answers in ([True, True, True], [True, False, True]):
+        fakes.yesno_answers(answers)
+        route([BASE, "-1", "?action=full_reset"])
+    assert seen == [True, True, False]
+
+
+def test_declining_at_the_backup_question_or_the_last_one_changes_nothing(fakes, preset_env, monkeypatch):
+    monkeypatch.setattr(router, "full_reset", lambda *args, **kwargs: pytest.fail("reset ran"))
+    old_backups("manual-20261021-093000.zip")
+    fakes.yesno_answers([True, False, False])  # No backup, then not sure
+    route([BASE, "-1", "?action=full_reset"])
+    fakes.yesno_answers([False])  # the first question
+    route([BASE, "-1", "?action=full_reset"])
+    assert not fakes.force_closed and full_zips() == [] and LOCK not in fakes.window_props
+    assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
 
 
 def test_the_full_resets_backup_outlives_a_smart_reset_is_listed_and_restores(fakes, preset_env):
@@ -214,6 +281,7 @@ def test_the_full_resets_backup_outlives_a_smart_reset_is_listed_and_restores(fa
     route([BASE, "1", "?action=backups"])
     row = next(item for item in fakes.listing if item["label"].startswith("full \u00b7 "))
     fakes.force_closed = False
+    fakes.select_answers = [0]  # Restore
     fakes.yesno_answers([True])
     route([BASE, "-1", "?" + row["url"].split("?", 1)[1]])
     assert fakes.force_closed and os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
@@ -222,7 +290,7 @@ def test_the_full_resets_backup_outlives_a_smart_reset_is_listed_and_restores(fa
 
 @pytest.mark.parametrize("holder, message", [("install", BUSY), ("firstrun", SETUP_RUNNING)])
 def test_full_reset_waits_for_the_wizard(fakes, monkeypatch, holder, message):
-    monkeypatch.setattr(router, "full_reset", lambda install_env: pytest.fail("ran while the wizard was busy"))
+    monkeypatch.setattr(router, "full_reset", lambda *args, **kwargs: pytest.fail("ran while the wizard was busy"))
     fakes.window_props[LOCK] = holder
     route([BASE, "-1", "?action=full_reset"])
     assert messages() == [message] and messages("yesno") == [] and fakes.window_props[LOCK] == holder
@@ -254,7 +322,7 @@ def test_dns_check_provider_shows_platform_help(fakes, fake_conditions):
     tv = textviewer()
     assert tv.startswith("You use your provider's DNS (Cosmote). Switch to Cloudflare 1.1.1.1 or another public DNS. "
                          "How to on macOS:")  # fmt: skip
-    assert "System Settings \u2192 Network" in tv and "Or once for the whole home, on your router:" in tv
+    assert "System Settings > Network" in tv and "Or once for the whole home, on your router:" in tv
     help_for_macos = help_text(bundled_help(), "osx", "en")
     assert tv == DNS_PROVIDER.format(names="Cosmote", platform="macOS") + "\n\n" + help_for_macos
     assert messages("yesno") == ["Check again?"]
@@ -275,7 +343,7 @@ def test_dns_help_in_greek(fakes, fake_conditions):
     fakes.yesno_answer = False
     serve_bash_ws(fakes, "Cosmote")
     route([BASE, "-1", "?action=dns"])
-    assert "Ρυθμίσεις συστήματος \u2192 Δίκτυο" in textviewer()
+    assert "Ρυθμίσεις συστήματος > Δίκτυο" in textviewer()
 
 
 def test_dns_check_again_runs_the_probe_again(fakes):
@@ -344,7 +412,7 @@ def test_dns_help_on_libreelec(fakes, fake_conditions, monkeypatch):
     route([BASE, "-1", "?action=dns"])
     tv = textviewer()
     assert tv.startswith(DNS_FAILED.format(platform="LibreELEC"))
-    assert "Kodi \u2192 Settings \u2192 LibreELEC \u2192 Connections" in tv
+    assert "Kodi > Settings > LibreELEC > Connections" in tv
 
 
 @pytest.mark.parametrize("conditions, os_release, name", [

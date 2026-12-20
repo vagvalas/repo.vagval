@@ -49,7 +49,17 @@ from vagval.core.firstrun import (
     setup_unfinished,
 )
 from vagval.core.fs import FS
-from vagval.core.installer import full_reset, hand_preset_logins_to_retry, make_backup, restore_backup, start_preset
+from vagval.core.installer import (
+    BACKUP_NAME,
+    BackupGone,
+    BackupInUse,
+    delete_backup,
+    full_reset,
+    hand_preset_logins_to_retry,
+    make_backup,
+    restore_backup,
+    start_preset,
+)
 from vagval.core.keepmap import KeepMap
 from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails, should_check_updates
 from vagval.core.package import PackageError
@@ -94,7 +104,7 @@ HOLDER_INSTALL = "install"  # an install, a FULL reset, a restore or a backup
 LOG_LINES = 300  # the lines of the Kodi log View the Kodi log shows
 HOME_FETCH_TIMEOUT_S = 5  # Home's catalog fetch (the update row): a stuck network must not hold Home for 30 s
 _BROWSE_WRITABLE_FOLDER = 3  # Dialog().browse type: ShowAndGetWriteableDirectory
-_BACKUP_NAME = re.compile(r"([a-z0-9]+)-(\d{8}-\d{6})\.zip\Z")  # what installer.make_backup names a backup
+_BACKUP_NAME = BACKUP_NAME  # what installer.make_backup names a backup
 _PLATFORM_NAMES = {
     "windows": "Windows", "osx": "macOS", "tvos": "tvOS", "ios": "iOS", "android": "Android", "linux": "Linux",
     "libreelec": "LibreELEC", "coreelec": "CoreELEC",
@@ -252,15 +262,27 @@ def _presets(listing: Listing, params: Params) -> None:
                     plot=preset.description, id=preset.id)  # fmt: skip
 
 
+def _backup_date(stamp: str) -> str:
+    """A backup's stamp (YYYYmmdd-HHMMSS) as the Backup / Restore screen shows it; "" for a name that only looks like
+    a backup's."""
+    try:
+        return datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+
+
+def _backup_row(backup: _Backup) -> str:
+    return text(S.BACKUP_ROW, label=backup.label, date=_backup_date(backup.stamp), size=_mb(backup.size))
+
+
 def _backups(listing: Listing, params: Params) -> None:
     listing.add(text(S.BACKUP_NOW), "backup_now")
     for backup in _backups_in(KodiFS(), ui.wizard_paths()):
-        try:
-            date = datetime.datetime.strptime(backup.stamp, "%Y%m%d-%H%M%S").strftime("%Y-%m-%d %H:%M")
-        except ValueError:  # a name that only looks like a backup's
+        if not _backup_date(backup.stamp):
             continue
-        listing.add(text(S.BACKUP_ROW, label=backup.label, date=date, size=_mb(backup.size)), "restore",
-                    path=backup.path)  # fmt: skip
+        delete = "RunPlugin(%s)" % listing.url("backup_delete", name=os.path.basename(backup.path))
+        listing.add(_backup_row(backup), "backup_open", path=backup.path,
+                    context_menu=[(text(S.DELETE), delete)])  # fmt: skip
 
 
 def _maintenance(listing: Listing, params: Params) -> None:
@@ -321,18 +343,69 @@ def _restore_now(path: str) -> None:
         _restore_with(path)
 
 
+def _backup_open(params: Params) -> None:
+    """A backup row was selected: restore it or delete it."""
+    fs, paths, path = KodiFS(), ui.wizard_paths(), params.get("path", "")
+    if not _is_listed_backup(fs, paths, path):
+        ui.ok(text(S.BACKUP_GONE))
+        return
+    backup = next((b for b in _backups_in(fs, paths) if _same_path(b.path, path)), None)
+    if backup is None:
+        ui.ok(text(S.BACKUP_GONE))
+        return
+    choice = xbmcgui.Dialog().select(_backup_row(backup), [text(S.RESTORE), text(S.DELETE)])
+    if choice == 0:
+        _restore(params)
+    elif choice == 1:
+        _backup_delete({"name": os.path.basename(path)})
+
+
+def _backup_delete(params: Params) -> None:
+    _while_holding(HOLDER_INSTALL, lambda: _delete_backup_now(params.get("name", "")))
+
+
+def _delete_backup_now(name: str) -> None:
+    fs, paths = KodiFS(), ui.wizard_paths()
+    if not _is_listed_backup(fs, paths, os.path.join(paths.backups, name)) or os.path.basename(name) != name:
+        ui.ok(text(S.BACKUP_GONE))
+        return
+    if not ui.yesno(text(S.CONFIRM_DELETE_BACKUP)):
+        return
+    try:
+        delete_backup(fs, paths, name)
+    except BackupGone:
+        ui.ok(text(S.BACKUP_GONE))
+        return
+    except BackupInUse as exc:
+        ui.log("a backup was not deleted: %s" % exc, xbmc.LOGWARNING)
+        ui.ok(text(S.BACKUP_IN_USE))
+        return
+    except OSError as exc:
+        ui.log("deleting a backup failed: %s" % ui.describe(exc), xbmc.LOGWARNING)
+        ui.ok(ui.with_detail(text(S.UNEXPECTED), [ui.describe(exc)]))
+        return
+    ui.notify(text(S.BACKUP_DELETED))
+    xbmc.executebuiltin("Container.Refresh")
+
+
 def _full_reset(params: Params) -> None:
     _while_holding(HOLDER_INSTALL, _full_reset_now)
 
 
 def _full_reset_now() -> None:
-    """Ask twice (the first question says what goes and that Kodi closes), then the FULL reset in a progress dialog
-    and how it went: Kodi closes at once when it went through."""
+    """Ask (the first question says what goes and that Kodi closes), then, when the user already has a backup, whether
+    to make a new one; then a last question that says which it is; then the FULL reset in a progress dialog and how it
+    went: Kodi closes at once when it went through. With no backup at all one is always made."""
     if not ui.yesno(ui.with_closing_note(text(S.CONFIRM_FULL_RESET))):
         return
-    if not ui.yesno(text(S.CONFIRM_FULL_RESET_AGAIN)):
+    existing = [b for b in _backups_in(KodiFS(), ui.wizard_paths()) if _backup_date(b.stamp)]
+    backup = True
+    if existing:
+        question = text(S.FULL_RESET_BACKUP_Q, count=len(existing), date=_backup_date(existing[0].stamp))
+        backup = ui.yesno(question, yeslabel=text(S.MAKE_BACKUP), nolabel=text(S.NO_BACKUP))
+    if not ui.yesno(text(S.CONFIRM_FULL_RESET_AGAIN if backup else S.CONFIRM_FULL_RESET_NO_BACKUP)):
         return
-    ui.show_outcome(ui.with_progress(lambda progress: full_reset(ui.make_install_env(progress))))
+    ui.show_outcome(ui.with_progress(lambda progress: full_reset(ui.make_install_env(progress), backup=backup)))
 
 
 # ---- the DNS check ---------------------------------------------------------------------------------
@@ -741,6 +814,8 @@ _ACTIONS = {
     "retry": _retry,
     "backup_now": _backup_now,
     "restore": _restore,
+    "backup_open": _backup_open,
+    "backup_delete": _backup_delete,
     "full_reset": _full_reset,
     "dns": _dns,
     "maint": _maint,

@@ -22,11 +22,13 @@ from vagval.core.fs import LocalFS
 from vagval.core.installer import NOW_FORMAT, InstallOutcome
 from vagval.core.package import PackageError
 from vagval.core.record import (
+    Applying,
     InstallRecord,
     Pending,
     WizardPaths,
     read_json,
     read_record,
+    write_applying,
     write_json,
     write_pending,
     write_record,
@@ -450,7 +452,16 @@ def test_backups_screen_lists_the_newest_first(fakes):
     ]  # fmt: skip
     assert params_of(item("Make a backup now")["url"]) == {"action": "backup_now"}
     newest = params_of(fakes.listing[1]["url"])
-    assert newest == {"action": "restore", "path": os.path.join(backups, "manual-20261021-093000.zip")}
+    assert newest == {"action": "backup_open", "path": os.path.join(backups, "manual-20261021-093000.zip")}
+
+
+def test_each_backup_row_has_a_delete_context_menu_item(fakes):
+    put(os.path.join(wizard_paths().backups, "manual-20261021-093000.zip"))
+    route(argv("backups"))
+    assert fakes.listing[0]["context"] == []  # Make a backup now
+    (label, builtin), = fakes.listing[1]["context"]
+    assert label == "Delete" and builtin.startswith("RunPlugin(") and builtin.endswith(")")
+    assert params_of(builtin[len("RunPlugin("):-1]) == {"action": "backup_delete", "name": "manual-20261021-093000.zip"}
 
 
 def test_backups_screen_without_backups(fakes):
@@ -482,6 +493,94 @@ def make_backup_zip(name="manual-20261021-093000.zip"):
     path = os.path.join(wizard_paths().backups, name)
     put(path, b"PK backup")
     return path
+
+
+def put_backups(*names):
+    paths = [os.path.join(wizard_paths().backups, name) for name in names]
+    for path in paths:
+        put(path)
+        put(path + ".logins.json", b"{}")
+    return paths
+
+
+ROW = "manual \u00b7 2026-10-21 09:30 \u00b7 1 MB"
+DELETE_QUESTION = "Delete this backup? This can't be undone."
+
+
+def test_selecting_a_backup_offers_restore_and_delete(fakes):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    run("backup_open", path=path)
+    (dialog,) = dialogs("select")
+    assert (dialog["heading"], dialog["options"]) == (ROW, ["Restore", "Delete"])
+    assert dialogs("yesno") == [] and os.path.exists(path)  # cancelled: nothing happens
+
+
+def test_selecting_restore_asks_and_restores_as_before(fakes, monkeypatch):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    seen = capture_restore(monkeypatch)
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    run("backup_open", path=path)
+    assert messages("yesno") == [RESTORE_QUESTION + REOPEN] and seen["backup"] == path
+
+
+def test_selecting_delete_asks_then_deletes_the_zip_and_its_sidecar(fakes):
+    keep, gone = put_backups("auto-20261020-100000.zip", "manual-20261021-093000.zip")
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    run("backup_open", path=gone)
+    assert messages("yesno") == [DELETE_QUESTION]
+    assert not os.path.exists(gone) and not os.path.exists(gone + ".logins.json")
+    assert os.path.exists(keep) and os.path.exists(keep + ".logins.json")
+    assert messages("notification") == ["Backup deleted."] and "Container.Refresh" in fakes.builtins
+    assert STATE.window_props.get((10000, "vagval.firstrun")) is None  # the lock is released
+
+
+def test_declining_the_delete_question_keeps_the_backup(fakes):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    run("backup_open", path=path)
+    assert os.path.exists(path) and messages("notification") == []
+
+
+def test_the_context_menu_delete_runs_the_same_path(fakes):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    fakes.yesno_answers([True])
+    run("backup_delete", name="manual-20261021-093000.zip")
+    assert messages("yesno") == [DELETE_QUESTION] and not os.path.exists(path)
+    assert messages("notification") == ["Backup deleted."] and "Container.Refresh" in fakes.builtins
+
+
+def test_delete_waits_for_the_wizard(fakes):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    fakes.window_props[(10000, "vagval.firstrun")] = "install"
+    run("backup_delete", name="manual-20261021-093000.zip")
+    assert messages() == ["The wizard is busy \u2014 wait for it to finish."] and os.path.exists(path)
+    assert messages("yesno") == []
+
+
+def test_the_backup_an_unfinished_reset_needs_is_not_deleted(fakes):
+    (path,) = put_backups("full-20261021-093000.zip")
+    write_applying(LocalFS(), wizard_paths(), Applying("full-reset", "20261021-093000", path, "2026-10-21 09:30:00"))
+    fakes.yesno_answers([True])
+    run("backup_delete", name="full-20261021-093000.zip")
+    assert messages() == ["This backup is needed to recover an unfinished reset, so it can't be deleted now."]
+    assert os.path.exists(path) and os.path.exists(path + ".logins.json") and messages("notification") == []
+
+
+@pytest.mark.parametrize("name", ["", "../x.zip", "notes.txt", "manual-20261021-093000.zip.logins.json",
+                                  "manual-20991231-000000.zip"])
+def test_delete_takes_only_listed_backup_names(fakes, name):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    fakes.yesno_answers([True])
+    run("backup_delete", name=name)
+    assert messages() == ["That backup isn't there any more."] and os.path.exists(path) and messages("yesno") == []
+
+
+def test_opening_a_backup_that_is_gone_says_so(fakes):
+    run("backup_open", path=os.path.join(wizard_paths().backups, "manual-20261021-093000.zip"))
+    assert messages() == ["That backup isn't there any more."] and dialogs("select") == []
 
 
 def test_restore_asks_first(fakes, monkeypatch):
@@ -977,4 +1076,4 @@ def test_router_has_no_build_screens():
     assert not {"builds", "build"} & set(router._SCREENS) and {"home", "backups", "maintenance", "about"} <= set(router._SCREENS)
     assert not {"install", "changelog", "savedata"} & set(router._ACTIONS)
     assert set(router._SCREENS) == {"home", "presets", "backups", "maintenance", "about"}
-    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop", "preset", "retry", "full_reset", "dns"}
+    assert set(router._ACTIONS) == {"backup_now", "restore", "maint", "noop", "preset", "retry", "full_reset", "dns", "backup_open", "backup_delete"}

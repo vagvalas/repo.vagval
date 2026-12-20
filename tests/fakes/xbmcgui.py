@@ -22,6 +22,10 @@ class ListItem:
         self.art = {}
         self.plot = ""
         self.properties = {}
+        self.context_menu = []  # (label, builtin) of each addContextMenuItems entry
+
+    def addContextMenuItems(self, items, replaceItems=False):
+        self.context_menu.extend(items)
 
     def getLabel(self):
         return self._label

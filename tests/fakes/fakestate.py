@@ -137,7 +137,7 @@ class FakeKodi:
 
     @property
     def listing(self) -> List[Dict[str, Any]]:
-        """Every xbmcplugin.addDirectoryItem as {"label", "url", "folder", "art", "plot"}."""
+        """Every xbmcplugin.addDirectoryItem as {"label", "url", "folder", "art", "plot", "context"}."""
         out = []
         for name, args, kwargs in self.plugin_calls:
             if name != "addDirectoryItem":
@@ -147,7 +147,7 @@ class FakeKodi:
             item = named["listitem"]
             out.append({
                 "label": item.getLabel(), "url": named["url"], "folder": bool(named.get("isFolder", False)),
-                "art": dict(item.art), "plot": item.plot,
+                "art": dict(item.art), "plot": item.plot, "context": list(item.context_menu),
             })  # fmt: skip
         return out
 

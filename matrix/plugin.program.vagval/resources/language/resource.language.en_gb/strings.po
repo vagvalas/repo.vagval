@@ -236,6 +236,26 @@ msgctxt "#30125"
 msgid "That backup isn't there any more."
 msgstr ""
 
+msgctxt "#30126"
+msgid "Restore"
+msgstr ""
+
+msgctxt "#30127"
+msgid "Delete"
+msgstr ""
+
+msgctxt "#30128"
+msgid "Delete this backup? This can't be undone."
+msgstr ""
+
+msgctxt "#30129"
+msgid "Backup deleted."
+msgstr ""
+
+msgctxt "#30130"
+msgid "This backup is needed to recover an unfinished reset, so it can't be deleted now."
+msgstr ""
+
 msgctxt "#30140"
 msgid "VAGVAL Wizard v{version}"
 msgstr ""
@@ -469,11 +489,27 @@ msgid "You're offline. Setup continues the next time Kodi starts."
 msgstr ""
 
 msgctxt "#30280"
-msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. A backup is made first. Continue?"
+msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. Continue?"
 msgstr ""
 
 msgctxt "#30281"
-msgid "Are you sure? Only Backup / Restore can bring it back."
+msgid "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
+msgstr ""
+
+msgctxt "#30282"
+msgid "Make a new backup first? You already have {count} backups; the newest is from {date}."
+msgstr ""
+
+msgctxt "#30283"
+msgid "Make a backup"
+msgstr ""
+
+msgctxt "#30284"
+msgid "No backup"
+msgstr ""
+
+msgctxt "#30285"
+msgid "Are you sure? No new backup is made, so anything since your last backup can't come back."
 msgstr ""
 
 msgctxt "#30290"

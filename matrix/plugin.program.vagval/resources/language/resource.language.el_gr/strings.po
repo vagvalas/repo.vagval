@@ -236,6 +236,26 @@ msgctxt "#30125"
 msgid "That backup isn't there any more."
 msgstr "Αυτό το αντίγραφο δεν υπάρχει πια."
 
+msgctxt "#30126"
+msgid "Restore"
+msgstr "Επαναφορά"
+
+msgctxt "#30127"
+msgid "Delete"
+msgstr "Διαγραφή"
+
+msgctxt "#30128"
+msgid "Delete this backup? This can't be undone."
+msgstr "Διαγραφή αυτού του αντιγράφου; Δεν αναιρείται."
+
+msgctxt "#30129"
+msgid "Backup deleted."
+msgstr "Το αντίγραφο διαγράφηκε."
+
+msgctxt "#30130"
+msgid "This backup is needed to recover an unfinished reset, so it can't be deleted now."
+msgstr "Αυτό το αντίγραφο χρειάζεται για να ολοκληρωθεί μια μισοτελειωμένη επαναφορά, οπότε δεν διαγράφεται τώρα."
+
 msgctxt "#30140"
 msgid "VAGVAL Wizard v{version}"
 msgstr "VAGVAL Wizard v{version}"
@@ -469,12 +489,28 @@ msgid "You're offline. Setup continues the next time Kodi starts."
 msgstr "Είσαι εκτός σύνδεσης. Η ρύθμιση συνεχίζει την επόμενη φορά που θα ανοίξει το Kodi."
 
 msgctxt "#30280"
-msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. A backup is made first. Continue?"
-msgstr "Η ΠΛΗΡΗΣ επαναφορά αφαιρεί κάθε πρόσθετο και τα δεδομένα του (εκτός από αυτόν τον οδηγό, το αποθετήριο VagVal, το certifi και τα πρόσθετα συστήματος της συσκευής), τα αγαπημένα, τις πηγές, τη βιβλιοθήκη και το ιστορικό προβολής, και κάθε ρύθμιση του Kodi εκτός από ήχο, οθόνη και τις άλλες ρυθμίσεις της συσκευής. Πρώτα γίνεται αντίγραφο ασφαλείας. Συνέχεια;"
+msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. Continue?"
+msgstr "Η ΠΛΗΡΗΣ επαναφορά αφαιρεί κάθε πρόσθετο και τα δεδομένα του (εκτός από αυτόν τον οδηγό, το αποθετήριο VagVal, το certifi και τα πρόσθετα συστήματος της συσκευής), τα αγαπημένα, τις πηγές, τη βιβλιοθήκη και το ιστορικό προβολής, και κάθε ρύθμιση του Kodi εκτός από ήχο, οθόνη και τις άλλες ρυθμίσεις της συσκευής. Συνέχεια;"
 
 msgctxt "#30281"
-msgid "Are you sure? Only Backup / Restore can bring it back."
-msgstr "Είσαι σίγουρος; Μόνο η Επαναφορά αντιγράφου μπορεί να τα φέρει πίσω."
+msgid "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
+msgstr "Πρώτα γίνεται αντίγραφο ασφαλείας. Είσαι σίγουρος; Μόνο η Επαναφορά αντιγράφου μπορεί να τα φέρει πίσω."
+
+msgctxt "#30282"
+msgid "Make a new backup first? You already have {count} backups; the newest is from {date}."
+msgstr "Να γίνει πρώτα νέο αντίγραφο ασφαλείας; Έχεις ήδη {count} αντίγραφα· το νεότερο είναι από {date}."
+
+msgctxt "#30283"
+msgid "Make a backup"
+msgstr "Νέο αντίγραφο"
+
+msgctxt "#30284"
+msgid "No backup"
+msgstr "Χωρίς αντίγραφο"
+
+msgctxt "#30285"
+msgid "Are you sure? No new backup is made, so anything since your last backup can't come back."
+msgstr "Είσαι σίγουρος; Δεν γίνεται νέο αντίγραφο, οπότε ό,τι άλλαξε μετά το τελευταίο αντίγραφο δεν θα επιστρέψει."
 
 msgctxt "#30290"
 msgid "Checking your DNS with bash.ws…"

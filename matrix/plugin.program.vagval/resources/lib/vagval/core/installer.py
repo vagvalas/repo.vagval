@@ -348,11 +348,10 @@ class BackupInUse(Exception):
     """The backup is the one an unfinished change needs to recover (or applying.json cannot be read to tell)."""
 
 
-def delete_backup(fs: FS, paths: WizardPaths, name: str) -> None:
-    """Delete backups/<name> with its sidecars (RECORD_SUFFIX, LOGINS_SUFFIX). Raises BackupGone for a name that is not
-    a plain backup file name or whose zip is not there, and BackupInUse for the backup applying.json names (the
-    recovery point of an unfinished reset or restore) or for any backup when applying.json is there but unreadable.
-    """
+def check_backup_deletable(fs: FS, paths: WizardPaths, name: str) -> None:
+    """Raise what delete_backup would refuse backups/<name> with, changing nothing: BackupGone for a name that is not a
+    plain backup file name or whose zip is not there, BackupInUse for the backup applying.json names (the recovery
+    point of an unfinished reset or restore) or for any backup when applying.json is there but unreadable."""
     if not BACKUP_NAME.match(name):
         raise BackupGone(name)
     zip_path = os.path.join(paths.backups, name)
@@ -366,11 +365,18 @@ def delete_backup(fs: FS, paths: WizardPaths, name: str) -> None:
         raise BackupInUse("%s is damaged" % paths.applying)
     if applying is not None and applying.backup and _path_key(applying.backup) == _path_key(zip_path):
         raise BackupInUse(name)
+
+
+def delete_backup(fs: FS, paths: WizardPaths, name: str) -> List[str]:
+    """Delete backups/<name> with its sidecars (RECORD_SUFFIX, LOGINS_SUFFIX). Returns the sidecars that could not be
+    deleted, for the caller to log (with its zip gone the backup is gone, so that is no failure). Raises what
+    check_backup_deletable raises, and OSError when the zip itself cannot be deleted."""
+    check_backup_deletable(fs, paths, name)
+    zip_path = os.path.join(paths.backups, name)
     if not fs.delete(zip_path):
         raise OSError("cannot delete %s" % zip_path)
-    for sidecar in (RECORD_SUFFIX, LOGINS_SUFFIX):
-        if fs.exists(zip_path + sidecar):
-            fs.delete(zip_path + sidecar)
+    return [zip_path + suffix for suffix in (RECORD_SUFFIX, LOGINS_SUFFIX)
+            if fs.exists(zip_path + suffix) and not fs.delete(zip_path + suffix)]  # fmt: skip
 
 
 def restore_backup(env: InstallEnv, backup_zip: str) -> InstallOutcome:

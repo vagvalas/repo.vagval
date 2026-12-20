@@ -494,9 +494,32 @@ def a_backup(env, name="manual-20261021-093000.zip", sidecars=True):
 def test_delete_backup_removes_the_zip_and_its_sidecars(env):
     path = a_backup(env)
     other = a_backup(env, "auto-20261020-100000.zip")
-    installer.delete_backup(env.fs, env.paths, "manual-20261021-093000.zip")
+    assert installer.delete_backup(env.fs, env.paths, "manual-20261021-093000.zip") == []
     assert not any(os.path.exists(path + suffix) for suffix in ("", installer.LOGINS_SUFFIX, installer.RECORD_SUFFIX))
     assert os.path.exists(other) and os.path.exists(other + installer.LOGINS_SUFFIX)
+
+
+def test_delete_backup_returns_the_sidecars_it_could_not_delete(env):
+    path = a_backup(env)
+    env.fs = LockingFS({os.path.basename(path) + installer.LOGINS_SUFFIX})
+    assert installer.delete_backup(env.fs, env.paths, os.path.basename(path)) == [path + installer.LOGINS_SUFFIX]
+    assert not os.path.exists(path) and not os.path.exists(path + installer.RECORD_SUFFIX)
+
+
+def test_check_backup_deletable_passes_a_backup_nothing_needs(env):
+    path = a_backup(env)
+    assert installer.check_backup_deletable(env.fs, env.paths, os.path.basename(path)) is None
+    assert os.path.exists(path) and os.path.exists(path + installer.LOGINS_SUFFIX)  # it only checks
+
+
+def test_check_backup_deletable_refuses_the_one_an_unfinished_reset_needs_and_a_missing_one(env):
+    path = a_backup(env)
+    write_applying(env.fs, env.paths, Applying("full-reset", "20261021-093000", path, "2026-12-19 09:00:00"))
+    with pytest.raises(installer.BackupInUse):
+        installer.check_backup_deletable(env.fs, env.paths, os.path.basename(path))
+    with pytest.raises(installer.BackupGone):
+        installer.check_backup_deletable(env.fs, env.paths, "auto-20261020-100000.zip")
+    assert os.path.exists(path)
 
 
 def test_delete_backup_works_without_sidecars(env):

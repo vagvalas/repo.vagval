@@ -50,7 +50,7 @@ UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to
 GENERIC = "Something went wrong. The details are in the Kodi log."
 FULL_RESET_AGAIN = "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
 FULL_RESET_NO_BACKUP = "Are you sure? No new backup is made, so anything since your last backup can't come back."
-BACKUP_Q = "Make a new backup first? You already have {count} backups; the newest is from {date}."
+BACKUP_Q = "Make a new backup first? Backups you already have: {count}; the newest is from {date}."
 DNS_FAILED = "The DNS check couldn't run (bash.ws didn't answer). How to set Cloudflare 1.1.1.1 on {platform}:"
 DNS_PROVIDER = ("You use your provider's DNS ({names}). Switch to Cloudflare 1.1.1.1 or another public DNS. How to on "
                 "{platform}:")  # fmt: skip

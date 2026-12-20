@@ -497,7 +497,7 @@ msgid "A backup is made first. Are you sure? Only Backup / Restore can bring it 
 msgstr ""
 
 msgctxt "#30282"
-msgid "Make a new backup first? You already have {count} backups; the newest is from {date}."
+msgid "Make a new backup first? Backups you already have: {count}; the newest is from {date}."
 msgstr ""
 
 msgctxt "#30283"

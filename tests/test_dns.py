@@ -155,6 +155,22 @@ def test_owner_name_falls_back_to_org_when_asn_is_empty():
     assert parse_bash_ws(rows)[0].owner == "Some Provider SA"
 
 
+def test_owner_name_keeps_an_as_number_that_is_not_its_prefix():
+    rows = b'[{"ip": "1.2.3.4", "asn": "Acme Transit AS64500 Europe", "org": "", "country_name": "x", "type": "dns"}]'
+    assert parse_bash_ws(rows)[0].owner == "Acme Transit AS64500 Europe"
+
+
+@pytest.mark.parametrize("asn", ["AS13335", "AS13335 ", " AS13335"])
+def test_owner_name_is_org_when_asn_is_only_an_as_number(asn):
+    rows = json.dumps([{"ip": "1.1.1.1", "asn": asn, "org": "Cloudflare, Inc.", "country_name": "x", "type": "dns"}])
+    assert parse_bash_ws(rows.encode())[0].owner == "Cloudflare, Inc."
+
+
+def test_owner_name_is_the_as_number_when_there_is_nothing_else():
+    rows = b'[{"ip": "1.2.3.4", "asn": "AS64500", "org": "", "country_name": "x", "type": "dns"}]'
+    assert parse_bash_ws(rows)[0].owner == "AS64500"
+
+
 def test_public_match_still_sees_the_whole_asn_and_org_text():
     rows = b'[{"ip": "1.1.1.1", "asn": "AS13335", "org": "", "country_name": "x", "type": "dns"}]'
     assert classify(parse_bash_ws(rows)).public == ("Cloudflare",)

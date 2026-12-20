@@ -497,8 +497,8 @@ msgid "A backup is made first. Are you sure? Only Backup / Restore can bring it 
 msgstr "Πρώτα γίνεται αντίγραφο ασφαλείας. Είσαι σίγουρος; Μόνο η Επαναφορά αντιγράφου μπορεί να τα φέρει πίσω."
 
 msgctxt "#30282"
-msgid "Make a new backup first? You already have {count} backups; the newest is from {date}."
-msgstr "Να γίνει πρώτα νέο αντίγραφο ασφαλείας; Έχεις ήδη {count} αντίγραφα· το νεότερο είναι από {date}."
+msgid "Make a new backup first? Backups you already have: {count}; the newest is from {date}."
+msgstr "Να γίνει πρώτα νέο αντίγραφο ασφαλείας; Αντίγραφα που ήδη έχεις: {count}· το νεότερο είναι από {date}."
 
 msgctxt "#30283"
 msgid "Make a backup"

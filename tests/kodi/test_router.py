@@ -560,13 +560,24 @@ def test_delete_waits_for_the_wizard(fakes):
     assert messages("yesno") == []
 
 
-def test_the_backup_an_unfinished_reset_needs_is_not_deleted(fakes):
+def test_the_backup_an_unfinished_reset_needs_is_not_deleted_and_nothing_is_asked(fakes):
     (path,) = put_backups("full-20261021-093000.zip")
     write_applying(LocalFS(), wizard_paths(), Applying("full-reset", "20261021-093000", path, "2026-10-21 09:30:00"))
     fakes.yesno_answers([True])
     run("backup_delete", name="full-20261021-093000.zip")
     assert messages() == ["This backup is needed to recover an unfinished reset, so it can't be deleted now."]
+    assert messages("yesno") == []  # told at once, never asked "Delete this backup?" first
     assert os.path.exists(path) and os.path.exists(path + ".logins.json") and messages("notification") == []
+
+
+def test_a_sidecar_that_cannot_be_deleted_is_logged(fakes):
+    (path,) = put_backups("manual-20261021-093000.zip")
+    fakes.undeletable.add(path + ".logins.json")
+    fakes.yesno_answers([True])
+    run("backup_delete", name="manual-20261021-093000.zip")
+    assert not os.path.exists(path) and messages("notification") == ["Backup deleted."]
+    warnings = [line for level, line in fakes.log_records if level == 2]  # xbmc.LOGWARNING
+    assert any(path + ".logins.json" in line for line in warnings), warnings
 
 
 @pytest.mark.parametrize("name", ["", "../x.zip", "notes.txt", "manual-20261021-093000.zip.logins.json",

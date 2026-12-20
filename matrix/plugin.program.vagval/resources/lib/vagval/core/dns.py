@@ -38,7 +38,8 @@ LOOKUPS = 10
 HELP_PLATFORMS = ("android", "windows", "osx", "ios", "tvos", "linux", "libreelec", "coreelec", "router")
 
 _ID = re.compile(r"[0-9A-Za-z]{1,32}", re.ASCII)  # bash.ws answers a hex id; safe in a URL path and a hostname label
-_AS_PREFIX = re.compile(r"AS[0-9]+\s+")
+_AS_PREFIX = re.compile(r"^AS[0-9]+\s+")  # "AS6799 Ote SA": the owner is what follows the AS number
+_AS_ONLY = re.compile(r"AS[0-9]+")
 
 # (public resolver name, lower-case substrings of the owner name bash.ws reports)
 _PUBLIC = (
@@ -82,6 +83,15 @@ class DnsProbe(ABC):
         """The resolvers that answered for this connection. Raises DnsProbeError."""
 
 
+def _owner(asn: str, org: str) -> str:
+    """A resolver's owner as bash.ws names it: asn without its leading AS number ("AS6799 Ote SA" -> "Ote SA"), or org
+    when that leaves nothing or only an AS number ("AS13335") and org is not empty."""
+    owner = _AS_PREFIX.sub("", asn.strip(), count=1).strip()
+    if org and (not owner or _AS_ONLY.fullmatch(owner)):
+        return org
+    return owner or asn
+
+
 def parse_bash_ws(data: bytes) -> List[Resolver]:
     try:
         rows = json.loads(data.decode("utf-8"))
@@ -93,7 +103,7 @@ def parse_bash_ws(data: bytes) -> List[Resolver]:
     for row in rows:
         if isinstance(row, dict) and row.get("type") == "dns":  # a JSON null (None) reads as "", never "None"
             ip, asn, country, org = (str(row.get(key) or "") for key in ("ip", "asn", "country_name", "org"))
-            owner = _AS_PREFIX.sub("", asn, count=1).strip() or org or asn
+            owner = _owner(asn, org)
             found.append(Resolver(ip, owner, country, (asn + " " + org).strip()))
     return found
 

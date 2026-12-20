@@ -142,6 +142,59 @@ def test_a_blank_token_like_setting_is_dropped_not_refused(tmp_path, repo_root, 
     assert "2 login settings" in out
 
 
+def test_a_layout_setting_holding_a_local_path_is_dropped_without_its_value(tmp_path, repo_root, capsys):
+    extra = '    <setting id="download.path">/Users/x/Downloads</setting>'
+    profile = build_profile(str(tmp_path), umbrella_extra=extra)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "/Users/x/Downloads" not in out
+    assert "Dropped settings holding a local path: plugin.video.umbrella:download.path" in out
+    assert "download.path" not in json.dumps(preset_json(out)) and "1 local-path setting" in out
+
+
+def test_windows_paths_are_dropped_and_special_paths_kept(tmp_path, repo_root, capsys):
+    extra = ('    <setting id="win.folder">C:\\Kodi</setting>\n'
+             '    <setting id="cache.folder">special://profile/x</setting>')
+    profile = build_profile(str(tmp_path), umbrella_extra=extra)
+    write_text(os.path.join(profile, "userdata", "addon_data", "skin.confluence", "settings.xml"),
+               settings_xml([("autoscroll", "true", False), ("homepath", "x", False),
+                             ("background.folder", "~/Pictures", False)]))
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    p = preset_from_dict(preset_json(out))
+    assert p.addon_layouts["plugin.video.umbrella"] == {"sources.timeout": "30", "cache.folder": "special://profile/x"}
+    assert p.skin.settings == {"autoscroll": "true", "homepath": "x"}
+    assert "C:\\Kodi" not in out and "~/Pictures" not in out
+    assert "plugin.video.umbrella:win.folder" in out and "skin.confluence:background.folder" in out
+
+
+def test_personal_settings_are_refused_without_their_values(tmp_path, repo_root, capsys):
+    profile = build_profile(str(tmp_path), umbrella_extra='    <setting id="trakt.username">someone</setting>')
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 2
+    out = capsys.readouterr().out
+    assert "Settings that look personal: plugin.video.umbrella:trakt.username" in out
+    assert "someone" not in out and "--- preset ---" not in out
+    assert not os.path.exists(presets_path(repo_root))
+
+
+def test_a_switch_named_like_personal_data_is_kept(tmp_path, repo_root, capsys):
+    profile = build_profile(str(tmp_path), umbrella_extra='    <setting id="account.enabled">true</setting>')
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    assert printed(capsys)["addon_layouts"]["plugin.video.umbrella"]["account.enabled"] == "true"
+
+
+def test_skin_settings_the_wizard_cannot_set_are_skipped(profile, repo_root, capsys):
+    write_text(os.path.join(profile, "userdata", "addon_data", "skin.confluence", "settings.xml"),
+               '<settings version="2">\n'
+               '    <setting id="autoscroll" type="bool">true</setting>\n'
+               '    <setting id="home menu#1" type="string">Movies</setting>\n'
+               "</settings>\n")
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "Skipped skin settings the wizard can't set: home menu#1" in out
+    assert preset_json(out)["skin"]["settings"] == {"autoscroll": True}
+
+
 def test_keepmap_logins_are_dropped(profile, repo_root, capsys):
     make_preset.main(make_args(profile, repo_root), net=NET)
     assert "trakt.token" not in json.dumps(printed(capsys))

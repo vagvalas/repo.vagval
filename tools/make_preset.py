@@ -10,14 +10,16 @@ It reads the profile (never changes it) and prints the preset for review:
   reported and left out; with --offline Kodi's repo is not read and addons found nowhere else are kept, unverified
   until CI checks Kodi's repo;
 - the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
-  settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists.
+  settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists,
+  nor skin and layout settings that hold a local path (/..., ~..., C:\\..., \\\\server...; special:// stays), nor
+  skin settings the wizard cannot set.
 
 With --write it merges the preset into presets/presets.json: the same id is replaced in place and its version
 bumped when anything changed; a new id starts at 1.0.0. It never commits or pushes.
 
-Exit codes: 0 ok; 2 a skin or layout setting that looks like a login (named, never its value); 3 anything else that
-went wrong (a bad option, an unreadable profile, keepmap, categories or presets file, addons without a category,
-a --layouts addon that is not installed).
+Exit codes: 0 ok; 2 a skin or layout setting that looks like a login or personal data (a user name, an e-mail
+address, an account; named, never its value); 3 anything else that went wrong (a bad option, an unreadable profile,
+keepmap, categories or presets file, addons without a category, a --layouts addon that is not installed).
 
 This is a thin command line over vagval.core, which holds the rules. Python 3.8 or newer.
 """
@@ -26,6 +28,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, FrozenSet, List, NoReturn, Optional, Tuple, Union
@@ -39,6 +42,7 @@ for _path in (_TOOLS, _LIB):
 from hublib.config import ConfigError, load_config  # noqa: E402
 from hublib.feeds import FeedError, Net  # noqa: E402
 from presetlib.indexes import available_ids, near_miss, tiers_for_range  # noqa: E402
+from presetlib.privacy import local_path_settings, personal_problems, without_local_paths  # noqa: E402
 from vagval.core.fs import LocalFS  # noqa: E402
 from vagval.core.keepmap import KeepMap, KeepmapError, credential_problems, load_keepmap, without_logins  # noqa: E402
 from vagval.core.overlay import extract_overlay  # noqa: E402
@@ -72,6 +76,8 @@ _NOT_ADDON_PARTS = ("skin.", "resource.language.", "repository.")
 _SKIN_KEY = "lookandfeel.skin"
 _LANGUAGE_KEY = "locale.language"
 _SUBTITLE_LANGUAGE = "locale.subtitlelanguage"
+# A skin setting id the wizard can set (it ends up inside a Skin.* builtin): vagval.core.presets' own rule.
+_SKIN_SETTING_ID = re.compile(r"[A-Za-z0-9_.\-]+")
 
 SettingValue = Union[str, bool]
 
@@ -269,16 +275,31 @@ def _count(n: int, what: str) -> str:
     return "%d %s%s" % (n, what, "" if n == 1 else "s")
 
 
-def _without_logins(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
-                    found: List[str]) -> Tuple[Dict[str, SettingValue], int]:
-    """(values a preset may carry, how many were left out as logins). The ids the keepmap lists for the addon are
-    left out; anything else that holds a login is added to found ("addon:setting", never a value)."""
+@dataclasses.dataclass
+class _LeftOut:
+    """What skin and layout settings lose on their way into a public preset ("addon:setting" entries, no values)."""
+
+    logins: List[str] = dataclasses.field(default_factory=list)  # refused
+    personal: List[str] = dataclasses.field(default_factory=list)  # refused
+    local_paths: List[str] = dataclasses.field(default_factory=list)  # dropped
+    login_count: int = 0  # dropped as logins: the keepmap's ids and blank login-like ones
+
+
+def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
+                   left: _LeftOut) -> Dict[str, SettingValue]:
+    """The values a public preset may carry. The ids the keepmap lists for the addon are left out; anything else
+    that holds a login is refused (left.logins); then settings holding a local path are left out and the rest that
+    look personal are refused (left.personal)."""
     entry = km.get(addon_id)
     listed = set(entry.settings) if entry is not None else set()
     rest = {k: v for k, v in values.items() if k not in listed}
-    found.extend(credential_problems(addon_id, rest, km))
+    left.logins.extend(credential_problems(addon_id, rest, km))
     kept = without_logins(addon_id, rest, km)
-    return kept, len(values) - len(kept)
+    left.login_count += len(values) - len(kept)
+    left.local_paths.extend(local_path_settings(addon_id, kept))
+    kept = without_local_paths(kept)
+    left.personal.extend(personal_problems(addon_id, kept))
+    return kept
 
 
 def _fail(*lines: str) -> int:
@@ -374,14 +395,18 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
         return _fail("No category for: %s \u2014 add them to %s" % (", ".join(uncategorised), categories_path))
     kept.sort(key=lambda i: (order.index(category_of[i]), i))
 
-    # Skin and layout settings, without logins.
-    suspects = []  # type: List[str]
+    # Skin and layout settings, without logins, local paths or personal data.
+    left = _LeftOut()
     skin_path = os.path.join(userdata, "addon_data", skin_id, "settings.xml")
     try:
         skin_values = read_skin_settings(_read(skin_path, "the skin settings")) if os.path.exists(skin_path) else {}
     except ValueError as exc:
         raise _Problem("cannot use %s: %s" % (skin_path, exc))
-    skin_settings, login_count = _without_logins(skin_id, skin_values, km, suspects)
+    unsettable = [k for k in skin_values if not _SKIN_SETTING_ID.fullmatch(k)]
+    if unsettable:
+        print("Skipped skin settings the wizard can't set: %s" % ", ".join(unsettable))
+    skin_values = {k: v for k, v in skin_values.items() if k not in unsettable}
+    skin_settings = _public_values(skin_id, skin_values, km, left)
     layouts = {}  # type: Dict[str, Dict[str, str]]
     for addon_id in layout_ids:
         path = os.path.join(userdata, "addon_data", addon_id, "settings.xml")
@@ -389,13 +414,17 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
             values = read_addon_settings(_read(path, "the settings of %s" % addon_id))
         except ValueError as exc:
             raise _Problem("cannot use %s: %s" % (path, exc))
-        layout, dropped = _without_logins(addon_id, dict(values), km, suspects)
+        layout = _public_values(addon_id, dict(values), km, left)
         layouts[addon_id] = dict(layout)  # type: ignore  # read_addon_settings gives text values only
-        login_count += dropped
-    if suspects:
-        print("Settings that look like logins: %s" % ", ".join(suspects))
-        print("A public preset must not carry logins: clear them in the profile, or add them to the keepmap "
-              "(%s), then run again." % keepmap_path)
+    if left.local_paths:
+        print("Dropped settings holding a local path: %s" % ", ".join(left.local_paths))
+    if left.logins:
+        print("Settings that look like logins: %s" % ", ".join(left.logins))
+    if left.personal:
+        print("Settings that look personal: %s" % ", ".join(left.personal))
+    if left.logins or left.personal:
+        print("A public preset must not carry logins or personal data: clear them in the profile, or add them to "
+              "the keepmap (%s), then run again." % keepmap_path)
         return EXIT_CREDENTIALS
 
     preset = Preset(
@@ -419,8 +448,9 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     print("--- preset ---")
     print(json.dumps(preset_to_dict(preset), indent=2, ensure_ascii=False))
     print("--- end ---")
-    print("Left out: %s, %s" % (_count(login_count, "login setting"),
-                                _count(device_count, "device or remote-access setting")))
+    print("Left out: %s, %s, %s" % (_count(left.login_count, "login setting"),
+                                    _count(len(left.local_paths), "local-path setting"),
+                                    _count(device_count, "device or remote-access setting")))
     if args.write:
         if changed:
             _write_atomically(presets_path, document)

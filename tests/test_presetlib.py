@@ -9,6 +9,7 @@ from presets_fixtures import NET, build_repo_root
 from hublib.config import load_config
 from hublib.feeds import FeedError
 from presetlib.indexes import Available, available_ids, near_miss, tiers_for_range
+from presetlib.privacy import is_local_path, local_path_settings, personal_problems, without_local_paths
 
 
 @pytest.fixture
@@ -68,3 +69,27 @@ def test_near_miss_names_a_case_only_difference(repo_root, cfg, omega):
 
 def test_near_miss_of_a_plain_record():
     assert near_miss(Available("omega", {"Skin.X": "official", "skin.y": "builtin"}, True), "skin.x") == "Skin.X"
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("/Users/x/Downloads", True), ("~/Pictures", True), ("\\\\nas\\media", True), ("C:\\Kodi", True),
+    ("c:/kodi", True), ("  /srv/media", True), ("special://profile/x", False), ("x", False), ("", False),
+    ("http://example.org/a", False), ("smb://nas/media", False), ("C:", False), (True, False),
+])
+def test_is_local_path(value, expected):
+    assert is_local_path(value) is expected
+
+
+def test_local_path_settings_and_without_local_paths_name_ids_only():
+    values = {"z.dir": "/home/me", "a.dir": "D:\\Films", "keep": "special://home/x", "on": True}
+    assert local_path_settings("skin.x", values) == ["skin.x:a.dir", "skin.x:z.dir"]
+    assert without_local_paths(values) == {"keep": "special://home/x", "on": True}
+
+
+def test_personal_problems_name_filled_personal_ids_only():
+    values = {"trakt.username": "someone", "OS_User_Name": "me", "contact.email": "a@b.c", "E-Mail": "a@b.c",
+              "account.id": "1234-abcd", "account.enabled": "true", "account.count": "3", "email.blank": "  ",
+              "username.shown": True, "theme": "dark"}
+    assert personal_problems("plugin.video.x", values) == [
+        "plugin.video.x:E-Mail", "plugin.video.x:OS_User_Name", "plugin.video.x:account.id",
+        "plugin.video.x:contact.email", "plugin.video.x:trakt.username"]

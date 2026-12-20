@@ -42,3 +42,11 @@ def test_exclude_file_lists_the_internal_flags():
 
 def test_check_presets_passes_offline_on_the_published_files():
     assert check_presets.main(["--repo-root", ROOT, "--offline"]) == 0
+
+
+def test_the_first_preset_replaces_the_old_alivegr():
+    """Spec §6.2: plugin.video.alivegr replaces the old plugin.video.AliveGR, in the published and the bundled copy."""
+    for path in (("presets", "presets.json"), ("matrix", "plugin.program.vagval", "resources", "presets.json")):
+        presets, problems = parse_presets(read(os.path.join(ROOT, *path)))
+        alivegr = next(a for a in find_preset(presets, "vagval-confluence").addons if a.id == "plugin.video.alivegr")
+        assert problems == [] and alivegr.replaces == ("plugin.video.AliveGR",), path

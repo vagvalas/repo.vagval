@@ -13,7 +13,10 @@
       "addons": [
         {
           "id": "plugin.video.alivegr",
-          "category": "live"
+          "category": "live",
+          "replaces": [
+            "plugin.video.AliveGR"
+          ]
         },
         {
           "id": "plugin.video.fen",

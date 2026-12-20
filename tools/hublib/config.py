@@ -40,6 +40,9 @@ class Source:
     exclude: Tuple[str, ...]
     github: Optional[str]
     folder: Optional[str]
+    # Sent instead of the hub's own User-Agent for this source's index fetch and zip
+    # checks, for hosts that answer only Kodi (repo.redwizard.xyz redirects the rest).
+    user_agent: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,14 @@ def _parse_source(raw: Any) -> Source:
             raise ConfigError("source %s: folder source needs exactly one pick" % name)
         if len(dirs) != 1 or dirs[0].name != "main":
             raise ConfigError("source %s: folder source needs a single dir named main" % name)
-    return Source(name, kind, dirs, pick, exclude, github, folder)
+    user_agent = None  # type: Optional[str]
+    if "user_agent" in raw:
+        user_agent = raw["user_agent"]
+        if (not isinstance(user_agent, str) or not user_agent.strip()
+                or not all(" " <= c <= "~" for c in user_agent)):
+            raise ConfigError("source %s: user_agent must be a non-empty string of "
+                              "printable ASCII" % name)
+    return Source(name, kind, dirs, pick, exclude, github, folder, user_agent)
 
 
 def _parse_tier(raw: Any) -> Tier:

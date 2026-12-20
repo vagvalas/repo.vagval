@@ -148,9 +148,9 @@ class CountingNet(FakeNet):
         FakeNet.__init__(self, *args, **kwargs)
         self.checked = []
 
-    def url_status(self, url):
+    def url_status(self, url, user_agent=None):
         self.checked.append(url)
-        return FakeNet.url_status(self, url)
+        return FakeNet.url_status(self, url, user_agent)
 
 
 def counting(net):
@@ -729,10 +729,10 @@ def test_unexpected_exception_in_one_source_fails_only_that_source(tmp_path):
     cfg, _, root, hub = env(tmp_path, sources=(UMBRELLA, TIKIPETER))
 
     class Odd(FakeNet):
-        def fetch(self, url):
+        def fetch(self, url, user_agent=None):
             if url == UMB_INFO:
                 raise RuntimeError("odd feed")
-            return FakeNet.fetch(self, url)
+            return FakeNet.fetch(self, url, user_agent)
 
     base = make_net(fen="4.0.50")
     report = run_update(cfg, hub, root, Odd(base.pages, base.ok_urls, base.folders))
@@ -1033,3 +1033,36 @@ def test_every_released_dir_has_a_valid_index_and_md5_after_a_mixed_run(tmp_path
     assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
     assert versions(hub, FEN_DIR) == {}
     assert versions(hub, "tikipeter-main-piers") == {FEN: "4.0.50"}
+
+
+# ---------------------------------------------------------------- per-source User-Agent
+
+KODI_UA = ("Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 "
+           "Version/21.3-(21.3.0)-Git:20251031")
+
+
+def test_source_user_agent_is_used_for_its_index_and_zip_checks(tmp_path):
+    cfg, _, root, hub = env(tmp_path, sources=(dict(UMBRELLA, user_agent=KODI_UA), LIBS))
+    net = make_net()
+    lib_zip = LIBS_DATA + "%s/%s-1.0.zip" % (LIB, LIB)
+    net.pages[LIBS_INFO] = index_xml(addon_xml(LIB, "1.0"))
+    net.ok_urls.add(lib_zip)
+    report = run_update(cfg, hub, root, net)
+    assert report.problems == []
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04"}
+    assert versions(hub, LIBS_DIR) == {LIB: "1.0"}
+    assert sorted(net.agents) == sorted([
+        ("fetch", OFFICIAL["omega"], None),
+        ("fetch", UMB_INFO, KODI_UA),
+        ("fetch", LIBS_INFO, None),
+        ("check", umb_zip(UMB, "6.8.04"), KODI_UA),
+        ("check", lib_zip, None)])
+
+
+def test_folder_source_user_agent_is_used_for_its_zip(tmp_path):
+    cfg, _, root, hub = env(tmp_path, sources=(dict(TIKIPETER, user_agent=KODI_UA),))
+    net = make_net(fen="4.0.50")
+    run_update(cfg, hub, root, net)
+    assert versions(hub, FEN_DIR) == {FEN: "4.0.50"}
+    assert ("fetch", fen_zip("4.0.50"), KODI_UA) in net.agents
+    assert ("check", fen_zip("4.0.50"), KODI_UA) in net.agents

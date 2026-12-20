@@ -50,7 +50,9 @@ def make_zip(members: Dict[str, bytes]) -> bytes:
 
 
 class FakeNet:
-    """Zip checks: ok_urls answer "ok", unknown_urls "unknown", everything else "missing"."""
+    """Zip checks: ok_urls answer "ok", unknown_urls "unknown", everything else "missing".
+
+    agents records ("fetch" or "check", url, user_agent) for every request."""
 
     def __init__(self, pages: Dict[str, bytes], ok_urls: Optional[Set[str]] = None,
                  folders: Optional[Dict[Tuple[str, str], List[str]]] = None,
@@ -62,14 +64,17 @@ class FakeNet:
         self.unknown_urls = unknown_urls if unknown_urls is not None else set()
         self.missing_urls = missing_urls if missing_urls is not None else set()
         self.fetched: List[str] = []
+        self.agents: List[Tuple[str, str, Optional[str]]] = []
 
-    def fetch(self, url: str) -> bytes:
+    def fetch(self, url: str, user_agent: Optional[str] = None) -> bytes:
         self.fetched.append(url)
+        self.agents.append(("fetch", url, user_agent))
         if url not in self.pages:
             raise FeedError("not found: " + url)
         return self.pages[url]
 
-    def url_status(self, url: str) -> str:
+    def url_status(self, url: str, user_agent: Optional[str] = None) -> str:
+        self.agents.append(("check", url, user_agent))
         if url in self.ok_urls:
             return "ok"
         if url in self.unknown_urls:

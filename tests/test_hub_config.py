@@ -76,6 +76,16 @@ def _mutate(raw, mutation):
         raw["builtin"] = ["script.module.pil", ""]
     elif mutation == "owner contradicts another source's pick":
         raw["owners"]["plugin.video.fen"] = "umbrella"
+    elif mutation == "user_agent empty":
+        s0["user_agent"] = ""
+    elif mutation == "user_agent blank":
+        s0["user_agent"] = "   "
+    elif mutation == "user_agent not a string":
+        s0["user_agent"] = 21
+    elif mutation == "user_agent null":
+        s0["user_agent"] = None
+    elif mutation == "user_agent with a line break":
+        s0["user_agent"] = "Kodi/21.3\r\nX-Other: 1"
     else:
         raise AssertionError(mutation)
 
@@ -90,7 +100,12 @@ def _mutate(raw, mutation):
     ("builtin not a list", "builtin"),
     ("builtin with a non-string id", "builtin"),
     ("builtin with an empty id", "builtin"),
-    ("owner contradicts another source's pick", "plugin.video.fen")])
+    ("owner contradicts another source's pick", "plugin.video.fen"),
+    ("user_agent empty", "user_agent"),
+    ("user_agent blank", "user_agent"),
+    ("user_agent not a string", "user_agent"),
+    ("user_agent null", "user_agent"),
+    ("user_agent with a line break", "user_agent")])
 def test_load_config_rejects(tmp_path, mutation, message):
     raw = _raw()
     _mutate(raw, mutation)
@@ -112,6 +127,24 @@ def test_builtin_is_read_as_a_set(tmp_path):
     p.write_text(json.dumps(raw), encoding="utf-8")
     assert load_config(str(p)).builtin == frozenset(
         ["script.module.pil", "inputstream.adaptive"])
+
+
+KODI_UA = ("Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 "
+           "Version/21.3-(21.3.0)-Git:20251031")
+
+
+def test_user_agent_defaults_to_none(small_config):
+    assert [s.user_agent for s in small_config.sources] == [None, None]
+
+
+def test_user_agent_is_read_per_source(tmp_path):
+    raw = _raw()
+    raw["sources"][0]["user_agent"] = KODI_UA
+    p = tmp_path / "sources.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    cfg = load_config(str(p))
+    assert cfg.sources[0].user_agent == KODI_UA
+    assert cfg.sources[1].user_agent is None
 
 
 def test_owner_that_is_the_picking_source_is_accepted(tmp_path):

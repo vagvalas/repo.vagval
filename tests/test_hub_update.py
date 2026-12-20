@@ -1066,3 +1066,26 @@ def test_folder_source_user_agent_is_used_for_its_zip(tmp_path):
     assert versions(hub, FEN_DIR) == {FEN: "4.0.50"}
     assert ("fetch", fen_zip("4.0.50"), KODI_UA) in net.agents
     assert ("check", fen_zip("4.0.50"), KODI_UA) in net.agents
+
+
+def test_picked_repository_addon_is_listed_with_its_dirs(tmp_path):
+    # Developers' repository addons (xbmc.addon.repository) have no requires.
+    repo_xml = (b'<addon id="repository.dev" version="2.0.2" name="Dev" provider-name="t">'
+                b'<extension point="xbmc.addon.repository" name="Dev"><dir>'
+                b'<info compressed="false">https://dev.example/addons.xml</info>'
+                b'<checksum>https://dev.example/addons.xml.md5</checksum>'
+                b'<datadir zip="true">https://dev.example/zips/</datadir></dir></extension>'
+                b'<extension point="xbmc.addon.metadata"><summary>Dev</summary></extension>'
+                b'</addon>')
+    cfg, _, root, hub = env(tmp_path, sources=(dict(UMBRELLA, pick=[UMB, "repository.dev"]),))
+    net = make_net()
+    net.pages[UMB_INFO] = index_xml(addon_xml(UMB, "6.8.04"), repo_xml)
+    net.ok_urls.add(umb_zip("repository.dev", "2.0.2"))
+    report = run_update(cfg, hub, root, net)
+    assert report.problems == []
+    assert versions(hub, UMB_DIR) == {UMB: "6.8.04", "repository.dev": "2.0.2"}
+    entry = parse_index(read_bytes(index_path(hub, UMB_DIR)))["repository.dev"]
+    d = entry.element.find("./extension[@point='xbmc.addon.repository']/dir")
+    assert d.findtext("info") == "https://dev.example/addons.xml"
+    assert d.findtext("checksum") == "https://dev.example/addons.xml.md5"
+    assert d.findtext("datadir") == "https://dev.example/zips/"

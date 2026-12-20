@@ -162,3 +162,15 @@ def test_real_sources_json_is_consistent():
     assert hub_dirs(cfg)
     assert all(owner in names for owner in cfg.owners.values())
     assert cfg.builtin
+
+
+# Their repos also serve piracy addons, YouTube forks or dead copies: installing one
+# would hand users that whole catalogue.
+NEVER_LISTED = ("repository.redwizard", "repository.bugatsinho", "repository.magicoGR",
+                "repository.umbrella", "repository.kodifitzwell")
+
+
+def test_real_sources_json_never_picks_a_forbidden_repository():
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    picked = set(addon for s in cfg.sources for addon in s.pick)
+    assert picked.isdisjoint(NEVER_LISTED)

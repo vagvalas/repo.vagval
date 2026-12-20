@@ -45,7 +45,7 @@
     },
     {
       "name": "coco", "kind": "feed",
-      "pick": ["script.module.cocoscrapers"],
+      "pick": ["script.module.cocoscrapers", "repository.cocoscrapers"],
       "dirs": [
         {"name": "main", "minversion": "19.0",
          "info": "https://raw.githubusercontent.com/not-coco-joe/repository.cocoscrapers/master/zips/addons.xml",
@@ -54,7 +54,7 @@
     },
     {
       "name": "prism", "kind": "feed",
-      "pick": ["plugin.video.prism"],
+      "pick": ["plugin.video.prism", "repository.prism"],
       "dirs": [
         {"name": "main",
          "info": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.prism/master/repo/zips/addons.xml",
@@ -64,7 +64,9 @@
     {
       "name": "jurialmunkey", "kind": "feed",
       "pick": ["plugin.video.themoviedb.helper", "script.module.jurialmunkey",
-               "script.module.infotagger"],
+               "script.module.infotagger", "script.module.tmdbhelper.sync.trakt",
+               "script.module.tmdbhelper.sync.simkl", "script.module.tmdbhelper.sync.mdblist",
+               "repository.jurialmunkey"],
       "dirs": [
         {"name": "repo",
          "info": "https://raw.githubusercontent.com/jurialmunkey/repository.jurialmunkey/master/repo/zips/addons.xml",
@@ -97,7 +99,7 @@
     },
     {
       "name": "otaku", "kind": "feed",
-      "pick": ["plugin.video.otaku"],
+      "pick": ["plugin.video.otaku", "repository.otaku"],
       "dirs": [
         {"name": "main",
          "info": "https://raw.githubusercontent.com/Goldenfreddy0703/repository.otaku/master/repo/zips/addons.xml",
@@ -109,7 +111,8 @@
       "pick": ["plugin.video.alivegr", "plugin.video.ert.gr", "plugin.video.skai.gr",
                "plugin.video.star.gr", "plugin.video.antenna.gr", "plugin.video.alphatv.gr",
                "plugin.video.megatv.com", "plugin.video.novasports.gr", "plugin.audio.eradio.gr",
-               "service.subtitles.subtitles.gr"],
+               "service.subtitles.subtitles.gr", "repository.twilight0",
+               "repository.twilight0.libs"],
       "dirs": [
         {"name": "main",
          "info": "https://raw.githubusercontent.com/Twilight0/repository.twilight0/master/repo_dir/addons.xml.gz",
@@ -121,7 +124,7 @@
     },
     {
       "name": "smrzips", "kind": "feed",
-      "pick": [],
+      "pick": ["repository.resolveurl"],
       "dirs": [
         {"name": "main",
          "info": "https://raw.githubusercontent.com/Gujal00/smrzips/master/addons.xml",
@@ -130,7 +133,8 @@
     },
     {
       "name": "bugatsinho", "kind": "feed",
-      "pick": ["service.subtitles.greeksubs", "plugin.video.cartoonsgr"],
+      "pick": ["service.subtitles.greeksubs", "plugin.video.cartoonsgr",
+               "plugin.video.skylinecctv"],
       "dirs": [
         {"name": "main",
          "info": "https://raw.githubusercontent.com/bugatsinho/bugatsinho.github.io/master/addons.xml",
@@ -139,7 +143,7 @@
     },
     {
       "name": "peno64", "kind": "feed",
-      "pick": ["service.subtitles.opensubtitles_by_opensubtitles_dualsub"],
+      "pick": ["service.subtitles.opensubtitles_by_opensubtitles_dualsub", "repository.peno64"],
       "dirs": [
         {"name": "repo",
          "info": "https://raw.githubusercontent.com/peno64/repository.peno64/master/repo/zips/addons.xml",
@@ -151,7 +155,7 @@
     },
     {
       "name": "seriesly", "kind": "feed",
-      "pick": ["plugin.video.seriesly"],
+      "pick": ["plugin.video.seriesly", "repository.seriesly"],
       "dirs": [
         {"name": "main",
          "info": "https://hermesgr.github.io/SerieslyGR/repo/addons.xml",

@@ -10,6 +10,7 @@ to env.lookup_host, which only records them here.
 
 import json
 import os
+import shutil
 
 import pytest
 
@@ -49,6 +50,13 @@ NOTHING_TO_FINISH = "There's nothing to finish setting up."
 UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 GENERIC = "Something went wrong. The details are in the Kodi log."
 FULL_RESET_AGAIN = "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
+CLOSES = "Kodi will close by itself when it finishes. Open Kodi again to finish."  # anywhere but LibreELEC/CoreELEC
+FULL_SUMMARY = ("Removes every addon and its data, your favourites, sources, library and watched history, and every "
+                "Kodi setting except audio, screen and the other device settings.")
+HELPERS = "+ {count} helper addons (libraries, scrapers, artwork)"
+STAYS_WIZARD = "VAGVAL Wizard and the VagVal repository"
+STAYS_DEVICE = "Audio, screen and the other device settings"
+READY = "Preset Confluence GR v1.0.0 is ready"
 FULL_RESET_NO_BACKUP = "Are you sure? No new backup is made, so anything since your last backup can't come back."
 BACKUP_Q = "Make a new backup first? Backups you already have: {count}; the newest is from {date}."
 DNS_FAILED = "The DNS check couldn't run (bash.ws didn't answer). How to set Cloudflare 1.1.1.1 on {platform}:"
@@ -97,6 +105,11 @@ def dialogs(kind):
 
 def messages(kind="ok"):
     return [d["message"] for d in dialogs(kind)]
+
+
+def infos():
+    """The information dialogs shown (ui.show_info, never Kodi's yes/no or ok fallback)."""
+    return dialogs("info")
 
 
 def textviewer():
@@ -155,13 +168,17 @@ def record_retries(monkeypatch):
 
 
 def test_full_reset_asks_twice_and_names_what_goes(fakes, preset_env):
+    """The first question names the addons that go (the helpers counted) and what stays; Cancel has the focus."""
     fakes.yesno_answers([True, False])
     route([BASE, "-1", "?action=full_reset"])
-    q = messages("yesno")
-    assert q[0].startswith("FULL reset removes every addon and its data")
-    assert q[0].endswith("Kodi will close by itself when it finishes. Open Kodi again to finish.")
-    assert "A backup is made first" not in q[0]
-    assert q[1] == FULL_RESET_AGAIN and len(q) == 2  # no backup yet: no backup question, one is made
+    assert infos() == [{
+        "kind": "info", "xml": "vagval-info.xml", "heading": "FULL reset", "summary": FULL_SUMMARY + CR + CLOSES,
+        "left_title": "Removed (11)",
+        "left": ["plugin.video.alivegr", "plugin.video.umbrella", "Seren", "skin.confluence", HELPERS.format(count=7)],
+        "right_title": "Stays (3)", "right": [STAYS_WIZARD, "This device's system addons (2)", STAYS_DEVICE],
+        "buttons": ["Continue", "Cancel"], "focus": 202,
+    }]  # fmt: skip
+    assert messages("yesno") == [FULL_RESET_AGAIN]  # no backup yet: no backup question, one is made
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
     assert not fakes.force_closed and fakes.progress == [] and not os.path.isdir(paths().backups)
     assert LOCK not in fakes.window_props
@@ -170,8 +187,25 @@ def test_full_reset_asks_twice_and_names_what_goes(fakes, preset_env):
 def test_full_reset_stops_at_the_first_no(fakes, preset_env):
     fakes.yesno_answers([False])
     route([BASE, "-1", "?action=full_reset"])
-    assert len(messages("yesno")) == 1 and not fakes.force_closed
+    assert len(infos()) == 1 and messages("yesno") == [] and not fakes.force_closed
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
+
+
+def test_full_reset_closed_with_back_changes_nothing(fakes, preset_env, monkeypatch):
+    monkeypatch.setattr(router, "full_reset", lambda *args, **kwargs: pytest.fail("reset ran"))
+    fakes.window_clicks = [("action", 92)]
+    route([BASE, "-1", "?action=full_reset"])
+    assert len(infos()) == 1 and messages("yesno") == [] and LOCK not in fakes.window_props
+
+
+def test_full_reset_on_a_device_without_system_addons_names_none(fakes, preset_env):
+    for folder in ("inputstream.adaptive", "broken.addon"):
+        shutil.rmtree(os.path.join(fakes.home, "addons", folder))
+    fakes.yesno_answers([False])
+    route([BASE, "-1", "?action=full_reset"])
+    (question,) = infos()
+    assert (question["right_title"], question["right"]) == ("Stays (2)", [STAYS_WIZARD, STAYS_DEVICE])
+    assert question["left_title"] == "Removed (11)"
 
 
 def test_full_reset_after_two_yeses_backs_up_wipes_and_closes(fakes, preset_env):
@@ -213,9 +247,10 @@ def test_full_reset_with_a_backup_asks_whether_to_make_a_new_one(fakes, preset_e
     fakes.yesno_answers([True, True, False])  # confirm, make a backup, but not sure
     route([BASE, "-1", "?action=full_reset"])
     asked = [d for d in dialogs("yesno")]
-    assert len(asked) == 3 and asked[1]["message"] == BACKUP_Q.format(count=2, date="2026-10-21 09:30")
-    assert (asked[1]["yeslabel"], asked[1]["nolabel"]) == ("Make a backup", "No backup")
-    assert asked[2]["message"] == FULL_RESET_AGAIN
+    assert len(infos()) == 1 and len(asked) == 2
+    assert asked[0]["message"] == BACKUP_Q.format(count=2, date="2026-10-21 09:30")
+    assert (asked[0]["yeslabel"], asked[0]["nolabel"]) == ("Make a backup", "No backup")
+    assert asked[1]["message"] == FULL_RESET_AGAIN
     assert not fakes.force_closed and full_zips() == []
 
 
@@ -224,8 +259,7 @@ def test_full_reset_with_no_backup_chosen_makes_no_zip_and_still_wipes_and_close
     fakes.yesno_answers([True, False, True])  # confirm, No backup, sure
     route([BASE, "-1", "?action=full_reset"])
     asked = messages("yesno")
-    assert asked[1] == BACKUP_Q.format(count=1, date="2026-10-21 09:30")
-    assert asked[2] == FULL_RESET_NO_BACKUP and len(asked) == 3
+    assert asked == [BACKUP_Q.format(count=1, date="2026-10-21 09:30"), FULL_RESET_NO_BACKUP] and len(infos()) == 1
     assert fakes.force_closed and full_zips() == [] and os.listdir(paths().backups) == ["manual-20261021-093000.zip"]
     assert sorted(os.listdir(os.path.join(fakes.home, "addons"))) == [
         "broken.addon", "inputstream.adaptive", "plugin.program.vagval", "repository.vagval", "script.module.certifi"]
@@ -236,7 +270,7 @@ def test_full_reset_with_make_a_backup_chosen_makes_a_full_zip(fakes, preset_env
     old_backups("manual-20261021-093000.zip")
     fakes.yesno_answers([True, True, True])
     route([BASE, "-1", "?action=full_reset"])
-    assert fakes.force_closed and len(full_zips()) == 1 and messages("yesno")[2] == FULL_RESET_AGAIN
+    assert fakes.force_closed and len(full_zips()) == 1 and messages("yesno")[1] == FULL_RESET_AGAIN
 
 
 def test_full_reset_passes_the_backup_choice_to_the_core(fakes, preset_env, monkeypatch):
@@ -293,7 +327,7 @@ def test_full_reset_waits_for_the_wizard(fakes, monkeypatch, holder, message):
     monkeypatch.setattr(router, "full_reset", lambda *args, **kwargs: pytest.fail("ran while the wizard was busy"))
     fakes.window_props[LOCK] = holder
     route([BASE, "-1", "?action=full_reset"])
-    assert messages() == [message] and messages("yesno") == [] and fakes.window_props[LOCK] == holder
+    assert messages() == [message] and infos() == [] and fakes.window_props[LOCK] == holder
 
 
 # ---- the DNS check ---------------------------------------------------------------------------------
@@ -484,7 +518,7 @@ def test_service_runs_phase_b_after_a_smart_reset(fakes, preset_env):
     assert read_preset_marker(LocalFS(), paths()) is None and not os.path.exists(paths().preset_marker)
     assert fakes.progress_bg and fakes.progress_bg[-1] == ("close", ())  # in a corner of the screen, then closed
     assert fakes.progress == []  # never a dialog in front at Kodi start
-    assert [d["heading"] for d in dialogs("ok")] == ["Preset Confluence GR v1.0.0 is ready"]
+    assert [d["heading"] for d in infos()] == [READY] and dialogs("ok") == []
     assert LOCK not in fakes.window_props
 
 
@@ -514,7 +548,7 @@ def test_service_offers_the_backup_when_the_reset_was_interrupted(fakes, preset_
     assert not os.path.exists(paths().preset_marker) and set_ids() == []
     assert read_json(LocalFS(), paths().pending_logins) == LOGINS  # never orphaned
     assert not os.path.exists(preset_logins_path()) and fakes.progress_bg == []
-    assert dialogs("ok") == [] and not fakes.force_closed
+    assert dialogs("ok") == [] and infos() == [] and not fakes.force_closed
 
 
 def test_service_names_an_interrupted_full_reset_as_such(fakes, preset_env):  # M11
@@ -583,7 +617,7 @@ def test_a_failing_update_check_is_only_logged(fakes, preset_env, monkeypatch):
     write_marker()
     service_main()
     assert set_ids() == SUBTITLE_SETTINGS  # Phase B ran first
-    assert [d["heading"] for d in dialogs("ok")] == ["Preset Confluence GR v1.0.0 is ready"]  # and no error
+    assert [d["heading"] for d in infos()] == [READY] and dialogs("ok") == []  # and no error
     assert messages("notification") == []
     assert any("update check" in line and "Traceback" in line for line in STATE.logs)
 
@@ -594,7 +628,7 @@ def test_service_phase_b_retry_runs_holding_the_lock_phase_b_held(fakes, preset_
     write_marker()
     fakes.yesno_answer = True
     service_main()
-    assert messages("yesno")[-1].endswith("Retry the parts that failed now?")
+    assert infos()[-1]["buttons"] == ["Retry what failed", "Close"] and infos()[-1]["right"] == ["Kodi settings (1)"]
     assert calls == [("confluence-gr", "firstrun")] and LOCK not in fakes.window_props
 
 
@@ -640,7 +674,7 @@ def test_service_offline_leaves_phase_b_to_the_next_start_with_no_attempt_used(f
     write_marker(attempts=1)
     monkeypatch.setattr(router, "run_preset_setup", lambda *args: pytest.fail("Phase B while offline"))
     service_main()
-    assert messages("notification") == [SETUP_WAITS_OFFLINE] and dialogs("ok") == []
+    assert messages("notification") == [SETUP_WAITS_OFFLINE] and dialogs("ok") == [] and infos() == []
     assert read_preset_marker(LocalFS(), paths()).attempts == 1 and fakes.progress_bg == []
     assert LOCK not in fakes.window_props
 
@@ -693,7 +727,7 @@ def test_finish_setup_runs_a_waiting_preset_marker(fakes, preset_env):
     write_marker(mode="on_top", parts=["subtitles"], applied_at="")
     route([BASE, "-1", "?action=maint&op=finish_setup"])
     assert set_ids() == SUBTITLE_SETTINGS and not os.path.exists(paths().preset_marker)
-    assert [d["heading"] for d in dialogs("ok")] == ["Preset Confluence GR v1.0.0 is ready"]
+    assert [d["heading"] for d in infos()] == [READY]
     assert fakes.progress and fakes.progress_bg == []  # Phase B in front: the wizard is open
     assert messages("notification") == []  # Phase B shows its own progress
     assert "Container.Refresh" in fakes.builtins and LOCK not in fakes.window_props

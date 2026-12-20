@@ -8,14 +8,15 @@ for the next start), checks for a preset update once a day, and returns.
 
 Installing a preset (the "preset" action, spec §6.3-6.4): refused while another preset's setup waits (Finish setup
 goes first), then the checklist (everything ticked), the mode question (On top or Smart reset), the question that says
-what will happen, then Phase A in a progress dialog. A smart reset closes Kodi and Phase B runs at the next start; On
-top runs Phase B at once and shows its result, whose retry question runs the parts that failed again (the "retry"
-action does the same from Home, refused too while a setup waits). Maintenance -> Finish setup runs a waiting preset's
-Phase B in front, like On top.
+what will happen (ui.show_info: a summary that fits, and the addons and settings in two columns), then Phase A in a
+progress dialog. A smart reset closes Kodi and Phase B runs at the next start; On top runs Phase B at once and shows
+its result, whose retry button runs the parts that failed again (the "retry" action does the same from Home, refused
+too while a setup waits). Maintenance -> Finish setup runs a waiting preset's Phase B in front, like On top.
 
-FULL reset asks twice (the first question says what goes and that Kodi closes), then runs behind its automatic backup
-and closes Kodi. The DNS check asks bash.ws which resolvers answer: all public says OK; otherwise (the provider's, or
-a check that could not tell, never OK) the help for this device in a text viewer, then "Check again?".
+FULL reset asks twice (the first question, in ui.show_info, says what goes, what stays and that Kodi closes), then
+runs behind its automatic backup and closes Kodi. The DNS check asks bash.ws which resolvers answer: all public says
+OK; otherwise (the provider's, or a check that could not tell, never OK) the help for this device in a text viewer,
+then "Check again?".
 
 What the core does not expect (a bug, a device that answers oddly) never reaches the user as a traceback: route and
 service_main log it with xbmc.LOGERROR and show one generic message.
@@ -90,7 +91,15 @@ from vagval.core.record import (
     write_json,
     write_record,
 )
-from vagval.core.reset import installed_addons, keep_choice_for, smart_keep, smart_preview
+from vagval.core.reset import (
+    AddonInfo,
+    full_preview,
+    installed_addons,
+    keep_choice_for,
+    smart_keep,
+    smart_preview,
+    user_facing,
+)
 from vagval.core.versions import in_range, kodi_major
 from vagval.kodi import env as kodi
 from vagval.kodi import ui
@@ -409,10 +418,11 @@ def _full_reset(params: Params) -> None:
 
 
 def _full_reset_now() -> None:
-    """Ask (the first question says what goes and that Kodi closes), then, when the user already has a backup, whether
-    to make a new one; then a last question that says which it is; then the FULL reset in a progress dialog and how it
-    went: Kodi closes at once when it went through. With no backup at all one is always made."""
-    if not ui.yesno(ui.with_closing_note(text(S.CONFIRM_FULL_RESET))):
+    """Ask (the first question says what goes and what stays, and that Kodi closes: _confirm_full_reset), then, when
+    the user already has a backup, whether to make a new one; then a last question that says which it is; then the
+    FULL reset in a progress dialog and how it went: Kodi closes at once when it went through. With no backup at all
+    one is always made."""
+    if not _confirm_full_reset():
         return
     existing = [b for b in _backups_in(KodiFS(), ui.wizard_paths()) if _backup_date(b.stamp)]
     backup = True
@@ -422,6 +432,32 @@ def _full_reset_now() -> None:
     if not ui.yesno(text(S.CONFIRM_FULL_RESET_AGAIN if backup else S.CONFIRM_FULL_RESET_NO_BACKUP)):
         return
     ui.show_outcome(ui.with_progress(lambda progress: full_reset(ui.make_install_env(progress), backup=backup)))
+
+
+def _confirm_full_reset() -> bool:
+    """The first FULL reset question, in the information dialog: the addons it removes (reset.full_preview, by name,
+    the helpers counted) and what stays (the wizard and the repository, this device's system addons when it has some,
+    the device settings), that Kodi closes at the end; Continue or Cancel, Cancel focused. True for Continue."""
+    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
+    removed, system = full_preview(installed)
+    stays = [text(S.STAYS_WIZARD)] + ([text(S.STAYS_SYSTEM, count=len(system))] if system else [])
+    stays.append(text(S.STAYS_DEVICE))
+    answer = ui.show_info(
+        text(S.FULL_HEADING), ui.with_closing_note(text(S.FULL_SUMMARY)),
+        text(S.COL_REMOVED, count=len(removed)), _addon_lines(installed, removed),
+        text(S.COL_STAYS, count=len(stays)), stays, text(S.CONTINUE), text(S.CANCEL), focus_secondary=True,
+    )  # fmt: skip
+    return answer is True
+
+
+def _addon_lines(installed: Dict[str, AddonInfo], ids: List[str]) -> List[str]:
+    """Installed addons (ids as reset.smart_preview and full_preview give them) as a column reads them: the ones a user
+    knows (reset.user_facing) by name (AddonInfo.label), sorted ignoring case, then one S.HELPERS line counting the
+    rest, when there are any."""
+    infos = [installed[addon_id.lower()] for addon_id in ids]
+    names = sorted((info.label for info in infos if user_facing(info.addon_id)), key=str.lower)
+    helpers = len(infos) - len(names)
+    return names + ([text(S.HELPERS, count=helpers)] if helpers else [])
 
 
 # ---- the DNS check ---------------------------------------------------------------------------------
@@ -516,25 +552,43 @@ def _install_refusal(preset: Preset, parts: List[str], fetch_error: str, ops: Ko
     return None
 
 
-def _confirm_question(preset: Preset, parts: List[str], mode: str, ops: KodiPlatformOps) -> str:
-    """What the mode will do. On top: how many addons it installs (_installs) and the old addons its replace steps
-    remove (presetrun.replaced_addons), or, when it installs nothing, that it applies the ticked settings. Smart reset:
-    the addons it removes and the ones it keeps because the user left them unticked (each list cut to ui.capped), and
-    that Kodi closes at the end."""
-    home = ui.wizard_paths().home
+def _confirm(preset: Preset, parts: List[str], mode: str, ops: KodiPlatformOps) -> bool:
+    """The question that says what the mode will do, in the information dialog; True when the user says Continue."""
     if mode == "on_top":
-        count = len(_installs(preset, parts))
-        replaced = replaced_addons(KodiFS(), home, select_parts(preset, parts))
-        if replaced:
-            return text(S.CONFIRM_ON_TOP_REPLACES, count=count, names=", ".join(replaced))
-        if not count:
-            return text(S.CONFIRM_ON_TOP_SETTINGS)
-        return text(S.CONFIRM_ON_TOP, count=count)
-    installed = installed_addons(KodiFS(), home)
+        return _confirm_on_top(preset, parts)
+    return _confirm_smart(preset, parts, ops)
+
+
+def _confirm_on_top(preset: Preset, parts: List[str]) -> bool:
+    """On top: nothing is removed, or the old addons its replace steps remove (presetrun.replaced_addons) are named;
+    the ticked addons it installs (by the preset's name, as the checklist lists them) and the ticked settings it
+    applies (as the checklist labels them); Continue or Cancel, Continue focused."""
+    chosen = select_parts(preset, parts)
+    replaced = replaced_addons(KodiFS(), ui.wizard_paths().home, chosen)
+    summary = text(S.ON_TOP_REPLACES_SUMMARY, names=", ".join(replaced)) if replaced else text(S.ON_TOP_SUMMARY)
+    rows = checklist_rows(chosen)
+    addons = [row.subject for row in rows if row.kind == "addon"]
+    settings = ui.checklist_labels([row for row in rows if row.kind not in ("category", "addon")])
+    answer = ui.show_info(
+        text(S.ON_TOP_HEADING, name=preset.name), summary, text(S.COL_INSTALLS, count=len(addons)), addons,
+        text(S.COL_SETTINGS), settings, text(S.CONTINUE), text(S.CANCEL),
+    )  # fmt: skip
+    return answer is True
+
+
+def _confirm_smart(preset: Preset, parts: List[str], ops: KodiPlatformOps) -> bool:
+    """Smart reset: a backup comes first and what stays of Kodi's own, that Kodi closes at the end; the addons it
+    removes and the ones it keeps because the user left them unticked (reset.smart_preview, by name, the helpers
+    counted: _addon_lines); Continue or Cancel, Cancel focused."""
+    installed = installed_addons(KodiFS(), ui.wizard_paths().home)
     removed, kept = smart_preview(installed, smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin())))
-    question = ui.with_detail(text(S.CONFIRM_SMART, count=len(removed)), removed) + CR
-    question += text(S.SMART_KEPT, kept=", ".join(ui.capped(kept))) if kept else text(S.SMART_KEPT_NONE)
-    return ui.with_closing_note(question)
+    answer = ui.show_info(
+        text(S.SMART_HEADING, name=preset.name), ui.with_closing_note(text(S.SMART_SUMMARY)),
+        text(S.COL_REMOVED, count=len(removed)), _addon_lines(installed, removed),
+        text(S.COL_STAYS, count=len(kept)), _addon_lines(installed, kept), text(S.CONTINUE), text(S.CANCEL),
+        focus_secondary=True,
+    )  # fmt: skip
+    return answer is True
 
 
 def _setup_waits(fs: FS, paths: WizardPaths) -> bool:
@@ -583,7 +637,7 @@ def _install_preset(preset_id: str) -> None:
     if refusal is not None:
         ui.ok(text(refusal))
         return
-    if not ui.yesno(_confirm_question(preset, parts, mode, ops)):
+    if not _confirm(preset, parts, mode, ops):
         return
     km = ui.load_keepmap(opener)
     outcome = ui.with_progress(lambda progress: start_preset(
@@ -612,8 +666,8 @@ def _show_result(result: Optional[SetupResult]) -> bool:
 
 def _setup_then_retry(preset_id: str, ops: KodiPlatformOps, km: KeepMap,
                       setup_ui: Callable[[], ui.DialogSetupUI]) -> None:  # fmt: skip
-    """Phase B of the waiting preset (preset_id) in setup_ui(), then its result; a yes to the result's retry question
-    runs the failed parts again (_retry_now), under the lock the caller holds. An aborted setup shows nothing."""
+    """Phase B of the waiting preset (preset_id) in setup_ui(), then its result; the result's retry button runs the
+    failed parts again (_retry_now), under the lock the caller holds. An aborted setup shows nothing."""
     if _show_result(_run_setup(ops, km, setup_ui)):
         _retry_now(preset_id)
 
@@ -643,8 +697,8 @@ def _retry(params: Params) -> None:
 
 def _retry_now(preset_id: str) -> None:
     """Run the parts of the installed preset that failed again, On top: the install record's failed_parts that the
-    catalog's preset still has (the record keeps the failures of earlier runs too). Then the result; a yes to its
-    retry question runs this again. Takes no lock: the caller holds it."""
+    catalog's preset still has (the record keeps the failures of earlier runs too). Then the result; its retry button
+    runs this again. Takes no lock: the caller holds it."""
     opener = kodi.make_kodi_opener()
     ops = KodiPlatformOps()
     km = None  # type: Optional[KeepMap]

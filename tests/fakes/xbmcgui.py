@@ -1,6 +1,7 @@
 """Fake xbmcgui: dialogs are recorded in STATE.dialogs (and STATE.progress for DialogProgress, STATE.progress_bg for
 DialogProgressBG), questions are answered from the shared state, window properties live in STATE.window_props. A
-WindowXMLDialog loads its controls from the addon's real skin XML and plays STATE.window_clicks."""
+WindowXMLDialog loads its controls from the addon's real skin XML and plays STATE.window_clicks; the wizard's
+information dialog (INFO_XML) is recorded as {"kind": "info", ...} and answered like a yes/no question."""
 
 import os
 import traceback
@@ -158,9 +159,16 @@ class Action:
 class Control:
     def __init__(self, control_id):
         self._id = control_id
+        self._visible = True
 
     def getId(self):
         return self._id
+
+    def setVisible(self, visible):
+        self._visible = bool(visible)
+
+    def isVisible(self):
+        return self._visible
 
 
 class ControlLabel(Control):
@@ -177,6 +185,21 @@ class ControlLabel(Control):
 
 class ControlButton(ControlLabel):
     pass
+
+
+class ControlTextBox(Control):
+    def __init__(self, control_id):
+        super().__init__(control_id)
+        self._text = ""
+
+    def setText(self, text):
+        self._text = text
+
+    def getText(self):
+        return self._text
+
+    def reset(self):
+        self._text = ""
 
 
 class ControlList(Control):
@@ -224,7 +247,8 @@ class ControlList(Control):
             self._selected = item
 
 
-_CONTROL_TYPES = {"label": ControlLabel, "button": ControlButton, "list": ControlList}
+_CONTROL_TYPES = {"label": ControlLabel, "button": ControlButton, "list": ControlList, "textbox": ControlTextBox}
+INFO_XML = "vagval-info.xml"  # the wizard's information dialog: recorded and answered as a question (see below)
 
 
 def _load_controls(xml_path):
@@ -255,11 +279,17 @@ class WindowXMLDialog:
     onInit, records the window in STATE.dialogs ({"kind": "window", "xml", "heading": control 1's label,
     "options": the labels of list 100, "preselect": the indices of its items whose "checked" property is "true"}), then
     plays STATE.window_clicks, each step used once: ("click", control id, position or None) selects the position in a
-    list, then calls onClick; ("action", action id) calls onAction. With no steps it answers as the multiselect fake
-    did, by STATE.multiselect_answer: "preselect" clicks OK (201) as it is, None clicks Cancel (202), a list sets
-    exactly those rows "checked" and clicks OK. doModal returns once the window is closed or the steps are used up.
-    An exception raised in onInit, onClick or onAction never leaves doModal: as in Kodi, it is logged at LOGERROR
-    ("EXCEPTION Thrown ...") and the window stays open.
+    list, then calls onClick (a click on a hidden control does nothing, as in Kodi); ("action", action id) calls
+    onAction. With no steps it answers as the multiselect fake did, by STATE.multiselect_answer: "preselect" clicks OK
+    (201) as it is, None clicks Cancel (202), a list sets exactly those rows "checked" and clicks OK. doModal returns
+    once the window is closed or the steps are used up. An exception raised in onInit, onClick or onAction never leaves
+    doModal: as in Kodi, it is logged at LOGERROR ("EXCEPTION Thrown ...") and the window stays open.
+
+    The information dialog (INFO_XML) is recorded as {"kind": "info", "xml", "heading": control 1's label, "summary":
+    textbox 3's text, "left_title" / "left": label 111 and the labels of list 110, "right_title" / "right": label 121
+    and list 120 ("" and [] for a hidden one), "buttons": the labels of the visible buttons 201 and 202, "focus": the
+    control focused after onInit}. With no steps it is answered as a yes/no question (STATE.next_yesno): True clicks
+    201, False 202; with 202 hidden it clicks 201 and takes no answer, as an ok dialog takes none.
     """
 
     def __init__(self, xmlFilename, scriptPath, defaultSkin="Default", defaultRes="720p", isMedia=False):
@@ -303,13 +333,17 @@ class WindowXMLDialog:
         self._open = True
         self._focused = default if default is not None and _can_focus(self._controls.get(default)) else None
         self._callback(self.onInit)
-        STATE.dialogs.append(self._record())
-        if self._open and not STATE.window_clicks:
+        STATE.dialogs.append(self._info_record() if self._xml == INFO_XML else self._record())
+        if self._open and not STATE.window_clicks and self._xml == INFO_XML:
+            self._answer_as_yesno()
+        elif self._open and not STATE.window_clicks:
             self._answer_as_multiselect()
         while self._open and STATE.window_clicks:
             step = STATE.window_clicks.pop(0)
             if step[0] == "click":
                 _, control_id, position = step
+                if not self.getControl(control_id).isVisible():
+                    continue  # Kodi never clicks a hidden control
                 if position is not None:
                     self.getControl(control_id).selectItem(position)
                 self._callback(self.onClick, control_id)
@@ -341,6 +375,33 @@ class WindowXMLDialog:
             "options": [item.getLabel() for item in rows],
             "preselect": [n for n, item in enumerate(rows) if item.getProperty("checked") == "true"],
         }  # fmt: skip
+
+    def _shown(self, control_id, kind):
+        control = self._controls.get(control_id)
+        return control if isinstance(control, kind) and control.isVisible() else None
+
+    def _info_record(self):
+        def label(control_id):
+            control = self._shown(control_id, ControlLabel)
+            return control.getLabel() if control is not None else ""
+
+        def items(control_id):
+            control = self._shown(control_id, ControlList)
+            return [control.getListItem(n).getLabel() for n in range(control.size())] if control is not None else []
+
+        summary = self._shown(3, ControlTextBox)
+        return {
+            "kind": "info", "xml": self._xml, "heading": label(1), "summary": summary.getText() if summary else "",
+            "left_title": label(111), "left": items(110), "right_title": label(121), "right": items(120),
+            "buttons": [label(n) for n in (201, 202) if self._shown(n, ControlButton) is not None],
+            "focus": self._focused,
+        }  # fmt: skip
+
+    def _answer_as_yesno(self):
+        if self._shown(202, ControlButton) is None:
+            self._callback(self.onClick, 201)
+            return
+        self._callback(self.onClick, 201 if STATE.next_yesno() else 202)
 
     def _answer_as_multiselect(self):
         answer = STATE.multiselect_answer

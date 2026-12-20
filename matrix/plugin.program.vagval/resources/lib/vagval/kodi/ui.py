@@ -1,7 +1,9 @@
 """The wizard's UI layer: its strings, list items and dialogs, the preset catalog, keepmap and DNS help as the screens
 load them, the checklist (its labels, and its dialog with a round tick button on each row, in the wizard's own skin
-file resources/skins/default/1080i/vagval-checklist.xml), the install environment and the progress dialogs the
-installer and a preset's setup run in, and how an install outcome and a setup's result are told to the user.
+file resources/skins/default/1080i/vagval-checklist.xml), the information dialog the questions before an install or
+a FULL reset and a setup's result are told in (vagval-info.xml: a heading, a summary that fits, two columns of items
+and one or two buttons), the install environment and the progress dialogs the installer and a preset's setup run in,
+and how an install outcome and a setup's result are told to the user.
 
 An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
 write its settings over the new files) while the user reads one. The question before it says so (closing_note), and
@@ -151,10 +153,6 @@ class S:
     MODE = 30240
     MODE_ON_TOP = 30241
     MODE_SMART = 30242
-    CONFIRM_ON_TOP = 30243
-    CONFIRM_SMART = 30244
-    SMART_KEPT = 30245
-    SMART_KEPT_NONE = 30246
     STEP_REPOSITORY = 30250
     STEP_REPLACE = 30251
     STEP_INSTALL = 30252
@@ -165,23 +163,13 @@ class S:
     RESETTING = 30257
     READY = 30260
     PARTIAL = 30261
-    NOT_INSTALLED = 30262
-    LAYOUT_SKIPPED = 30263
-    SETTINGS_REJECTED = 30264
-    SKIN_NOT_SET = 30265
     SIGN_IN = 30266
     HINT_ROW = 30267
-    RETRY_NOW = 30268
     NO_REPOSITORY = 30269
     OFFLINE = 30270
     SETUP_GAVE_UP = 30271
-    REPLACE_FAILED = 30272
-    INSTALLED_LIST = 30273
-    CONFIRM_ON_TOP_REPLACES = 30274
     FINISH_SETUP_FIRST = 30275
-    CONFIRM_ON_TOP_SETTINGS = 30276
     SETUP_WAITS_OFFLINE = 30277
-    CONFIRM_FULL_RESET = 30280
     CONFIRM_FULL_RESET_AGAIN = 30281
     FULL_RESET_BACKUP_Q = 30282
     MAKE_BACKUP = 30283
@@ -192,6 +180,29 @@ class S:
     DNS_PROVIDER = 30292
     DNS_FAILED = 30293
     DNS_AGAIN = 30294
+    CONTINUE = 30300
+    CANCEL = 30301
+    CLOSE = 30302
+    COL_REMOVED = 30303
+    COL_STAYS = 30304
+    COL_INSTALLS = 30305
+    COL_SETTINGS = 30306
+    COL_INSTALLED = 30307
+    COL_FAILED = 30308
+    HELPERS = 30309
+    NONE = 30310
+    SMART_HEADING = 30311
+    SMART_SUMMARY = 30312
+    ON_TOP_HEADING = 30313
+    ON_TOP_SUMMARY = 30314
+    ON_TOP_REPLACES_SUMMARY = 30315
+    FULL_HEADING = 30316
+    FULL_SUMMARY = 30317
+    STAYS_WIZARD = 30318
+    STAYS_DEVICE = 30319
+    STAYS_SYSTEM = 30320
+    OLD_ADDON = 30321
+    RETRY_FAILED_BUTTON = 30322
 
 
 # ---- strings and the log ---------------------------------------------------------------------------
@@ -420,6 +431,11 @@ def skin_name(skin_id: str) -> str:
     return name.capitalize()
 
 
+def language_name(resource: str) -> str:
+    """resource.language.el_gr -> el_gr."""
+    return resource[len(_LANGUAGE_PREFIX):] if resource.startswith(_LANGUAGE_PREFIX) else resource
+
+
 def checklist_labels(rows: List[ChecklistRow]) -> List[str]:
     """The checklist's lines for presets.checklist_rows: a category as a bold group header, its addons indented under
     it, then Skin, Language, Subtitles, Kodi settings and each addon layout."""
@@ -432,8 +448,7 @@ def checklist_labels(rows: List[ChecklistRow]) -> List[str]:
         elif row.kind == PART_SKIN:
             labels.append(text(S.SKIN_ROW, name=skin_name(row.subject)))
         elif row.kind == PART_LANGUAGE:
-            name = row.subject[len(_LANGUAGE_PREFIX):] if row.subject.startswith(_LANGUAGE_PREFIX) else row.subject
-            labels.append(text(S.LANGUAGE_ROW, name=name))
+            labels.append(text(S.LANGUAGE_ROW, name=language_name(row.subject)))
         elif row.kind == PART_SUBTITLES:
             labels.append(text(S.SUBTITLES_ROW))
         elif row.kind == PART_KODI:
@@ -470,29 +485,55 @@ def toggle_checklist(states: List[bool], kinds: List[str], index: int) -> List[b
     return new
 
 
-# The checklist dialog: resources/skins/default/1080i/CHECKLIST_XML of this addon, its images in .../default/media/.
+# The wizard's own dialogs: resources/skins/default/1080i/<xml> of this addon, their images in .../default/media/.
 ADDON_FOLDER = os.path.dirname(_RESOURCES)
 CHECKLIST_XML = "vagval-checklist.xml"
-_HEADING_ID, _LIST_ID, _OK_ID, _CANCEL_ID = 1, 100, 201, 202  # the control ids in CHECKLIST_XML
+INFO_XML = "vagval-info.xml"
+_HEADING_ID, _LIST_ID, _OK_ID, _CANCEL_ID = 1, 100, 201, 202  # the control ids in CHECKLIST_XML (INFO_XML: 1, 201, 202)
+_SUMMARY_ID = 3  # INFO_XML's summary textbox
+_COLUMN_IDS = ((111, 110), (121, 120))  # INFO_XML's (title label, list) of the left and the right column
 _CLOSE_ACTIONS = (10, 92)  # ACTION_PREVIOUS_MENU, ACTION_NAV_BACK
 _CHECKED = "checked"  # the ListItem property CHECKLIST_XML shows as a filled ("true") or an empty round button
+FALLBACK_ITEMS = 5  # the items of a column Kodi's own dialog names when the information dialog does not work
+_MORE_ITEMS = "\u2026 (+%d)"  # after them: how many more there are
 
 
 def _checked_value(ticked: bool) -> str:
     return "true" if ticked else "false"
 
 
-class ChecklistDialog(xbmcgui.WindowXMLDialog):
-    """The preset checklist in the wizard's own skin file (CHECKLIST_XML), so it looks the same in every skin: one row
-    per part with a round button on its right, filled when the row is ticked. A click on a row toggles it
-    (toggle_checklist) in place; OK leaves the ticked rows' indices in result, Cancel, Back and the Previous menu
-    leave None. Call set_rows before doModal.
+class _WizardDialog(xbmcgui.WindowXMLDialog):
+    """A dialog in one of the wizard's own skin files, so it looks the same in every skin. Back and the Previous menu
+    close it with result None.
 
-    Kodi only logs an exception raised in onInit or onClick and leaves the dialog open, so they catch their own: the
-    traceback goes to the log, failed becomes True and the dialog closes (choose_parts then asks with Kodi's list)."""
+    Kodi only logs an exception raised in onInit or onClick and leaves the dialog open, so they catch their own and
+    call _fail: the traceback goes to the log, failed becomes True and the dialog closes (the caller then asks with
+    one of Kodi's own dialogs)."""
+
+    result = None  # type: Any
+    failed = False
+    _NAME = "dialog"  # for the log
+
+    def _fail(self, where: str) -> None:
+        """An exception in a callback (call it inside the except block): log it, mark the dialog failed, close it."""
+        log_exception("the %s's %s" % (self._NAME, where))
+        self.result = None
+        self.failed = True
+        self.close()
+
+    def onAction(self, action: Any) -> None:
+        if action.getId() in _CLOSE_ACTIONS:
+            self.result = None
+            self.close()
+
+
+class ChecklistDialog(_WizardDialog):
+    """The preset checklist (CHECKLIST_XML): one row per part with a round button on its right, filled when the row
+    is ticked. A click on a row toggles it (toggle_checklist) in place; OK leaves the ticked rows' indices in result,
+    Cancel, Back and the Previous menu leave None. Call set_rows before doModal."""
 
     result = None  # type: Optional[List[int]]
-    failed = False
+    _NAME = "checklist dialog"
     _heading = ""
     _kinds = ()  # type: Any
     _items = ()  # type: Any
@@ -533,18 +574,6 @@ class ChecklistDialog(xbmcgui.WindowXMLDialog):
         except Exception:
             self._fail("onClick")
 
-    def _fail(self, where: str) -> None:
-        """An exception in a callback (call it inside the except block): log it, mark the dialog failed, close it."""
-        log_exception("the checklist dialog's %s" % where)
-        self.result = None
-        self.failed = True
-        self.close()
-
-    def onAction(self, action: Any) -> None:
-        if action.getId() in _CLOSE_ACTIONS:
-            self.result = None
-            self.close()
-
     def _states(self) -> List[bool]:
         rows = self.getControl(_LIST_ID)
         return [rows.getListItem(index).getProperty(_CHECKED) == "true" for index in range(rows.size())]
@@ -563,21 +592,28 @@ class ChecklistDialog(xbmcgui.WindowXMLDialog):
                 rows.getListItem(row).setProperty(_CHECKED, _checked_value(now))
 
 
-def _checklist_dialog(
-    heading: str, labels: List[str], kinds: List[str], preselect: List[int]
-) -> Tuple[bool, Optional[List[int]]]:
-    """(worked, result): ChecklistDialog's result, and False when it could not be made or shown (its traceback goes to
-    the log at LOGWARNING) or failed in a callback (ChecklistDialog.failed: logged there)."""
+def _show_dialog(make: Callable[[], _WizardDialog], fill: Callable[[Any], None], what: str) -> Tuple[bool, Any]:
+    """(worked, result): the result of the dialog make() returns, filled by fill(dialog) and shown; worked is False
+    when it could not be made or shown (its traceback goes to the log at LOGWARNING, naming what) or failed in a
+    callback (_WizardDialog.failed: logged there)."""
     try:
-        dialog = ChecklistDialog(CHECKLIST_XML, ADDON_FOLDER, "default", "1080i")
-        dialog.set_rows(heading, labels, kinds, preselect)
+        dialog = make()
+        fill(dialog)
         dialog.doModal()
         worked, result = not dialog.failed, dialog.result
         del dialog
     except Exception:
-        log_exception("the checklist dialog", xbmc.LOGWARNING)
+        log_exception(what, xbmc.LOGWARNING)
         return False, None
     return worked, result
+
+
+def _checklist_dialog(
+    heading: str, labels: List[str], kinds: List[str], preselect: List[int]
+) -> Tuple[bool, Optional[List[int]]]:
+    """(worked, result): ChecklistDialog's result, and False when it did not work (_show_dialog)."""
+    return _show_dialog(lambda: ChecklistDialog(CHECKLIST_XML, ADDON_FOLDER, "default", "1080i"),
+                        lambda dialog: dialog.set_rows(heading, labels, kinds, preselect), "the checklist dialog")
 
 
 def choose_parts(heading: str, labels: List[str], kinds: List[str], preselect: List[int]) -> Optional[List[int]]:
@@ -590,6 +626,104 @@ def choose_parts(heading: str, labels: List[str], kinds: List[str], preselect: L
     log("the checklist dialog did not work: Kodi's list asks instead", xbmc.LOGWARNING)
     selected = xbmcgui.Dialog().multiselect(heading, labels, preselect=list(preselect))
     return None if selected is None else sorted(selected)
+
+
+# ---- the information dialog ----------------------------------------------------------------------
+
+Column = Tuple[str, List[str]]  # (title, items) of a column of the information dialog
+
+
+class InfoDialog(_WizardDialog):
+    """What a question or a result tells the user (INFO_XML), laid out so it fits: a heading, a summary of a few lines,
+    two columns of items (a title and a list each; a column without a title is hidden) and one or two buttons. The
+    first button leaves True in result, the second False, Back and the Previous menu None. Call set_content before
+    doModal; show_info is the way to use it."""
+
+    result = None  # type: Optional[bool]
+    _NAME = "information dialog"
+    _heading = _summary = _primary = _secondary = ""
+    _columns = ()  # type: Any
+    _focus_secondary = False
+
+    def set_content(self, heading: str, summary: str, columns: List[Column], primary: str, secondary: str,
+                    focus_secondary: bool) -> None:  # fmt: skip
+        """The texts: columns are the left and the right one; secondary "" hides the second button. The second button
+        has the focus when focus_secondary (a destructive question), else the first."""
+        self._heading, self._summary, self._columns = heading, summary, list(columns)
+        self._primary, self._secondary, self._focus_secondary = primary, secondary, focus_secondary
+        self.result = None
+        self.failed = False
+
+    def onInit(self) -> None:
+        try:
+            self.getControl(_HEADING_ID).setLabel(self._heading)
+            self.getControl(_SUMMARY_ID).setText(self._summary)
+            for (title_id, list_id), (title, items) in zip(_COLUMN_IDS, self._columns):
+                header, rows = self.getControl(title_id), self.getControl(list_id)
+                rows.reset()  # onInit runs again when Kodi reloads the skin
+                if title:
+                    header.setLabel(title)
+                    rows.addItems([xbmcgui.ListItem(label=item, offscreen=True) for item in items])
+                else:
+                    header.setVisible(False)
+                    rows.setVisible(False)
+            self.getControl(_OK_ID).setLabel(self._primary)
+            second = self.getControl(_CANCEL_ID)
+            if self._secondary:
+                second.setLabel(self._secondary)
+            else:
+                second.setVisible(False)
+            # Kodi focused <defaultcontrol> before onInit, while nothing was filled in
+            self.setFocusId(_CANCEL_ID if self._secondary and self._focus_secondary else _OK_ID)
+        except Exception:
+            self._fail("onInit")
+
+    def onClick(self, controlId: int) -> None:
+        try:
+            if controlId in (_OK_ID, _CANCEL_ID):
+                self.result = controlId == _OK_ID
+                self.close()
+        except Exception:
+            self._fail("onClick")
+
+
+def _short_text(summary: str, columns: List[Column]) -> str:
+    """What Kodi's own dialog says when the information dialog does not work: the summary, then one line per shown
+    column, "<title>: <its first FALLBACK_ITEMS items>, … (+n)"."""
+    lines = [summary] if summary else []
+    for title, items in columns:
+        if title:
+            named = items[:FALLBACK_ITEMS] + ([_MORE_ITEMS % (len(items) - FALLBACK_ITEMS)]
+                                              if len(items) > FALLBACK_ITEMS else [])  # fmt: skip
+            lines.append("%s: %s" % (title, ", ".join(named)))
+    return CR.join(lines)
+
+
+def show_info(heading: str, summary: str, left_title: str, left_items: List[str], right_title: str,
+              right_items: List[str], primary: str, secondary: Optional[str] = None,
+              focus_secondary: bool = False) -> Optional[bool]:  # fmt: skip
+    """Tell the user something in the information dialog (InfoDialog) and return their answer: True for the first
+    button (primary), False for the second (secondary; None: there is only the first), None when they close it with
+    Back. A column with an empty title is hidden; one with no items shows S.NONE. focus_secondary gives the second
+    button the focus (a destructive question).
+
+    When the dialog cannot be made or shown, or fails while it is open, the traceback goes to the log and Kodi's own
+    yes/no (with a second button) or ok dialog says it in short (_short_text) instead; its answer counts the same."""
+    columns = [(title, list(items) or [text(S.NONE)]) if title else ("", [])
+               for title, items in ((left_title, left_items), (right_title, right_items))]  # fmt: skip
+    worked, result = _show_dialog(
+        lambda: InfoDialog(INFO_XML, ADDON_FOLDER, "default", "1080i"),
+        lambda dialog: dialog.set_content(heading, summary, columns, primary, secondary or "", focus_secondary),
+        "the information dialog",
+    )  # fmt: skip
+    if worked:
+        return result
+    log("the information dialog did not work: Kodi's own dialog tells it instead", xbmc.LOGWARNING)
+    message = _short_text(summary, columns)
+    if secondary:
+        return bool(xbmcgui.Dialog().yesno(heading, message, yeslabel=primary, nolabel=secondary))
+    xbmcgui.Dialog().ok(heading, message)
+    return True
 
 
 # ---- folders and the install environment -----------------------------------------------------------
@@ -741,39 +875,47 @@ class BackgroundSetupUI(DialogSetupUI):
         dialog.update(percent, text(S.TITLE), message)
 
 
-def _setup_lines(result: SetupResult) -> List[str]:
-    """The lines of a finished setup's summary: what installed, what did not, then how to sign in."""
-    labels = result.labels
-    lines = []  # type: List[str]
-    if result.installed:
-        lines.append(text(S.INSTALLED_LIST, names=", ".join(labels.get(i, i) for i in result.installed)))
-    found = {}  # type: Dict[str, List[str]]
+def _part_label(addon_id: str, labels: Dict[str, str]) -> str:
+    """An addon a setup installs, as the checklist names it: a skin as S.SKIN_ROW, a language resource as
+    S.LANGUAGE_ROW, any other addon by the preset's name for it (labels: SetupResult.labels)."""
+    if addon_id.startswith(_SKIN_PREFIX):
+        return text(S.SKIN_ROW, name=skin_name(addon_id))
+    if addon_id.startswith(_LANGUAGE_PREFIX):
+        return text(S.LANGUAGE_ROW, name=language_name(addon_id))
+    return labels.get(addon_id, addon_id)
+
+
+def _failed_items(result: SetupResult) -> List[str]:
+    """What did not work, as short items, each once, in the order it happened: an addon that did not install
+    (_part_label), S.SKIN_ROW for a skin not switched to, S.LAYOUT_ROW for an addon's settings skipped, one
+    S.KODI_SETTINGS_ROW counting the Kodi settings Kodi refused (their ids are in the log), S.OLD_ADDON for an old addon
+    a replace left. "repository" and "gave_up" have no item: the log and the heading tell them."""
+    refused = sum(1 for failure in result.failures if failure.startswith("setting:"))
+    items = []  # type: List[str]
     for failure in result.failures:
         kind, _, subject = failure.partition(":")
-        found.setdefault(kind, []).append(subject)
-    if found.get("install"):
-        lines.append(text(S.NOT_INSTALLED, names=", ".join(labels.get(i, i) for i in found["install"])))
-    for addon_id in found.get("layout-missing", []):
-        lines.append(text(S.LAYOUT_SKIPPED, name=labels.get(addon_id, addon_id)))
-    if found.get("setting"):
-        lines.append(text(S.SETTINGS_REJECTED, names=", ".join(s.partition(":")[2] for s in found["setting"])))
-    for skin in found.get("skin", []):
-        lines.append(text(S.SKIN_NOT_SET, name=skin_name(skin)))
-    if found.get("replace"):
-        lines.append(text(S.REPLACE_FAILED, names=", ".join(found["replace"])))
-    if result.login_hints:
-        lines.append(text(S.SIGN_IN))
-        lines.extend(text(S.HINT_ROW, name=name, hint=hint) for name, hint in result.login_hints)
-    return lines
+        if kind == "install":
+            items.append(_part_label(subject, result.labels))
+        elif kind == "skin":
+            items.append(text(S.SKIN_ROW, name=skin_name(subject)))
+        elif kind == "layout-missing":
+            items.append(text(S.LAYOUT_ROW, name=result.labels.get(subject, subject)))
+        elif kind == "setting":
+            items.append(text(S.KODI_SETTINGS_ROW, count=refused))
+        elif kind == "replace":
+            items.append(text(S.OLD_ADDON, name=subject))
+    return list(dict.fromkeys(items))
 
 
 def show_setup_result(result: SetupResult) -> bool:
-    """Tell the user how a preset's setup ended; True when they want the parts that failed retried now.
+    """Tell the user how a preset's setup ended, in the information dialog (show_info); True when they want the parts
+    that failed retried now.
 
-    The heading is S.READY or S.PARTIAL (a given-up setup: S.TITLE, and S.SETUP_GAVE_UP is the message). The message
-    lists what installed (S.INSTALLED_LIST), what did not (_setup_lines) and the login hints. With parts to retry
-    (result.retry) it is a yes/no question ending in S.RETRY_NOW, else an ok dialog. An aborted setup (Kodi is
-    shutting down) shows nothing. The failures and notes go to the Kodi log.
+    The heading is S.READY or S.PARTIAL (a given-up setup: S.TITLE, with S.SETUP_GAVE_UP in the summary). The summary
+    tells how to sign in (S.SIGN_IN and a S.HINT_ROW per addon), the left column what installed (S.COL_INSTALLED), the
+    right one what did not (S.COL_FAILED, _failed_items; hidden when nothing did). With parts to retry (result.retry)
+    the buttons are S.RETRY_FAILED_BUTTON and S.CLOSE, else only S.CLOSE. An aborted setup (Kodi is shutting down)
+    shows nothing. The failures and notes go to the Kodi log.
     """
     what = text(S.NAME_VERSION, name=result.name, version=result.version)
     for failure in result.failures:
@@ -783,14 +925,22 @@ def show_setup_result(result: SetupResult) -> bool:
     if result.status == "aborted":
         return False
     if result.status == GAVE_UP:
-        heading, lines = text(S.TITLE), [text(S.SETUP_GAVE_UP, n=MAX_ATTEMPTS)]
+        heading, summary = text(S.TITLE), [text(S.SETUP_GAVE_UP, n=MAX_ATTEMPTS)]
     else:
         heading = text(S.PARTIAL if result.status == "partial" else S.READY, name=result.name, version=result.version)
-        lines = _setup_lines(result)
-    if result.retry:
-        return bool(xbmcgui.Dialog().yesno(heading, CR.join(lines + [text(S.RETRY_NOW)])))
-    xbmcgui.Dialog().ok(heading, CR.join(lines))
-    return False
+        summary = []
+    if result.login_hints:
+        summary.append(text(S.SIGN_IN))
+        summary.extend(text(S.HINT_ROW, name=name, hint=hint) for name, hint in result.login_hints)
+    installed = [_part_label(addon_id, result.labels) for addon_id in result.installed]
+    failed = _failed_items(result)
+    retry = bool(result.retry)
+    answer = show_info(
+        heading, CR.join(summary), text(S.COL_INSTALLED, count=len(installed)), installed,
+        text(S.COL_FAILED, count=len(failed)) if failed else "", failed,
+        text(S.RETRY_FAILED_BUTTON if retry else S.CLOSE), text(S.CLOSE) if retry else None,
+    )  # fmt: skip
+    return retry and answer is True
 
 
 # ---- telling an install or restore outcome ---------------------------------------------------------

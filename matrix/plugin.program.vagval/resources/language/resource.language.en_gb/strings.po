@@ -368,22 +368,6 @@ msgctxt "#30242"
 msgid "Smart reset: start clean, keep what you didn't tick"
 msgstr ""
 
-msgctxt "#30243"
-msgid "Installs {count} addons and applies the ticked settings. Nothing is removed. Continue?"
-msgstr ""
-
-msgctxt "#30244"
-msgid "A backup is made first. Then {count} addons are removed:"
-msgstr ""
-
-msgctxt "#30245"
-msgid "Kept: Kodi's library and watched history, favourites, sources and logins, and these addons: {kept}. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
-msgstr ""
-
-msgctxt "#30246"
-msgid "Kept: Kodi's library and watched history, favourites, sources and logins. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
-msgstr ""
-
 msgctxt "#30250"
 msgid "Checking the VagVal repository…"
 msgstr ""
@@ -424,32 +408,12 @@ msgctxt "#30261"
 msgid "Preset {name} v{version}: some parts didn't work"
 msgstr ""
 
-msgctxt "#30262"
-msgid "Couldn't install: {names}"
-msgstr ""
-
-msgctxt "#30263"
-msgid "Skipped the settings of {name}: it isn't installed"
-msgstr ""
-
-msgctxt "#30264"
-msgid "Settings Kodi didn't accept: {names}"
-msgstr ""
-
-msgctxt "#30265"
-msgid "Couldn't switch to skin {name}"
-msgstr ""
-
 msgctxt "#30266"
 msgid "To sign in:"
 msgstr ""
 
 msgctxt "#30267"
 msgid "{name}: {hint}"
-msgstr ""
-
-msgctxt "#30268"
-msgid "Retry the parts that failed now?"
 msgstr ""
 
 msgctxt "#30269"
@@ -464,32 +428,12 @@ msgctxt "#30271"
 msgid "Setup didn't finish after {n} tries. Open the wizard and install the preset again."
 msgstr ""
 
-msgctxt "#30272"
-msgid "Couldn't remove the old {names}"
-msgstr ""
-
-msgctxt "#30273"
-msgid "Installed: {names}"
-msgstr ""
-
-msgctxt "#30274"
-msgid "Installs {count} addons and applies the ticked settings. These old addons are replaced by their new versions: {names}. Continue?"
-msgstr ""
-
 msgctxt "#30275"
 msgid "The setup of {name} hasn't finished yet. Use Finish setup first."
 msgstr ""
 
-msgctxt "#30276"
-msgid "Applies the ticked settings. Nothing is removed. Continue?"
-msgstr ""
-
 msgctxt "#30277"
 msgid "You're offline. Setup continues the next time Kodi starts."
-msgstr ""
-
-msgctxt "#30280"
-msgid "FULL reset removes every addon and its data (except this wizard, the VagVal repository, certifi and this device's system addons), your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings. Continue?"
 msgstr ""
 
 msgctxt "#30281"
@@ -530,4 +474,96 @@ msgstr ""
 
 msgctxt "#30294"
 msgid "Check again?"
+msgstr ""
+
+msgctxt "#30300"
+msgid "Continue"
+msgstr ""
+
+msgctxt "#30301"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "#30302"
+msgid "Close"
+msgstr ""
+
+msgctxt "#30303"
+msgid "Removed ({count})"
+msgstr ""
+
+msgctxt "#30304"
+msgid "Stays ({count})"
+msgstr ""
+
+msgctxt "#30305"
+msgid "Installs ({count})"
+msgstr ""
+
+msgctxt "#30306"
+msgid "Settings applied"
+msgstr ""
+
+msgctxt "#30307"
+msgid "Installed ({count})"
+msgstr ""
+
+msgctxt "#30308"
+msgid "Didn't work ({count})"
+msgstr ""
+
+msgctxt "#30309"
+msgid "+ {count} helper addons (libraries, scrapers, artwork)"
+msgstr ""
+
+msgctxt "#30310"
+msgid "(nothing)"
+msgstr ""
+
+msgctxt "#30311"
+msgid "Smart reset: {name}"
+msgstr ""
+
+msgctxt "#30312"
+msgid "A backup is made first. Kodi's library and watched history, favourites, sources and logins stay. Ticked addons you already have are installed fresh."
+msgstr ""
+
+msgctxt "#30313"
+msgid "On top: {name}"
+msgstr ""
+
+msgctxt "#30314"
+msgid "Nothing you have is removed. The ticked addons are installed and the ticked settings applied."
+msgstr ""
+
+msgctxt "#30315"
+msgid "The ticked addons are installed and the ticked settings applied. These old addons are replaced by their new versions: {names}."
+msgstr ""
+
+msgctxt "#30316"
+msgid "FULL reset"
+msgstr ""
+
+msgctxt "#30317"
+msgid "Removes every addon and its data, your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings."
+msgstr ""
+
+msgctxt "#30318"
+msgid "VAGVAL Wizard and the VagVal repository"
+msgstr ""
+
+msgctxt "#30319"
+msgid "Audio, screen and the other device settings"
+msgstr ""
+
+msgctxt "#30320"
+msgid "This device's system addons ({count})"
+msgstr ""
+
+msgctxt "#30321"
+msgid "Old {name} (not removed)"
+msgstr ""
+
+msgctxt "#30322"
+msgid "Retry what failed"
 msgstr ""

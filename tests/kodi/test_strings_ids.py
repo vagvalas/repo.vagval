@@ -14,8 +14,8 @@ KODI_DIR = os.path.join(ADDON, "resources", "lib", "vagval", "kodi")
 
 def test_every_s_id_is_in_strings_po():
     ids = {v for k, v in vars(S).items() if k.isupper()}
-    assert ids == set(po(EN)) and S.FULL_RESET == 30202 and S.DNS_AGAIN == 30294 and S.INSTALLED_LIST == 30273
-    assert S.CONFIRM_ON_TOP_REPLACES == 30274
+    assert ids == set(po(EN)) and S.FULL_RESET == 30202 and S.DNS_AGAIN == 30294 and S.CONTINUE == 30300
+    assert S.HELPERS == 30309 and S.RETRY_FAILED_BUTTON == 30322
 
 
 def test_every_string_is_used():

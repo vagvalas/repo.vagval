@@ -238,6 +238,23 @@ def test_collect_logins_db_treats_null_empty_and_the_default_as_no_login(tmp_pat
     assert collect_logins(LocalFS(), home, KM) == {"plugin.video.fenlight": {"ad.token": "abc"}}
 
 
+def test_collect_logins_db_without_a_settings_table_gives_nothing(tmp_path):
+    home = str(tmp_path)
+    os.makedirs(os.path.dirname(fen_db_path(home)), exist_ok=True)
+    with closing(sqlite3.connect(fen_db_path(home))) as conn:
+        conn.execute("CREATE TABLE other (a text)")
+        conn.commit()
+    skipped = []
+    assert collect_logins(LocalFS(), home, KM, skipped=skipped) == {} and skipped == []  # no table: nothing, no skip
+
+
+def test_collect_logins_xml_empty_value_attribute_wins_over_the_text(tmp_path):
+    home = str(tmp_path)
+    xml = b'<settings><setting id="trakt.auth" value="">T</setting></settings>'
+    LocalFS().write_bytes(addon_path(home, "plugin.video.seren", "settings.xml"), xml)
+    assert collect_logins(LocalFS(), home, KM) == {}
+
+
 def test_collect_logins_keeps_a_value_exactly(tmp_path):
     home = str(tmp_path)
     LocalFS().write_bytes(addon_path(home, "plugin.video.seren", "settings.xml"), seren_xml(trakt_auth="a&amp;b &lt;c&gt;"))

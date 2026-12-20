@@ -7,7 +7,7 @@
     {"name": "piers", "minversion": "21.90.0", "official": "https://mirrors.kodi.tv/addons/piers/addons.xml.gz"}
   ],
   "owners": {"script.module.resolveurl": "smrzips"},
-  "overrides": [],
+  "overrides": ["plugin.video.fenlight"],
   "builtin": [
     "audioencoder.kodi.builtin.aac", "audioencoder.kodi.builtin.wma",
     "game.controller.default", "game.controller.keyboard", "game.controller.mouse",
@@ -168,6 +168,25 @@
       "github": "Tikipeter/Tikipeter.github.io", "folder": "packages",
       "dirs": [
         {"name": "main", "datadir": "https://tikipeter.github.io/packages/"}
+      ]
+    },
+    {
+      "name": "thejason40", "kind": "folder",
+      "pick": ["plugin.video.fenlight"],
+      "github": "thejason40/thejason40.github.io", "folder": "packages",
+      "dirs": [
+        {"name": "main", "datadir": "https://thejason40.github.io/packages/"}
+      ]
+    },
+    {
+      "name": "redwizard", "kind": "feed",
+      "pick": ["plugin.video.redlight"],
+      "exclude": ["plugin.video.youtube", "script.module.gearsscrapers", "plugin.video.gratisred"],
+      "user_agent": "Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 Version/21.3-(21.3.0)-Git:20251031",
+      "dirs": [
+        {"name": "main",
+         "info": "https://repo.redwizard.xyz/redwizardrepo/main/addons.xml",
+         "datadir": "https://repo.redwizard.xyz/redwizardrepo/main/"}
       ]
     }
   ]

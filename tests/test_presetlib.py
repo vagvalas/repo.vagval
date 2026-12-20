@@ -1,3 +1,4 @@
+import json
 import os
 
 import pytest
@@ -8,6 +9,7 @@ from presets_fixtures import NET, build_repo_root
 
 from hublib.config import load_config
 from hublib.feeds import FeedError
+from presetlib.exclude import ExcludeError, excluded_settings, parse_exclude, read_exclude, without_excluded
 from presetlib.indexes import Available, available_ids, near_miss, tiers_for_range
 from presetlib.privacy import (device_id_settings, is_device_id, is_local_path, local_path_settings,
                                personal_problems, url_login_problems, without_device_ids, without_local_paths)
@@ -123,3 +125,63 @@ def test_url_login_problems_name_any_scheme_with_a_user_part():
               "mail": "me@example.org", "special": "special://profile/x", "blank": "", "on": True}
     assert url_login_problems("plugin.video.x", values) == [
         "plugin.video.x:Up", "plugin.video.x:feed", "plugin.video.x:list", "plugin.video.x:src"]
+
+
+# ---- presets/exclude.json ----------------------------------------------------------------------------
+
+
+def exclude_json(*settings, **over):
+    doc = {"schema": 1, "settings": list(settings)}
+    doc.update(over)
+    return json.dumps(doc).encode("utf-8")
+
+
+def test_exclude_names_listed_settings_and_any_addons_with_a_star():
+    ex = parse_exclude(exclude_json("plugin.video.x:flag.done", "*:firsttimerun", "guisettings:general.x"))
+    values = {"flag.done": "true", "firsttimerun": "false", "keep": "1", "on": True}
+    assert excluded_settings(ex, "plugin.video.x", values) == ["plugin.video.x:firsttimerun",
+                                                                "plugin.video.x:flag.done"]
+    assert without_excluded(ex, "plugin.video.x", values) == {"keep": "1", "on": True}
+    assert excluded_settings(ex, "skin.confluence", values) == ["skin.confluence:firsttimerun"]
+    assert excluded_settings(ex, "plugin.video.y", values) == ["plugin.video.y:firsttimerun"]
+    assert excluded_settings(ex, "guisettings", {"general.x": "1", "general.y": "2"}) == ["guisettings:general.x"]
+
+
+def test_a_star_entry_does_not_cover_kodis_own_settings():
+    ex = parse_exclude(exclude_json("*:firsttimerun"))
+    assert excluded_settings(ex, "guisettings", {"firsttimerun": "1"}) == []
+
+
+def test_exclude_ids_match_exactly():
+    ex = parse_exclude(exclude_json("plugin.video.x:Flag"))
+    assert excluded_settings(ex, "plugin.video.x", {"flag": "1", "Flag": "1"}) == ["plugin.video.x:Flag"]
+
+
+def test_exclude_accepts_a_byte_order_mark_and_an_empty_list():
+    assert excluded_settings(parse_exclude(b"\xef\xbb\xbf" + exclude_json()), "x.y", {"a": "1"}) == []
+
+
+def test_a_missing_exclude_file_is_an_empty_list(tmp_path):
+    ex = read_exclude(str(tmp_path / "exclude.json"))
+    assert excluded_settings(ex, "skin.confluence", {"firsttimerun": "1"}) == []
+
+
+def test_read_exclude_reads_the_file(tmp_path):
+    path = tmp_path / "exclude.json"
+    path.write_bytes(exclude_json("*:firsttimerun"))
+    assert excluded_settings(read_exclude(str(path)), "skin.x", {"firsttimerun": "1"}) == ["skin.x:firsttimerun"]
+
+
+@pytest.mark.parametrize("data", [
+    b"{", b"[]", exclude_json(schema=2), exclude_json(schema=True), exclude_json(settings="x.y:z"),
+    exclude_json(settings=None), exclude_json(1), exclude_json("no-colon"), exclude_json(":setting"),
+    exclude_json("addon.id:"), exclude_json("bad id!:x"), b"\xff\xfe",
+])
+def test_a_malformed_exclude_file_raises(data):
+    with pytest.raises(ExcludeError):
+        parse_exclude(data)
+
+
+def test_an_unreadable_exclude_file_raises(tmp_path):
+    with pytest.raises(ExcludeError):
+        read_exclude(str(tmp_path))  # a folder

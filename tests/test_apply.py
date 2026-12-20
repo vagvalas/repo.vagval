@@ -311,6 +311,17 @@ def test_restore_keeps_device_audio_and_applies_overlay(tmp_path):
     assert out["videoscreen.resolution"] == "16" and out["locale.country"] == "Greece"
 
 
+def test_restore_never_applies_the_device_settings_an_older_backup_carries(tmp_path):
+    home = make_profile(tmp_path / "h")
+    put(home, "userdata/guisettings.xml", DEVICE_GUISETTINGS)
+    overlay = {"locale.country": "Greece", "services.deviceuuid": "123e4567-e89b-12d3-a456-426614174000",
+               "audiooutput.audiodevice": "ALSA:hdmi", "addons.unknownsources": "true"}
+    apply(home, manifest=staged_manifest(home, settings=overlay))
+    out = guisettings(home)
+    assert out["locale.country"] == "Greece" and out["audiooutput.audiodevice"] == "COREAUDIO:Mac"
+    assert "services.deviceuuid" not in out and "addons.unknownsources" not in out
+
+
 @pytest.mark.parametrize(
     "corrupt",
     [b"<settings><setting id=", b'<?xml version="1.0" encoding="bogus"?><settings/>', b"<addon/>"],

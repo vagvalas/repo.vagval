@@ -300,18 +300,21 @@ def test_packages_and_temp_folders_are_not_addons(check):
 
 
 @pytest.mark.parametrize("setting", ["audiooutput.audiodevice", "videoscreen.resolution", "services.webserverpassword",
-                                     "network.httpproxyusername", "services.devicename"])
-def test_device_setting_in_manifest_rejected(errors_for, setting):
-    assert has(errors_for(settings={setting: "x"}), setting)
+                                     "network.httpproxyusername", "services.devicename", "services.deviceuuid",
+                                     "window.width", "addons.unknownsources"])
+def test_device_setting_in_manifest_is_ignored(errors_for, setting):
+    # the overlay never applies one, so a package made before the denylist grew stays valid
+    assert errors_for(settings={setting: "x", "locale.country": "Greece"}) == []
 
 
 def test_ordinary_manifest_settings_pass(errors_for):
     assert errors_for(settings={"lookandfeel.skin": "skin.estuary", "locale.country": "Australia (24h)"}) == []
 
 
-def test_device_setting_in_backup_manifest_rejected(check):
-    _, errs = check(rich_backup_members(settings={"audiooutput.audiodevice": "x"}))
-    assert has(errs, "audiooutput.audiodevice")
+def test_device_setting_in_backup_manifest_is_ignored(check):
+    manifest, errs = check(rich_backup_members(settings={"services.deviceuuid": "123e4567-e89b-12d3-a456-426614174000",
+                                                         "audiooutput.audiodevice": "x"}))
+    assert errs == [] and manifest is not None
 
 
 # ---- enable --------------------------------------------------------------------------

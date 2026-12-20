@@ -14,7 +14,6 @@ from .rules import (
     addon_id,
     backup_path_violation,
     is_binary_addon,
-    is_excluded_setting,
     is_safe_member,
 )
 
@@ -119,12 +118,8 @@ def _validate(zf: zipfile.ZipFile, km: KeepMap, tmp_dir: Optional[str]) -> Tuple
 
     addons = _addon_members(safe)
     problems.extend(_addon_problems(zf, addons))
-
-    problems.extend(
-        "manifest setting %s is a device or login setting, which a package must not carry" % key
-        for key in sorted(manifest.settings)
-        if is_excluded_setting(key)
-    )
+    # Device and login settings in manifest.settings are not a problem: the overlay never applies them
+    # (overlay.merge_overlay), so a package made before the denylist grew stays valid.
     return manifest, problems
 
 
@@ -136,9 +131,10 @@ def validate_package(
     The manifest is returned whenever build.json could be loaded, even when other problems were found, and is None
     when it could not (so a caller must look at the problems, not at the manifest, to know whether to proceed).
     Checks, in order: the zip opens; every member name is safe; build.json loads; the member paths suit a backup;
-    no addon is a binary addon; the manifest's settings carry no device or login setting. km and tmp_dir (the
-    folder for temporary copies; the system temp folder is not writable on every device) are kept for callers
-    that already pass them.
+    no addon is a binary addon. Device and login settings in the manifest's settings are not checked: the overlay
+    never applies them, so a package made before the denylist grew stays valid. km and tmp_dir (the folder for
+    temporary copies; the system temp folder is not writable on every device) are kept for callers that already
+    pass them.
     """
     try:
         zf = zipfile.ZipFile(zip_path)

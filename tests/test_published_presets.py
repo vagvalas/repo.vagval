@@ -7,6 +7,7 @@ from vagval.core.versions import kodi_range_for_major
 
 import hub_fakes  # noqa: F401  (puts tools/ on sys.path)
 import check_presets
+from presetlib.exclude import excluded_settings, read_exclude
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -26,6 +27,17 @@ def test_categories_cover_the_hub_video_and_subtitle_picks():
 
 def test_bundled_presets_copy_parses():
     assert parse_presets(read(os.path.join(ROOT, "matrix", "plugin.program.vagval", "resources", "presets.json")))[1] == []
+
+
+def test_exclude_file_lists_the_internal_flags():
+    ex = read_exclude(os.path.join(ROOT, "presets", "exclude.json"))
+    flags = {"umbrella.colorSet": "1", "umbrella.colorSecond": "1", "umbrella.colorbuttonset": "1",
+             "umbrella.externalWarning": "1", "firsttimerun": "1", "highlight.color": "1"}
+    assert excluded_settings(ex, "plugin.video.umbrella", flags) == [
+        "plugin.video.umbrella:firsttimerun", "plugin.video.umbrella:umbrella.colorSecond",
+        "plugin.video.umbrella:umbrella.colorSet", "plugin.video.umbrella:umbrella.colorbuttonset",
+        "plugin.video.umbrella:umbrella.externalWarning"]
+    assert excluded_settings(ex, "skin.confluence", flags) == ["skin.confluence:firsttimerun"]
 
 
 def test_check_presets_passes_offline_on_the_published_files():

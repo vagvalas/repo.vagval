@@ -161,6 +161,8 @@ def test_repository_detection():
         "services.deviceuuid",
         "window.width",
         "window.height",
+        # a security switch: installing from zip files
+        "addons.unknownsources",
     ],
 )
 def test_excluded_settings(sid):
@@ -183,6 +185,7 @@ def test_setting_pattern_constants():
         DEVICE_SETTING_PATTERNS
     )  # the older entries stay
     assert {"services.deviceuuid", "window.*"} <= set(DEVICE_SETTING_PATTERNS)
+    assert "addons.unknownsources" in PRIVATE_SETTING_PATTERNS
 
 
 
@@ -190,8 +193,9 @@ def test_is_device_setting_is_the_device_list_only():
     assert all(is_device_setting(s) for s in ("audiooutput.audiodevice", "videoscreen.resolution", "subtitles.custompath"))
     # a FULL reset keeps the device's own identity and window size
     assert all(is_device_setting(s) for s in ("services.deviceuuid", "window.width", "window.height"))
+    # private, so a FULL reset clears them
     assert not any(is_device_setting(s) for s in ("services.webserver", "locale.language", "smb.workgroup",
-                                                  "pvrparental.pin"))  # private, so a FULL reset clears them
+                                                  "pvrparental.pin", "addons.unknownsources"))
 
 @pytest.mark.parametrize(
     "name",

@@ -281,6 +281,46 @@ def test_device_uuid_and_window_size_are_device_settings(tmp_path, repo_root, ca
     assert "0 device-id settings" in out
 
 
+def exclude_file(path, *settings):
+    write_json(path, {"schema": 1, "settings": list(settings)})
+    return path
+
+
+def test_settings_in_the_exclude_file_are_left_out(profile, repo_root, capsys):
+    exclude_file(os.path.join(repo_root, "presets", "exclude.json"), "plugin.video.umbrella:sources.timeout",
+                 "*:homepath", "guisettings:subtitles.fontsize", "*:general.addonupdates")
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    p = preset_from_dict(preset_json(out))
+    assert p.addon_layouts == {"plugin.video.umbrella": {}} and p.skin.settings == {"autoscroll": True}
+    assert p.subtitles == {"subtitles.languages": "English,Greek"}
+    assert p.kodi_settings == {"general.addonupdates": "2"}  # "*" is any addon or skin, not Kodi's own settings
+    assert ("Left out by presets/exclude.json: guisettings:subtitles.fontsize, plugin.video.umbrella:sources.timeout, "
+            "skin.confluence:homepath") in out
+
+
+def test_exclude_option_names_another_file(tmp_path, profile, repo_root, capsys):
+    other = exclude_file(str(tmp_path / "mine.json"), "*:autoscroll")
+    assert make_preset.main(make_args(profile, repo_root, "--exclude", other), net=NET) == 0
+    out = capsys.readouterr().out
+    assert preset_from_dict(preset_json(out)).skin.settings == {"homepath": "x"}
+    assert "Left out by %s: skin.confluence:autoscroll" % other in out
+
+
+def test_without_an_exclude_file_nothing_is_left_out_by_it(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    assert "Left out by" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("data", ["{", '{"schema": 1, "settings": ["no-colon"]}'])
+def test_a_malformed_exclude_file_is_a_problem(profile, repo_root, capsys, data):
+    write_text(os.path.join(repo_root, "presets", "exclude.json"), data)
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 3
+    out = capsys.readouterr().out
+    assert "cannot use the exclude file" in out and "--- preset ---" not in out
+    assert not os.path.exists(presets_path(repo_root))
+
+
 def test_kodi_settings_that_look_like_logins_or_personal_data_are_refused(tmp_path, repo_root, capsys):
     gui = GUISETTINGS + [("weather.owm.apikey", "w-123", False), ("myradio.account", "someone", False)]
     profile = build_profile(str(tmp_path), guisettings=gui)

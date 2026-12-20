@@ -201,6 +201,14 @@ def test_keepmap_knows_real_debrids_own_addon():
     assert rd.store == "xml" and rd.settings == ("access_token", "refresh_token", "client_secret", "client_id")
 
 
+def test_keepmap_knows_umbrellas_logins():
+    umbrella = KM["plugin.video.umbrella"]
+    assert umbrella.store == "xml"
+    assert {"plexshare.url", "plexshare.sourceTitle", "plex.device_id", "punchplay.deviceid", "simkljoindate",
+            "trakt.user.name", "offcloudAuthInfo"} <= set(umbrella.settings)
+    assert any(s.endswith(".baseurl") for s in umbrella.settings)  # a self-hosted service's address
+
+
 def test_bundled_keepmap_matches_published():
     assert load_keepmap(read(PUBLISHED_KEEPMAP)) == load_keepmap(read(ADDON_KEEPMAP))
     assert read(PUBLISHED_KEEPMAP) == read(ADDON_KEEPMAP)

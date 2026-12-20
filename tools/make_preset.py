@@ -3,6 +3,7 @@
 
     python tools/make_preset.py --profile "<Kodi home>" --preset vagval-confluence --name "VagVal Confluence" \\
         --kodi 21 [--description "..."] [--layouts plugin.video.umbrella,...] [--write] [--offline] [--repo-root .]
+        [--exclude presets/exclude.json]
 
 It reads the profile (never changes it) and prints the preset for review:
 - the top-level addons (the ones no other installed addon requires) that the Hub, our own tiers or Kodi's official
@@ -13,7 +14,8 @@ It reads the profile (never changes it) and prints the preset for review:
 - the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
   settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists,
   nor settings that hold a local path (/..., ~..., C:\\..., \\\\server..., file://, smb://, nfs://; special:// stays),
-  nor settings whose value is a device id (a UUID), nor skin settings the wizard cannot set.
+  nor settings whose value is a device id (a UUID), nor skin settings the wizard cannot set, nor the settings
+  presets/exclude.json lists (presetlib.exclude: an addon's internal "already done" flags and the like).
 
 With --write it merges the preset into presets/presets.json: the same id is replaced in place, keeping the addon
 names, replaces and login hints written there by hand (and the description, when --description is not given), and
@@ -21,8 +23,8 @@ its version is bumped when anything else changed; a new id starts at 1.0.0. It n
 
 Exit codes: 0 ok; 2 a setting that looks like a login (by its id, or a URL with a user name in it) or like personal
 data (a user name, an e-mail address, an account), named, never its value; 3 anything else that went wrong (a bad
-option, an unreadable profile, keepmap, categories or presets file, addons without a category, a --layouts addon that
-is not installed).
+option, an unreadable profile, keepmap, categories, exclude or presets file, addons without a category, a --layouts
+addon that is not installed).
 
 This is a thin command line over vagval.core, which holds the rules. Python 3.8 or newer.
 """
@@ -44,6 +46,7 @@ for _path in (_TOOLS, _LIB):
 
 from hublib.config import ConfigError, load_config  # noqa: E402
 from hublib.feeds import FeedError, Net  # noqa: E402
+from presetlib.exclude import ExcludeError, ExcludeList, excluded_settings, read_exclude, without_excluded  # noqa: E402
 from presetlib.indexes import available_ids, near_miss, tiers_for_range  # noqa: E402
 from presetlib.privacy import (  # noqa: E402
     device_id_settings,
@@ -125,6 +128,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--presets", help="presets file (default: <repo root>/presets/presets.json)")
     p.add_argument("--categories", help="categories file (default: <repo root>/presets/categories.json)")
     p.add_argument("--keepmap", help="keepmap file (default: <repo root>/builds/keepmap.json)")
+    p.add_argument("--exclude", help="settings no preset carries (default: <repo root>/presets/exclude.json; "
+                                     "a missing file lists none)")
     p.add_argument("--sources", help="Hub sources file (default: <repo root>/hub/sources.json)")
     return p
 
@@ -326,14 +331,18 @@ class _LeftOut:
     personal: List[str] = dataclasses.field(default_factory=list)  # refused
     local_paths: List[str] = dataclasses.field(default_factory=list)  # dropped
     device_ids: List[str] = dataclasses.field(default_factory=list)  # dropped
+    excluded: List[str] = dataclasses.field(default_factory=list)  # dropped: presets/exclude.json lists them
     login_count: int = 0  # dropped as logins: the keepmap's ids and blank login-like ones
 
 
-def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
+def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap, exclude: ExcludeList,
                    left: _LeftOut) -> Dict[str, SettingValue]:
-    """The values a public preset may carry. The ids the keepmap lists for the addon are left out; anything else
-    that holds a login, by its id or as a URL with a user name in it, is refused (left.logins); then settings holding
-    a local path or a device id are left out and the rest that look personal are refused (left.personal)."""
+    """The values a public preset may carry. The settings the exclude list names and the ids the keepmap lists for
+    the addon are left out; anything else that holds a login, by its id or as a URL with a user name in it, is refused
+    (left.logins); then settings holding a local path or a device id are left out and the rest that look personal are
+    refused (left.personal)."""
+    left.excluded.extend(excluded_settings(exclude, addon_id, values))
+    values = without_excluded(exclude, addon_id, values)
     entry = km.get(addon_id)
     listed = set(entry.settings) if entry is not None else set()
     rest = {k: v for k, v in values.items() if k not in listed}
@@ -375,6 +384,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     presets_path = args.presets or os.path.join(root, "presets", "presets.json")
     categories_path = args.categories or os.path.join(root, "presets", "categories.json")
     keepmap_path = args.keepmap or os.path.join(root, "builds", "keepmap.json")
+    exclude_path = args.exclude or os.path.join(root, "presets", "exclude.json")
     sources_path = args.sources or os.path.join(root, "hub", "sources.json")
     kodi_min, kodi_max = kodi_range_for_major(args.kodi)
     try:  # the options a preset needs, checked by the catalog's own rules before anything is read
@@ -392,6 +402,10 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     except KeepmapError as exc:
         raise _Problem("cannot use the keepmap %s: %s" % (keepmap_path, exc))
     order, category_of = _read_categories(categories_path)
+    try:
+        exclude = read_exclude(exclude_path)
+    except ExcludeError as exc:
+        raise _Problem("cannot use the exclude file %s: %s" % (exclude_path, exc))
     tiers = tiers_for_range(config, kodi_min, kodi_max)
     if len(tiers) != 1:
         raise _Problem("Kodi %d (%s to %s) needs exactly one tier in %s, found %d: %s"
@@ -447,7 +461,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     # Kodi, skin and layout settings, without logins, local paths or personal data.
     left = _LeftOut()
     language, subtitles, kodi_settings = (  # type: ignore  # text values in, text values out
-        _public_values(_KODI_SETTINGS, part, km, left) for part in (language, subtitles, kodi_settings))
+        _public_values(_KODI_SETTINGS, part, km, exclude, left) for part in (language, subtitles, kodi_settings))
     skin_path = os.path.join(userdata, "addon_data", skin_id, "settings.xml")
     try:
         skin_values = read_skin_settings(_read(skin_path, "the skin settings")) if os.path.exists(skin_path) else {}
@@ -457,7 +471,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     if unsettable:
         print("Skipped skin settings the wizard can't set: %s" % ", ".join(unsettable))
     skin_values = {k: v for k, v in skin_values.items() if k not in unsettable}
-    skin_settings = _public_values(skin_id, skin_values, km, left)
+    skin_settings = _public_values(skin_id, skin_values, km, exclude, left)
     layouts = {}  # type: Dict[str, Dict[str, str]]
     for addon_id in layout_ids:
         path = os.path.join(userdata, "addon_data", addon_id, "settings.xml")
@@ -465,9 +479,10 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
             values = read_addon_settings(_read(path, "the settings of %s" % addon_id))
         except ValueError as exc:
             raise _Problem("cannot use %s: %s" % (path, exc))
-        layout = _public_values(addon_id, dict(values), km, left)
+        layout = _public_values(addon_id, dict(values), km, exclude, left)
         layouts[addon_id] = dict(layout)  # type: ignore  # read_addon_settings gives text values only
-    for label, entries in (("Dropped settings holding a local path", left.local_paths),
+    for label, entries in (("Left out by %s" % (args.exclude or "presets/exclude.json"), left.excluded),
+                           ("Dropped settings holding a local path", left.local_paths),
                            ("Dropped settings holding a device id", left.device_ids),
                            ("Settings that look like logins", left.logins),
                            ("Settings that look personal", left.personal)):

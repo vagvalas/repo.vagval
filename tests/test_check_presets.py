@@ -163,6 +163,36 @@ def test_device_uuid_and_window_size_are_device_settings_in_a_preset(repo_root, 
     assert value not in out
 
 
+def exclude_file(path, *settings):
+    write_json(path, {"schema": 1, "settings": list(settings)})
+    return path
+
+
+def test_an_excluded_setting_fails_without_its_value(repo_root, capsys):
+    exclude_file(os.path.join(repo_root, "presets", "exclude.json"), "plugin.video.umbrella:appearance.theme",
+                 "*:autoscroll", "guisettings:lookandfeel.font", "*:general.addonupdates")
+    code, out = run(repo_root, capsys)
+    assert code == 1
+    assert "confluence-gr: excluded setting plugin.video.umbrella:appearance.theme" in out
+    assert "confluence-gr: excluded setting skin.confluence:autoscroll" in out
+    assert "confluence-gr: excluded setting guisettings:lookandfeel.font" in out
+    assert "general.addonupdates" not in out and "Arial" not in out
+
+
+def test_exclude_option_names_another_file(tmp_path, repo_root, capsys):
+    other = exclude_file(str(tmp_path / "mine.json"), "plugin.video.umbrella:sources.timeout")
+    code, out = run(repo_root, capsys, "--exclude", other)
+    assert code == 1 and "confluence-gr: excluded setting plugin.video.umbrella:sources.timeout" in out
+
+
+@pytest.mark.parametrize("data", ["[1]", '{"schema": 1, "settings": [":x"]}'])
+def test_a_malformed_exclude_file_fails(repo_root, capsys, data):
+    with open(os.path.join(repo_root, "presets", "exclude.json"), "w", encoding="utf-8") as fh:
+        fh.write(data)
+    code, out = run(repo_root, capsys)
+    assert code == 1 and "exclude.json" in out and "OK:" not in out
+
+
 def test_workflow_runs_the_check():
     wf = open(os.path.join(ROOT, ".github", "workflows", "wizard-ci.yml"), encoding="utf-8").read()
     assert "python tools/check_presets.py --repo-root ." in wf and "presets/**" in wf and "check_build" not in wf

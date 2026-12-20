@@ -36,6 +36,7 @@ PRIVATE_SETTING_PATTERNS = (
     "services.upnp*",
     "pvrparental.*",  # the parental-control PIN and its switches
     "smb.*",  # the SMB client's workgroup, WINS server and protocol: this network's own
+    "addons.unknownsources",  # a security switch (installing from zip files): each user's own choice
 )
 
 # A backup is a same-device rollback of userdata/ minus caches: it keeps the user's own databases,

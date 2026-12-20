@@ -90,7 +90,6 @@
           "homepagehiderecentlyaddedalbums": false,
           "masterhomemenunotvbutton": false,
           "homemenunomusicbutton": false,
-          "firsttimerun": true,
           "view508hideinfo": false,
           "homepagehidesearch": false,
           "titleformat_only": false,
@@ -160,15 +159,11 @@
         "subtitles.tv": "service.subtitles.opensubtitles_by_opensubtitles_dualsub",
         "subtitles.movie": "service.subtitles.opensubtitles_by_opensubtitles_dualsub"
       },
-      "kodi_settings": {
-        "addons.unknownsources": "true"
-      },
+      "kodi_settings": {},
       "addon_layouts": {
         "plugin.video.umbrella": {
           "highlight.color.display": "[COLOR=FFFFFF33]FFFFFF33[/COLOR]",
-          "highlight.color": "FFFFFF33",
-          "umbrella.colorSecond": "true",
-          "umbrella.externalWarning": "true"
+          "highlight.color": "FFFFFF33"
         }
       }
     }

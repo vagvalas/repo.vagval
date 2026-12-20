@@ -8,7 +8,6 @@ human-readable string. Pure Python, no Kodi imports; the zip is a real path (zip
 import zipfile
 from typing import Dict, List, Optional, Set, Tuple
 
-from .keepmap import KeepMap
 from .manifest import Manifest, ManifestError, load_manifest
 from .rules import (
     addon_id,
@@ -17,8 +16,8 @@ from .rules import (
     is_safe_member,
 )
 
-# build.json, addon.xml, settings.xml and settings databases are read into memory; a member that claims to be
-# bigger than this is reported instead of read, so a zip bomb cannot exhaust a small device.
+# build.json and addon.xml are read into memory; a member that claims to be bigger than this is reported instead of
+# read, so a zip bomb cannot exhaust a small device.
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
 # Folders under addons/ that are not addons (a package must not carry them at all; the path rules say so).
@@ -95,7 +94,7 @@ def _addon_problems(zf: zipfile.ZipFile, addons: Dict[str, List[str]]) -> List[s
     return problems
 
 
-def _validate(zf: zipfile.ZipFile, km: KeepMap, tmp_dir: Optional[str]) -> Tuple[Optional[Manifest], List[str]]:
+def _validate(zf: zipfile.ZipFile) -> Tuple[Optional[Manifest], List[str]]:
     names = [info.filename for info in zf.infolist()]
     problems = _name_problems(names)
     # Unsafe names are already reported; the checks below look only at names that are safe to look at.
@@ -123,25 +122,21 @@ def _validate(zf: zipfile.ZipFile, km: KeepMap, tmp_dir: Optional[str]) -> Tuple
     return manifest, problems
 
 
-def validate_package(
-    zip_path: str, km: KeepMap, tmp_dir: Optional[str] = None
-) -> Tuple[Optional[Manifest], List[str]]:
+def validate_package(zip_path: str) -> Tuple[Optional[Manifest], List[str]]:
     """Check a backup zip; returns (manifest, problems). An empty problem list means the package is valid.
 
     The manifest is returned whenever build.json could be loaded, even when other problems were found, and is None
     when it could not (so a caller must look at the problems, not at the manifest, to know whether to proceed).
     Checks, in order: the zip opens; every member name is safe; build.json loads; the member paths suit a backup;
     no addon is a binary addon. Device and login settings in the manifest's settings are not checked: the overlay
-    never applies them, so a package made before the denylist grew stays valid. km and tmp_dir (the folder for
-    temporary copies; the system temp folder is not writable on every device) are kept for callers that already
-    pass them.
+    never applies them, so a package made before the denylist grew stays valid.
     """
     try:
         zf = zipfile.ZipFile(zip_path)
     except Exception as exc:  # BadZipFile, a missing file, and whatever else zipfile raises for a damaged one
         return None, ["cannot open the zip: %s" % exc]
     try:
-        return _validate(zf, km, tmp_dir)
+        return _validate(zf)
     except Exception as exc:  # last resort: this gate must report a problem, never crash its caller
         return None, ["the package could not be checked: %s: %s" % (type(exc).__name__, exc)]
     finally:

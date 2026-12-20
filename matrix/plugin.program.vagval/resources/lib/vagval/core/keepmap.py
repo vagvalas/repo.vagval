@@ -1,28 +1,25 @@
-"""The keepmap: which addon settings are logins, and how to find, scrub, save and restore them.
+"""The keepmap: which addon settings are logins, and how to save and restore them.
 
 keepmap.json lists, per addon, where its logins live:
 - "xml":  <setting id="..."> elements in userdata/addon_data/<id>/settings.xml (Seren and most addons)
 - "db":   rows of a sqlite settings database (Fen, Fen Light)
 - "file": whole files (YouTube's access_manager.json)
 
-Two directions use it. The build maker and the package check use find_filled / scrub_* so no build zip carries
-the owner's own logins. The installer uses collect_logins / restore_logins to carry a user's logins across an
-install. Presets use without_logins (a layout never writes a login) and credential_problems (the preset maker
-refuses one). Pure Python, no Kodi imports; Kodi-visible I/O goes through the FS passed in, sqlite files through
-sqlite3 on a real path.
+The installer uses collect_logins / restore_logins to carry a user's logins across a reset, and the backup packager
+keeps the settings databases it lists (settings_db_members). Presets use without_logins (a layout never writes a
+login) and credential_problems (the preset maker refuses one). Pure Python, no Kodi imports; Kodi-visible I/O goes
+through the FS passed in, sqlite files through sqlite3 on a real path.
 """
 
 import base64
 import json
 import os
 import re
-import shutil
 import sqlite3
-import tempfile
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
 
 from .fs import FS
 from .rules import is_safe_member
@@ -149,7 +146,7 @@ def _path(home: str, entry: KeepEntry, relative: str) -> str:
 
 
 def settings_db_members(km: KeepMap) -> Set[str]:
-    """Zip member names of the settings databases a build may carry (every other addon database is a cache)."""
+    """Zip member names of the settings databases the keepmap lists: a backup always keeps them."""
     return {_member(entry, entry.db) for entry in km.values() if entry.store == "db"}
 
 
@@ -200,22 +197,6 @@ def _indent(element: ET.Element, level: int = 0) -> None:
 def _serialize(root: ET.Element) -> bytes:
     _indent(root)
     return _DECLARATION + ET.tostring(root, encoding="unicode").encode("utf-8")
-
-
-def scrub_settings_xml(data: bytes, setting_ids: Iterable[str]) -> bytes:
-    """settings.xml with every listed <setting> element removed.
-
-    Returns the input untouched when there is nothing to remove. Raises KeepmapError for unusable XML.
-    """
-    unwanted = set(setting_ids)
-    root = _parse_xml(data, "settings.xml")
-    parents = {child: parent for parent in root.iter() for child in parent}
-    doomed = [s for s in root.iter("setting") if s.get("id") in unwanted and s in parents]
-    if not doomed:
-        return data
-    for setting in doomed:
-        parents[setting].remove(setting)
-    return _serialize(root)
 
 
 # ---- db stores -------------------------------------------------------------------------------------
@@ -275,80 +256,6 @@ def _db_filled(path: str, entry: KeepEntry) -> Dict[str, str]:
     }
 
 
-def _db_filled_from_bytes(data: bytes, entry: KeepEntry, tmp_dir: Optional[str]) -> Dict[str, str]:
-    workdir = tempfile.mkdtemp(prefix="vagval-", dir=tmp_dir)
-    try:
-        path = os.path.join(workdir, "settings.db")
-        with open(path, "wb") as fh:
-            fh.write(data)
-        return _db_filled(path, entry)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
-
-
-def scrub_settings_db(path: str, entry: KeepEntry) -> None:
-    """Set every listed setting in the database at path back to its default column. Raises KeepmapError when that cannot be done.
-
-    The old values are also wiped from the file itself: an UPDATE alone leaves a long value behind on freed
-    pages, readable in the published zip.
-    """
-    if not os.path.isfile(path):  # sqlite would quietly create an empty database
-        raise KeepmapError("%s: no settings database at %s" % (entry.addon_id, path))
-    table, key, value, default = (_quote(n) for n in (entry.table, entry.key, entry.value, entry.default))
-    marks = ",".join("?" * len(entry.settings))
-    try:
-        with closing(sqlite3.connect(path)) as conn:
-            if _has_table(conn, entry.table):
-                conn.execute("PRAGMA secure_delete = ON")  # zero freed content instead of leaving it in the file
-                conn.execute(
-                    "UPDATE %s SET %s = %s WHERE %s IN (%s)" % (table, value, default, key, marks), list(entry.settings)
-                )
-                conn.commit()
-                conn.execute("VACUUM")  # rebuild the file without the freed pages
-    except sqlite3.Error as exc:
-        raise KeepmapError("%s: cannot scrub the settings database: %s" % (entry.addon_id, exc))
-
-
-# ---- find ------------------------------------------------------------------------------------------
-
-
-def _filled_in_member(entry: KeepEntry, relative: str, data: bytes, tmp_dir: Optional[str]) -> Set[str]:
-    """Setting ids (file names for a file store) of one store file that hold a login."""
-    if entry.store == "file":
-        return {relative} if data else set()
-    if entry.store == "xml":
-        return set(_xml_filled(_parse_xml(data, "%s settings.xml" % entry.addon_id), entry.settings))
-    return set(_db_filled_from_bytes(data, entry, tmp_dir))
-
-
-def find_filled(
-    names: List[str], read: Callable[[str], bytes], km: KeepMap, tmp_dir: Optional[str] = None
-) -> List[str]:
-    """The logins a set of files holds, as sorted "addon_id:setting" entries.
-
-    names are relative POSIX member names (a zip's, or a profile's); read(name) returns a member's bytes. A
-    login store whose file cannot be parsed raises KeepmapError instead of passing as empty: this is the check
-    that keeps credentials out of a published build. Members match case-insensitively, as Windows and Android
-    file systems do. tmp_dir is where a database member is copied to be opened (default: the system temp folder).
-    """
-    by_lower = {}  # type: Dict[str, List[str]]
-    for name in names:
-        by_lower.setdefault(name.lower(), []).append(name)
-    found = set()  # type: Set[str]
-    for entry in km.values():
-        if entry.store == "xml":
-            relatives = ["settings.xml"]
-        elif entry.store == "db":
-            relatives = [entry.db]
-        else:
-            relatives = list(entry.files)
-        for relative in relatives:
-            for member in by_lower.get(_member(entry, relative).lower(), ()):
-                for setting in _filled_in_member(entry, relative, read(member), tmp_dir):
-                    found.add("%s:%s" % (entry.addon_id, setting))
-    return sorted(found)
-
-
 # ---- collect ---------------------------------------------------------------------------------------
 
 
@@ -372,7 +279,7 @@ def _collect_entry(fs: FS, home: str, entry: KeepEntry, skipped: Optional[List[s
     except StoreUnreadableError:
         raise  # the logins may still be there; the caller must not carry on to wipe them
     except KeepmapError as exc:
-        # The content cannot be used, so there is nothing to save; unlike find_filled this must not stop an install.
+        # The content cannot be used, so there is nothing to save: that must not stop a reset.
         if skipped is not None:
             reason = str(exc)
             prefix = entry.addon_id + ": "

@@ -89,8 +89,9 @@ def parse_bash_ws(data: bytes) -> List[Resolver]:
         raise DnsProbeError("not a list")
     found = []
     for row in rows:
-        if isinstance(row, dict) and row.get("type") == "dns":
-            found.append(Resolver(str(row.get("ip", "")), str(row.get("asn", "")), str(row.get("country_name", ""))))
+        if isinstance(row, dict) and row.get("type") == "dns":  # a JSON null (None) reads as "", never "None"
+            ip, asn, country = (str(row.get(key) or "") for key in ("ip", "asn", "country_name"))
+            found.append(Resolver(ip, asn, country))
     return found
 
 

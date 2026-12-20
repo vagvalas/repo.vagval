@@ -221,7 +221,7 @@ def test_backup_never_carries_the_wizard_data(tmp_path):
 
 
 def test_temporary_files_go_under_the_wizard_data_folder(tmp_path, monkeypatch):
-    """R12/R13: the backup and the restore's staging make their temporary copies under the wizard's data folder."""
+    """R12/R13: the backup makes its temporary copies under the wizard's data folder (the restore makes none)."""
     env = env_for(tmp_path)
     folders = []
     real_mkdtemp = tempfile.mkdtemp
@@ -584,15 +584,15 @@ def test_a_stray_file_at_the_tmp_folder_fails_the_backup_cleanly(tmp_path, mkdte
     assert backups(env) == [] and mkdtemp_dirs == []
 
 
-def test_a_stray_file_at_the_tmp_folder_fails_a_restore_cleanly(tmp_path, mkdtemp_dirs):
+def test_a_restore_needs_no_tmp_folder(tmp_path, mkdtemp_dirs):
+    """The package check reads the zip itself (M12: no temporary copies), so a restore makes no tmp folder and a
+    stray file there does not stop it."""
     env = env_for(tmp_path)
     b = make_backup(env, "manual")
     del mkdtemp_dirs[:]
     put(tmp_folder(env), b"not a folder")
-    before = digest_outside_data(env)
-    out = restore_backup(env, b)
-    assert out.reason == "invalid_backup" and "cannot create %s" % tmp_folder(env) in out.detail
-    assert digest_outside_data(env) == before and mkdtemp_dirs == []
+    assert restore_backup(env, b).ok and mkdtemp_dirs == []
+    assert read(tmp_folder(env)) == b"not a folder"
 
 
 # ---- an unfinished change keeps its backup --------------------------------------------------------

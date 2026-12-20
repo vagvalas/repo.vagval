@@ -158,7 +158,7 @@ def test_backup_from_profile(tmp_path):
         "kodi.log",
     ):
         assert bad not in names
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
     assert rep.sha256 == sha256_of(rep.zip_path) and rep.size == os.path.getsize(rep.zip_path)
 
 
@@ -226,7 +226,7 @@ def test_compiled_python_is_never_packaged(tmp_path, meta):
     names = zip_names(rep.zip_path)
     assert [n for n in names if "__pycache__" in n or n.lower().endswith((".pyc", ".pyo"))] == []
     assert "addons/plugin.video.seren/seren.py" in names and rep.skipped == []  # left out quietly, like a log
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
 
 
 def test_backup_keeps_userdata_except_thumbnails_caches_rebuilt_dbs_and_the_wizards_own_data(tmp_path):
@@ -262,7 +262,7 @@ def test_a_backup_leaves_addon_caches_out_but_keeps_settings_databases(tmp_path)
         FEN_DB, FEN_DB + "-wal", "userdata/addon_data/plugin.video.seren/torrents.sqlite",
     ]  # fmt: skip
     assert "userdata/Database/MyVideos131.db" in names  # Kodi's own library is the user's, not a cache
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
 
 
 FEN_DATA = "userdata/addon_data/plugin.video.fenlight/databases/"
@@ -284,7 +284,7 @@ def test_a_backup_keeps_every_addon_database_but_the_caches(tmp_path):
     planned = plan_files(LocalFS(), home, "backup", KM)[0]
     assert FEN_DATA + "watched.db" in [member for _source, member in planned]  # and so in the space estimate
     assert estimate_size(LocalFS(), home, "backup", KM) == sum(os.path.getsize(s) for s, _ in planned)
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
 
 
 def test_backup_never_carries_the_addons_database(tmp_path):
@@ -297,7 +297,7 @@ def test_backup_never_carries_the_addons_database(tmp_path):
     names = zip_names(rep.zip_path)
     assert [n for n in names if "/Addons" in n or "/Textures" in n] == []
     assert "userdata/Database/MyVideos131.db" in names
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
     # The database is still read for the manifest, even though it is not carried.
     assert rep.manifest.origins["plugin.video.seren"] == "repository.vagval"
 
@@ -316,7 +316,7 @@ def test_manifest_is_written_into_the_zip_and_members_are_sorted(tmp_path):
         assert (rep.manifest.kodi_min, rep.manifest.kodi_max) == (meta.kodi_min, meta.kodi_max)
         assert rep.manifest.name == meta.name
         assert rep.overlay == rep.manifest.settings
-        assert validate_package(rep.zip_path, KM)[1] == []
+        assert validate_package(rep.zip_path)[1] == []
 
 
 def test_backup_manifest_lists_the_same_addons_and_binaries(tmp_path):
@@ -434,7 +434,7 @@ def test_unusable_addon_folders_are_skipped_and_reported(tmp_path, meta):
     left_out = ("noxml", "badxml", "wrongid", "bogus.encoding", "noid")
     assert [n for n in zip_names(rep.zip_path) if n.split("/")[1:2] and n.split("/")[1] in left_out] == []
     assert rep.manifest.enable == ["plugin.video.seren", "repository.vagval", "skin.estuary"]
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
 
 
 def test_a_clean_profile_skips_nothing(tmp_path):
@@ -453,7 +453,7 @@ def test_names_that_would_fail_validation_are_skipped_and_reported(tmp_path):
         "addons/plugin.video.odd: unsafe file name we\\ird.py",
         "userdata/addon_data/plugin.video.seren/odd\\name.json: unsafe path",
     ]
-    assert validate_package(rep.zip_path, KM)[1] == []
+    assert validate_package(rep.zip_path)[1] == []
 
 
 # ---- the zip file ------------------------------------------------------------------------------------

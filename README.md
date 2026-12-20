@@ -44,7 +44,7 @@ Set up Kodi the way you want the preset, then run, from the repo root:
 
     python tools/make_preset.py --profile "<Kodi home>" --preset <id> --name "<name>" --kodi {20,21,22} [--description "<text>"] [--layouts <addon ids>] --write
 
-Without `--write` it only prints the preset. `--layouts` lists the addons whose settings the preset carries.
+Without `--write` it only prints the preset. `--layouts` takes comma-separated addon ids (`--layouts plugin.video.umbrella,plugin.video.fenlight`): the addons whose settings the preset carries.
 
 Files you edit by hand:
 - `presets/categories.json`: the category of each addon. An addon without a category stops the tool (exit 3); add it here.
@@ -63,7 +63,7 @@ What the tool drops by itself (it prints the ids):
 
 Running `--write` again keeps the fields you added by hand to an addon (`name`, `replaces`, `login_hint`) and the description. It raises the preset's version only when something changed.
 
-Before committing, run `python tools/check_presets.py --repo-root .`. CI runs it on every push.
+Before committing, run `python tools/check_presets.py --repo-root .`. CI runs it on pushes that touch presets, tools or the wizard.
 
 ### Editing the DNS help
 
@@ -73,8 +73,8 @@ Edit `wizard/dns-help.json`. Give English and Greek text for every platform. The
 
 1. Update the bundled copies: `cp presets/presets.json matrix/plugin.program.vagval/resources/presets.json` and `cp wizard/dns-help.json matrix/plugin.program.vagval/resources/dns-help.json`.
 2. Run all the tests.
-3. Commit, then run `_repo_generator.py` from the repo root to build the zip under `matrix/zips/`.
-4. Pushing, merging and publishing need the owner's explicit yes. Test on a device first.
+3. Commit, then run `_repo_generator.py` from the repo root to build the zip under `matrix/zips/`, and commit the generated zip and index files too.
+4. Push nothing without the owner's explicit yes: pushing, merging and publishing all need it. Test on a device first.
 
 ## VagVal Hub
 

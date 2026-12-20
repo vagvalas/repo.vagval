@@ -1,19 +1,13 @@
 import itertools
-import os
 import zipfile
 
 import pytest
 from helpers import SEREN_SETTINGS, fen_db, fx, good_backup_members, read, seren_xml, write_zip
 
 from vagval.core import validate
-from vagval.core.keepmap import load_keepmap
 from vagval.core.validate import validate_package
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
 FEN_DB = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
-
-KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
 
 
 def rich_backup_members(**manifest_over):
@@ -36,7 +30,7 @@ def check(tmp_path):
     counter = itertools.count()
 
     def run(members):
-        return validate_package(write_zip(tmp_path / ("p%d.zip" % next(counter)), members), KM)
+        return validate_package(write_zip(tmp_path / ("p%d.zip" % next(counter)), members))
 
     return run
 
@@ -63,7 +57,7 @@ def has(errors, *needles):
 
 
 def test_good_backup_passes(tmp_path):
-    m, errs = validate_package(write_zip(tmp_path / "b.zip", good_backup_members()), KM)
+    m, errs = validate_package(write_zip(tmp_path / "b.zip", good_backup_members()))
     assert errs == [] and m.id == "backup" and m.kind == "backup"
 
 
@@ -89,19 +83,19 @@ def test_backup_may_carry_a_settings_db_with_credentials(tmp_path, check):
 
 def test_not_a_zip(tmp_path):
     (tmp_path / "x.zip").write_bytes(b"nope")
-    manifest, errs = validate_package(str(tmp_path / "x.zip"), KM)
+    manifest, errs = validate_package(str(tmp_path / "x.zip"))
     assert manifest is None and errs
 
 
 def test_missing_file_is_reported(tmp_path):
-    manifest, errs = validate_package(str(tmp_path / "missing.zip"), KM)
+    manifest, errs = validate_package(str(tmp_path / "missing.zip"))
     assert manifest is None and errs
 
 
 def test_truncated_zip_is_reported(tmp_path):
     data = read(write_zip(tmp_path / "ok.zip", good_backup_members()))
     (tmp_path / "cut.zip").write_bytes(data[: len(data) // 2])
-    manifest, errs = validate_package(str(tmp_path / "cut.zip"), KM)
+    manifest, errs = validate_package(str(tmp_path / "cut.zip"))
     assert manifest is None and errs
 
 
@@ -137,7 +131,7 @@ def test_duplicate_members_rejected(tmp_path):
             zf.writestr(name, data)
         with pytest.warns(UserWarning):  # zipfile warns about the duplicate name it is told to write
             zf.writestr(SEREN_SETTINGS, seren_xml(trakt_auth="T"))
-    _, errs = validate_package(path, KM)
+    _, errs = validate_package(path)
     assert has(errs, "duplicate", SEREN_SETTINGS)
 
 
@@ -155,13 +149,13 @@ def zip_with_bad_crc(path, members, damage):
 
 def test_corrupt_addon_xml_is_reported_not_raised(tmp_path):
     path = zip_with_bad_crc(str(tmp_path / "bad-crc.zip"), good_backup_members(), b'<addon id="skin.estuary"')
-    manifest, errs = validate_package(path, KM)
+    manifest, errs = validate_package(path)
     assert manifest is not None and has(errs, "addons/skin.estuary/addon.xml", "cannot be read")
 
 
 def test_corrupt_manifest_is_reported_not_raised(tmp_path):
     path = zip_with_bad_crc(str(tmp_path / "bad-crc.zip"), good_backup_members(), b'"id": "backup"')
-    manifest, errs = validate_package(path, KM)
+    manifest, errs = validate_package(path)
     assert manifest is None and has(errs, "build.json", "cannot be read")
 
 

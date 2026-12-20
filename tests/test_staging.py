@@ -6,11 +6,7 @@ from helpers import FailingFS, good_backup_members, read, write_zip
 
 from vagval.core import staging
 from vagval.core.fs import LocalFS
-from vagval.core.keepmap import load_keepmap
 from vagval.core.staging import StagingError, stage
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
 
 GREEK = "userdata/addon_data/plugin.video.seren/λίστα.json"
 
@@ -79,21 +75,21 @@ def test_failing_fs_counts_copies(tmp_path):
 
 
 def test_stage_extracts(tmp_path):
-    m = stage(good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
+    m = stage(good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), "21.3.0")
     assert m.id == "backup" and LocalFS().exists(os.path.join(sd, "addons", "plugin.video.seren", "addon.xml"))
 
 
 def test_stage_writes_every_file_byte_for_byte_including_the_manifest(tmp_path):
     members = good_backup_members()
     members[GREEK] = b'{"list": []}'
-    stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
+    stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), "21.3.0")
     assert staged_files(sd) == sorted(members)
     for name, data in members.items():
         assert read(os.path.join(sd, *name.split("/"))) == data
 
 
 def test_stage_returns_the_manifest_it_validated(tmp_path):
-    m = stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, "21.3.0")
+    m = stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), "21.3.0")
     assert (m.kind, m.id, m.version, m.kodi_min, m.kodi_max) == ("backup", "backup", "20260101-120000", "21.0.0", "21.89.99")
 
 
@@ -102,7 +98,7 @@ def test_stage_empties_the_staging_folder_first(tmp_path):
     (sd / "addons" / "plugin.video.old").mkdir(parents=True)
     (sd / "addons" / "plugin.video.old" / "old.py").write_bytes(b"stale")
     (sd / "build.json").write_bytes(b"stale")
-    stage(good_zip(tmp_path), LocalFS(), str(sd), KM, "21.3.0")
+    stage(good_zip(tmp_path), LocalFS(), str(sd), "21.3.0")
     assert "addons/plugin.video.old/old.py" not in staged_files(str(sd))
     assert read(str(sd / "build.json")) != b"stale"
 
@@ -110,20 +106,20 @@ def test_stage_empties_the_staging_folder_first(tmp_path):
 def test_stage_skips_directory_entries(tmp_path):
     zip_path = good_zip(tmp_path, **{"addons/": b"", "addons/plugin.video.seren/resources/": b"", "userdata/addon_data/": b""})
     fs = FailingFS(fail_on_write=10 ** 6)  # never fails; counts the writes
-    stage(zip_path, fs, sd := str(tmp_path / "st"), KM, "21.3.0")
+    stage(zip_path, fs, sd := str(tmp_path / "st"), "21.3.0")
     assert fs.writes == len(good_backup_members())  # one write per file, none for the three folders
     assert staged_files(sd) == sorted(good_backup_members())
 
 
 @pytest.mark.parametrize("kodi", ["21.0.0", "21.89.99", "21.3.0-Omega"])
 def test_stage_accepts_the_whole_range_inclusive(tmp_path, kodi):
-    assert stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, kodi).id == "backup"
+    assert stage(good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), kodi).id == "backup"
 
 
 def test_stage_extracts_a_backup_too(tmp_path):
     members = good_backup_members()
     members["userdata/guisettings.xml"] = b"<settings/>"
-    m = stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
+    m = stage(write_zip(tmp_path / "b.zip", members), LocalFS(), sd := str(tmp_path / "st"), "21.3.0")
     assert m.kind == "backup" and "userdata/guisettings.xml" in staged_files(sd)
 
 
@@ -131,19 +127,19 @@ def test_stage_extracts_a_backup_too(tmp_path):
 
 
 def test_stage_rejects_wrong_kodi(tmp_path):
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, "20.5.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), "20.5.0").value
     assert "outside" in e.problems[0] and not os.path.exists(sd)
 
 
 def test_stage_names_the_version_and_the_range_it_is_outside(tmp_path):
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), KM, "20.5.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), str(tmp_path / "st"), "20.5.0").value
     assert e.problems == ["Kodi 20.5.0 is outside 21.0.0–21.89.99"]
     assert "outside 21.0.0–21.89.99" in str(e)
 
 
 @pytest.mark.parametrize("kodi", ["20.89.99", "21.90.0", "22.0.0"])
 def test_stage_rejects_just_outside_the_range(tmp_path, kodi):
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, kodi).value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), sd := str(tmp_path / "st"), kodi).value
     assert "outside" in e.problems[0] and not os.path.exists(sd)
 
 
@@ -151,38 +147,38 @@ def test_stage_wrong_kodi_also_clears_what_was_in_staging(tmp_path):
     sd = tmp_path / "st"
     sd.mkdir()
     (sd / "stale.txt").write_bytes(b"stale")
-    pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), str(sd), KM, "20.5.0")
+    pytest.raises(StagingError, stage, good_zip(tmp_path), LocalFS(), str(sd), "20.5.0")
     assert not sd.exists()
 
 
 def test_stage_rejects_invalid_and_cleans(tmp_path):
-    pytest.raises(StagingError, stage, zip_with_dll(tmp_path), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0")
+    pytest.raises(StagingError, stage, zip_with_dll(tmp_path), LocalFS(), sd := str(tmp_path / "st"), "21.3.0")
     assert not os.path.exists(sd)
 
 
 def test_stage_reports_every_validation_problem(tmp_path):
     zip_path = good_zip(tmp_path, **{"kodi.log": b"x", "addons/plugin.video.seren/native.dll": b"MZ"})
-    e = pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st"), "21.3.0").value
     assert any("kodi.log" in p for p in e.problems) and any("binary addon" in p for p in e.problems)
 
 
 def test_stage_rejects_a_missing_zip(tmp_path):
-    e = pytest.raises(StagingError, stage, str(tmp_path / "missing.zip"), LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, str(tmp_path / "missing.zip"), LocalFS(), sd := str(tmp_path / "st"), "21.3.0").value
     assert "cannot open the zip" in e.problems[0] and not os.path.exists(sd)
 
 
 def test_stage_never_writes_outside_the_staging_folder(tmp_path):
     zip_path = good_zip(tmp_path, **{"../evil.txt": b"x"})
-    pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st" / "inner"), KM, "21.3.0")
+    pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st" / "inner"), "21.3.0")
     assert not (tmp_path / "st" / "evil.txt").exists() and not (tmp_path / "evil.txt").exists()
 
 
 def test_stage_checks_names_again_when_writing(tmp_path, monkeypatch):
     # Even if validation were to let an unsafe name through, nothing is written for it.
     zip_path = good_zip(tmp_path, **{"../evil.txt": b"x"})
-    manifest = staging.validate_package(zip_path, KM)[0]
+    manifest = staging.validate_package(zip_path)[0]
     monkeypatch.setattr(staging, "validate_package", lambda *a, **kw: (manifest, []))
-    e = pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st" / "inner"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, zip_path, LocalFS(), str(tmp_path / "st" / "inner"), "21.3.0").value
     assert "../evil.txt" in e.problems[0]
     assert not (tmp_path / "st" / "evil.txt").exists() and not (tmp_path / "st" / "inner").exists()
 
@@ -191,14 +187,14 @@ def test_stage_checks_names_again_when_writing(tmp_path, monkeypatch):
 
 
 def test_stage_disk_full_cleans(tmp_path):
-    pytest.raises(StagingError, stage, good_zip(tmp_path), FailingFS(fail_on_write=3), sd := str(tmp_path / "st"), KM, "21.3.0")
+    pytest.raises(StagingError, stage, good_zip(tmp_path), FailingFS(fail_on_write=3), sd := str(tmp_path / "st"), "21.3.0")
     assert not os.path.exists(sd)
 
 
 @pytest.mark.parametrize("fail_on", [1, 3, len(good_backup_members())])
 def test_stage_disk_full_fails_part_way_and_leaves_nothing(tmp_path, fail_on):
     fs = FailingFS(fail_on_write=fail_on)
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), fs, sd := str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), fs, sd := str(tmp_path / "st"), "21.3.0").value
     assert fs.writes == fail_on  # it got that far, and no further
     assert "No space left on device" in e.problems[0]
     assert isinstance(e.__cause__, OSError)
@@ -216,7 +212,7 @@ def test_stage_corrupt_member_cleans(tmp_path):
     assert raw.count(b"print('seren')") == 1
     with open(path, "wb") as fh:
         fh.write(raw.replace(b"print('seren')", b"print('SEREN')"))  # same size, so the CRC no longer matches
-    e = pytest.raises(StagingError, stage, path, LocalFS(), sd := str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, path, LocalFS(), sd := str(tmp_path / "st"), "21.3.0").value
     assert "seren.py" in e.problems[0] and isinstance(e.__cause__, zipfile.BadZipFile)
     assert not os.path.exists(sd)
 
@@ -225,7 +221,7 @@ def test_stage_failure_does_not_touch_anything_else(tmp_path):
     other = tmp_path / "home" / "addons" / "plugin.video.keep"
     other.mkdir(parents=True)
     (other / "keep.py").write_bytes(b"keep")
-    pytest.raises(StagingError, stage, good_zip(tmp_path), FailingFS(fail_on_write=3), str(tmp_path / "home" / "staging"), KM, "21.3.0")
+    pytest.raises(StagingError, stage, good_zip(tmp_path), FailingFS(fail_on_write=3), str(tmp_path / "home" / "staging"), "21.3.0")
     assert read(str(other / "keep.py")) == b"keep" and not (tmp_path / "home" / "staging").exists()
 
 
@@ -235,7 +231,7 @@ def test_stage_failure_reports_a_staging_folder_that_cannot_be_removed(tmp_path)
             self.rmtree_calls = getattr(self, "rmtree_calls", 0) + 1
             return LocalFS.rmtree(self, p) if self.rmtree_calls == 1 else [os.path.join(p, "locked.bin")]
 
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Stuck(fail_on_write=3), str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Stuck(fail_on_write=3), str(tmp_path / "st"), "21.3.0").value
     assert "No space left on device" in e.problems[0]
     assert any("could not be removed" in p for p in e.problems[1:])
 
@@ -247,7 +243,7 @@ def test_stage_clean_up_survives_an_fs_that_raises(tmp_path):
                 raise OSError("rmtree broke")
             return LocalFS.rmtree(self, p)
 
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Raising(fail_on_write=3), str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Raising(fail_on_write=3), str(tmp_path / "st"), "21.3.0").value
     assert "No space left on device" in e.problems[0]  # the cause of the failure is not replaced by the clean-up's
 
 
@@ -256,7 +252,7 @@ def test_stage_stops_when_the_staging_folder_cannot_be_emptied(tmp_path):
     sd = tmp_path / "st"
     sd.mkdir()
     (sd / "locked.bin").write_bytes(b"x")
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), fs, str(sd), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), fs, str(sd), "21.3.0").value
     assert "staging" in e.problems[0] and "locked.bin" in e.problems[0]
     assert staged_files(str(sd)) == ["locked.bin"]  # nothing was unpacked on top of the stale files
 
@@ -266,7 +262,7 @@ def test_stage_wraps_an_unexpected_exception(tmp_path):
         def rmtree(self, p):
             raise RuntimeError("boom")
 
-    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Broken(), str(tmp_path / "st"), KM, "21.3.0").value
+    e = pytest.raises(StagingError, stage, good_zip(tmp_path), Broken(), str(tmp_path / "st"), "21.3.0").value
     assert e.problems[0] == "staging failed: RuntimeError: boom" and isinstance(e.__cause__, RuntimeError)
 
 
@@ -278,7 +274,7 @@ def test_stage_interruption_also_cleans_and_goes_on(tmp_path):
             self.writes += 1
             LocalFS.write_bytes(self, p, data)
 
-    pytest.raises(KeyboardInterrupt, stage, good_zip(tmp_path), Interrupted(fail_on_write=99), sd := str(tmp_path / "st"), KM, "21.3.0")
+    pytest.raises(KeyboardInterrupt, stage, good_zip(tmp_path), Interrupted(fail_on_write=99), sd := str(tmp_path / "st"), "21.3.0")
     assert not os.path.exists(sd)
 
 
@@ -289,4 +285,4 @@ def test_staging_error_keeps_its_problems():
 
 def test_staging_dir_must_be_given(tmp_path):
     with pytest.raises(ValueError):
-        stage(good_zip(tmp_path), LocalFS(), "", KM, "21.3.0")
+        stage(good_zip(tmp_path), LocalFS(), "", "21.3.0")

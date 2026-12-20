@@ -16,12 +16,9 @@ from vagval.core.keepmap import (
     StoreUnreadableError,
     collect_logins,
     credential_problems,
-    find_filled,
     load_keepmap,
     merge_settings_xml,
     restore_logins,
-    scrub_settings_db,
-    scrub_settings_xml,
     settings_db_members,
     without_logins,
 )
@@ -38,9 +35,6 @@ def read(path):
 
 KM = load_keepmap(read(PUBLISHED_KEEPMAP))
 
-SEREN_XML = "userdata/addon_data/plugin.video.seren/settings.xml"
-FEN_DB_MEMBER = "userdata/addon_data/plugin.video.fenlight/databases/settings.db"
-YOUTUBE_FILE = "userdata/addon_data/plugin.video.youtube/access_manager.json"
 PLACEHOLDER = "empty_setting"
 YOUTUBE_JSON = b'{"access_manager": {"users": {"main": {"access_token": "yt-secret"}}}}'
 
@@ -57,14 +51,6 @@ def seren_xml(trakt_auth=None, **others):
     return ('<settings version="2">%s</settings>' % body).encode("utf-8")
 
 
-def reader(files):
-    return lambda name: files[name]
-
-
-def file_reader(path):
-    return lambda name: read(path)
-
-
 def settings_db(path, rows):
     """A Fen-style settings DB at path; rows maps setting_id -> (value, default)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -79,10 +65,6 @@ def settings_db(path, rows):
         )
         conn.commit()
     return path
-
-
-def fen_db(tmp_path, rows):
-    return settings_db(str(tmp_path / "settings.db"), rows)
 
 
 def value(db, setting_id):
@@ -214,181 +196,6 @@ def test_bundled_keepmap_matches_published():
     assert read(PUBLISHED_KEEPMAP) == read(ADDON_KEEPMAP)
 
 
-# ---- find_filled -----------------------------------------------------------------------------------
-
-
-def test_find_filled_xml():
-    assert find_filled([SEREN_XML], reader({SEREN_XML: seren_xml(trakt_auth="TOKEN")}), KM) == ["plugin.video.seren:trakt.auth"]
-
-
-def test_default_marked_is_not_filled():
-    xml = b'<settings version="2"><setting id="trakt.auth" default="true">x</setting></settings>'
-    assert find_filled([SEREN_XML], reader({SEREN_XML: xml}), KM) == []
-
-
-def test_find_filled_xml_reads_value_attribute_and_skips_blanks():
-    xml = (
-        b'<settings><setting id="trakt.auth" value="OLDSTYLE"/>'
-        b'<setting id="rd.auth" value="">ignored text</setting>'  # the attribute wins, and it is empty
-        b'<setting id="rd.refresh">   </setting>'
-        b'<setting id="rd.secret"/>'
-        b'<setting id="premiumize.token">pm</setting>'
-        b'<setting id="not.a.login">fine</setting></settings>'
-    )
-    assert find_filled([SEREN_XML], reader({SEREN_XML: xml}), KM) == [
-        "plugin.video.seren:premiumize.token",
-        "plugin.video.seren:trakt.auth",
-    ]
-
-
-def test_find_filled_xml_looks_inside_nested_elements():
-    xml = b'<settings><category id="c"><setting id="trakt.auth">T</setting></category></settings>'
-    assert find_filled([SEREN_XML], reader({SEREN_XML: xml}), KM) == ["plugin.video.seren:trakt.auth"]
-
-
-def test_find_filled_db_ignores_placeholder(tmp_path):
-    db = fen_db(tmp_path, {"rd.token": ("abc", PLACEHOLDER), "pm.token": (PLACEHOLDER, PLACEHOLDER)})
-    assert find_filled([FEN_DB_MEMBER], file_reader(db), KM) == ["plugin.video.fenlight:rd.token"]
-
-
-def test_find_filled_db_treats_null_and_empty_as_unfilled_and_skips_unlisted(tmp_path):
-    db = fen_db(tmp_path, {"rd.token": (None, PLACEHOLDER), "pm.token": ("", PLACEHOLDER), "unlisted": ("abc", PLACEHOLDER),
-                           "ad.token": ("abc", None), "oc.token": ("same", "same")})
-    assert find_filled([FEN_DB_MEMBER], file_reader(db), KM) == ["plugin.video.fenlight:ad.token"]
-
-
-def test_find_filled_db_without_the_table_is_empty(tmp_path):
-    path = str(tmp_path / "settings.db")
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute("CREATE TABLE other (a text)")
-        conn.commit()
-    assert find_filled([FEN_DB_MEMBER], file_reader(path), KM) == []
-
-
-def test_find_filled_db_that_is_not_a_database_fails_closed():
-    with pytest.raises(KeepmapError):
-        find_filled([FEN_DB_MEMBER], reader({FEN_DB_MEMBER: b"this is not sqlite" * 20}), KM)
-
-
-def test_find_filled_leaves_no_temp_files(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    db = fen_db(src, {"rd.token": ("abc", PLACEHOLDER)})
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    assert find_filled([FEN_DB_MEMBER], file_reader(db), KM, tmp_dir=str(scratch)) == ["plugin.video.fenlight:rd.token"]
-    assert list(scratch.iterdir()) == []
-
-
-def test_find_filled_file_store():
-    files = {YOUTUBE_FILE: YOUTUBE_JSON, "userdata/addon_data/plugin.video.youtube/api_keys.json": b""}
-    assert find_filled(list(files), reader(files), KM) == ["plugin.video.youtube:access_manager.json"]
-
-
-def test_find_filled_ignores_members_that_are_not_stores():
-    names = ["userdata/addon_data/plugin.video.seren/other.xml", "addons/plugin.video.seren/settings.xml"]
-    assert find_filled(names, reader({}), KM) == []
-
-
-def test_find_filled_matches_member_names_case_insensitively():
-    name = "Userdata/Addon_Data/Plugin.Video.Seren/Settings.XML"
-    assert find_filled([name], reader({name: seren_xml(trakt_auth="TOKEN")}), KM) == ["plugin.video.seren:trakt.auth"]
-
-
-def test_find_filled_malformed_xml_fails_closed():
-    with pytest.raises(KeepmapError):
-        find_filled([SEREN_XML], reader({SEREN_XML: b'<settings><setting id="trakt.auth">TOKEN'}), KM)
-
-
-def test_find_filled_is_sorted_across_addons(tmp_path):
-    db = fen_db(tmp_path, {"rd.token": ("abc", PLACEHOLDER)})
-    files = {SEREN_XML: seren_xml(trakt_auth="T"), YOUTUBE_FILE: YOUTUBE_JSON}
-    read_any = lambda name: read(db) if name == FEN_DB_MEMBER else files[name]
-    assert find_filled([YOUTUBE_FILE, FEN_DB_MEMBER, SEREN_XML], read_any, KM) == [
-        "plugin.video.fenlight:rd.token",
-        "plugin.video.seren:trakt.auth",
-        "plugin.video.youtube:access_manager.json",
-    ]
-
-
-# ---- scrub -----------------------------------------------------------------------------------------
-
-
-def test_scrub_xml_removes_only_listed():
-    out = scrub_settings_xml(seren_xml(trakt_auth="T", other="keep"), ["trakt.auth"])
-    assert b"T<" not in out and b"keep" in out
-
-
-def test_scrub_xml_result_parses_and_is_not_filled():
-    out = scrub_settings_xml(seren_xml(trakt_auth="TOKEN", rd_auth="R", other="keep"), KM["plugin.video.seren"].settings)
-    root = ET.fromstring(out)
-    assert root.get("version") == "2"
-    assert [(s.get("id"), s.text) for s in root] == [("other", "keep")]
-    assert find_filled([SEREN_XML], reader({SEREN_XML: out}), KM) == []
-
-
-def test_scrub_xml_removes_old_style_and_default_marked_elements():
-    xml = (b'<settings><setting id="trakt.auth" value="OLD"/><setting id="rd.auth" default="true">x</setting>'
-           b'<setting id="keep.me" value="v"/></settings>')
-    root = ET.fromstring(scrub_settings_xml(xml, ["trakt.auth", "rd.auth"]))
-    assert [s.get("id") for s in root] == ["keep.me"]
-
-
-def test_scrub_xml_with_nothing_to_remove_returns_the_input_unchanged():
-    xml = b'<settings version="2">\n  <setting id="a">1</setting>\n</settings>\n'
-    assert scrub_settings_xml(xml, ["trakt.auth"]) == xml
-
-
-def test_scrub_xml_malformed_raises():
-    with pytest.raises(KeepmapError):
-        scrub_settings_xml(b"<settings", ["a"])
-
-
-def test_scrub_db_sets_default(tmp_path):
-    db = fen_db(tmp_path, {"rd.token": ("abc", PLACEHOLDER)})
-    scrub_settings_db(db, KM["plugin.video.fenlight"])
-    assert value(db, "rd.token") == PLACEHOLDER
-
-
-def test_scrub_db_leaves_unlisted_rows_and_unfilled_rows(tmp_path):
-    db = fen_db(tmp_path, {"rd.token": ("abc", PLACEHOLDER), "pm.token": (PLACEHOLDER, PLACEHOLDER), "skin.choice": ("fancy", "plain")})
-    scrub_settings_db(db, KM["plugin.video.fenlight"])
-    assert (value(db, "rd.token"), value(db, "pm.token"), value(db, "skin.choice")) == (PLACEHOLDER, PLACEHOLDER, "fancy")
-    assert find_filled([FEN_DB_MEMBER], file_reader(db), KM) == []
-
-
-def test_scrub_db_leaves_no_trace_of_the_old_value_in_the_file(tmp_path):
-    # Long enough to spill onto overflow pages, which a plain UPDATE leaves behind unzeroed on the freelist.
-    secret = "SECRET-RD-TOKEN-" + "x" * 6000
-    db = fen_db(tmp_path, {"rd.token": (secret, PLACEHOLDER), "pm.token": (secret + "pm", PLACEHOLDER)})
-    assert b"x" * 100 in read(db)
-    scrub_settings_db(db, KM["plugin.video.fenlight"])
-    assert b"SECRET-RD-TOKEN" not in read(db) and b"x" * 100 not in read(db)
-    assert not os.path.exists(db + "-journal") and not os.path.exists(db + "-wal")
-
-
-def test_scrub_db_without_the_table_is_a_no_op(tmp_path):
-    path = str(tmp_path / "settings.db")
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute("CREATE TABLE other (a text)")
-        conn.commit()
-    scrub_settings_db(path, KM["plugin.video.fenlight"])
-
-
-def test_scrub_db_missing_file_raises_and_creates_nothing(tmp_path):
-    missing = str(tmp_path / "nope.db")
-    with pytest.raises(KeepmapError):
-        scrub_settings_db(missing, KM["plugin.video.fenlight"])
-    assert not os.path.exists(missing)
-
-
-def test_scrub_db_not_a_database_raises(tmp_path):
-    path = tmp_path / "settings.db"
-    path.write_bytes(b"this is not sqlite" * 20)
-    with pytest.raises(KeepmapError):
-        scrub_settings_db(str(path), KM["plugin.video.fenlight"])
-
-
 # ---- collect ---------------------------------------------------------------------------------------
 
 
@@ -413,6 +220,22 @@ def test_collect_logins_skips_defaults_blanks_and_unlisted(tmp_path):
     LocalFS().write_bytes(addon_path(home, "plugin.video.seren", "settings.xml"), xml)
     LocalFS().write_bytes(addon_path(home, "plugin.video.youtube", "access_manager.json"), b"")
     assert collect_logins(LocalFS(), home, KM) == {"plugin.video.seren": {"trakt.username": "vag"}}
+
+
+def test_collect_logins_looks_inside_nested_elements(tmp_path):
+    home = str(tmp_path)
+    xml = b'<settings><category id="c"><setting id="trakt.auth">T</setting></category></settings>'
+    LocalFS().write_bytes(addon_path(home, "plugin.video.seren", "settings.xml"), xml)
+    assert collect_logins(LocalFS(), home, KM) == {"plugin.video.seren": {"trakt.auth": "T"}}
+
+
+def test_collect_logins_db_treats_null_empty_and_the_default_as_no_login(tmp_path):
+    home = str(tmp_path)
+    settings_db(fen_db_path(home), {
+        "rd.token": (None, PLACEHOLDER), "pm.token": ("", PLACEHOLDER), "unlisted": ("abc", PLACEHOLDER),
+        "ad.token": ("abc", None), "oc.token": ("same", "same"),
+    })  # fmt: skip
+    assert collect_logins(LocalFS(), home, KM) == {"plugin.video.fenlight": {"ad.token": "abc"}}
 
 
 def test_collect_logins_keeps_a_value_exactly(tmp_path):
@@ -486,21 +309,6 @@ def test_collect_logins_reports_every_store_skipped_for_its_content(tmp_path):
     skipped = []
     assert collect_logins(LocalFS(), home, KM, skipped=skipped) == {}
     assert [line.split(":")[0] for line in skipped] == ["plugin.video.seren", "plugin.video.fenlight"]
-
-
-def test_find_filled_still_stops_on_a_database_of_another_layout(tmp_path):
-    path = other_layout_db(str(tmp_path / "settings.db"))
-    with pytest.raises(KeepmapError) as e:
-        find_filled([FEN_DB_MEMBER], file_reader(path), KM)
-    assert not isinstance(e.value, StoreUnreadableError) and "no such column" in str(e.value)
-
-
-def test_scrub_db_of_another_layout_raises_and_writes_no_column_name_as_a_value(tmp_path):
-    # SQLite reads a double-quoted name it cannot find as a string: "setting_default" must never become a value.
-    path = other_layout_db(str(tmp_path / "settings.db"))
-    with pytest.raises(KeepmapError, match="no such column"):
-        scrub_settings_db(path, KM["plugin.video.fenlight"])
-    assert value(path, "rd.token") == "abc"
 
 
 def test_store_unreadable_error_is_a_keepmap_error():

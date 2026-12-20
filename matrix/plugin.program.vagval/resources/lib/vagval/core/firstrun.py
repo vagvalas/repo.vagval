@@ -1,4 +1,5 @@
-"""First start: Phase B of an install, run by the wizard's service on the Kodi start after the install closed Kodi.
+"""First start: what a restore (or a build an older wizard installed) leaves to do, run by the wizard's service on the
+Kodi start after it closed Kodi. A preset's Phase B is presetrun's; this only offers an interrupted reset's backup.
 
 run_first_start goes:
 1. Interrupted apply: applying.json is there, and neither the pending marker the apply writes once it is done
@@ -10,7 +11,7 @@ run_first_start goes:
 2. Nothing pending: retry the logins still waiting (keep/pending_logins.json) and stop.
 3. Count the attempt in pending.json before any work, and give up after MAX_ATTEMPTS: Kodi killed mid-way (or a
    tvOS storage purge) runs it again on the next start, but never forever. Giving up moves the marker to
-   gave_up.json, which only retry_setup (Maintenance -> Finish build setup) runs.
+   gave_up.json, which only retry_setup (Maintenance -> Finish setup) runs.
 4-8. Binary addons for this platform, enable addons, refresh repositories, switch the skin, retry waiting logins.
 9-10. Mark the install record complete, remove a leftover applying.json (setup is not finished while it stays)
    and the marker, show one summary.
@@ -305,8 +306,8 @@ def _binary_addons(ops: KodiOps, pending: Pending, lines: List[str]) -> List[str
 
 
 def _give_up(fs: FS, paths: WizardPaths, km: KeepMap, ops: KodiOps, pending: Pending) -> FirstRunResult:
-    """Step 3 past MAX_ATTEMPTS. The marker moves to gave_up.json, so Finish build setup still has its skin and
-    binary addons; the record keeps the binary addons too."""
+    """Step 3 past MAX_ATTEMPTS. The marker moves to gave_up.json, so Finish setup still has its skin and binary
+    addons; the record keeps the binary addons too."""
     write_pending(fs, _gave_up_paths(paths), pending)
     # A leftover applying.json must go first: raises while it stays, leaving the marker for the next start. That
     # comes before the record is marked incomplete, which would stop the record from telling it is a leftover.
@@ -388,7 +389,8 @@ def run_first_start(
 
 
 def retry_setup(fs: FS, paths: WizardPaths, ops: KodiOps, km: KeepMap) -> FirstRunResult:
-    """Maintenance -> Finish build setup: run the first start steps again, now.
+    """Maintenance -> Finish setup when no preset's setup waits (that one is presetrun's): run the first start steps
+    again, now.
 
     The marker run is, in order: pending.json, then gave_up.json, with their attempts reset (they know the skin and
     every binary addon); otherwise one rebuilt from the install record: mode "retry", the current skin (the record

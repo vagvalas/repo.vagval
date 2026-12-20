@@ -123,9 +123,9 @@ def _backup_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
     return None
 
 
-def _violation_check(kind: str, km: KeepMap) -> Callable[[str], Optional[str]]:
-    """The path rule a package of this kind is planned with: the validator's backup rule, and the addon caches left
-    out, which the validator does not require (so older backups still restore)."""
+def _violation_check(km: KeepMap) -> Callable[[str], Optional[str]]:
+    """The path rule a backup is planned with: the validator's backup rule, and the addon caches left out, which the
+    validator does not require (so older backups still restore)."""
     return partial(_backup_violation, settings_dbs=settings_db_members(km))
 
 
@@ -186,7 +186,7 @@ def _userdata_members(fs: FS, home: str) -> List[str]:
 
 def _plan(fs: FS, home: str, kind: str, km: KeepMap) -> _Plan:
     _check_kind(kind)
-    violation = _violation_check(kind, km)
+    violation = _violation_check(km)
     files = []  # type: List[Tuple[str, str]]
     binary_addons = []  # type: List[str]
     addons = []  # type: List[str]
@@ -237,7 +237,7 @@ def plan_files(fs: FS, home: str, kind: str, km: KeepMap) -> Tuple[List[Tuple[st
 
 
 def estimate_size(fs: FS, home: str, kind: str, km: KeepMap) -> int:
-    """Bytes of the files plan_files lists: what the zip is made from, before compression and scrubbing."""
+    """Bytes of the files plan_files lists: what the zip is made from, before compression."""
     return sum(fs.size(source) for source, _member in plan_files(fs, home, kind, km)[0])
 
 
@@ -253,10 +253,6 @@ class _Staging:
 
     def members(self) -> List[str]:
         return sorted(self._source)
-
-    def matching(self, member: str) -> List[str]:
-        """Members named like this one, ignoring case (find_filled matches that way, as Windows and Android do)."""
-        return [name for name in self._source if name.lower() == member.lower()]
 
     def size(self, member: str) -> int:
         """The member's size as far as it is known before it is read (the zip decides on zip64 from it)."""
@@ -398,7 +394,7 @@ def build_package(
             if parent:
                 os.makedirs(parent, exist_ok=True)
             _write_zip(part, staging, dump_manifest(manifest))
-            problems = validate_package(part, km)[1]
+            problems = validate_package(part)[1]
             if problems:
                 raise PackageError(problems)
             size, digest = os.path.getsize(part), sha256_file(part)

@@ -8,10 +8,9 @@ Kodi imports.
 
 import os
 import zipfile
-from typing import List, Optional
+from typing import List
 
 from .fs import FS
-from .keepmap import KeepMap
 from .manifest import Manifest
 from .rules import is_safe_member
 from .validate import validate_package
@@ -57,21 +56,14 @@ def _unpack(zip_path: str, fs: FS, staging_dir: str) -> None:
                 raise StagingError(["cannot write %s: %s" % (name, exc)]) from exc
 
 
-def _stage(
-    zip_path: str,
-    fs: FS,
-    staging_dir: str,
-    km: KeepMap,
-    kodi_version: str,
-    tmp_dir: Optional[str],
-) -> Manifest:
+def _stage(zip_path: str, fs: FS, staging_dir: str, kodi_version: str) -> Manifest:
     stuck = fs.rmtree(staging_dir)
     if stuck:  # unpacking on top of what is left would install files that are not in this package
         shown = ", ".join(stuck[:_STUCK_SHOWN])
         if len(stuck) > _STUCK_SHOWN:
             shown += " and %d more" % (len(stuck) - _STUCK_SHOWN)
         raise StagingError(["cannot empty the staging folder %s: %s" % (staging_dir, shown)])
-    manifest, problems = validate_package(zip_path, km, tmp_dir=tmp_dir)
+    manifest, problems = validate_package(zip_path)
     if problems or manifest is None:
         raise StagingError(problems or ["the package has no manifest"])
     if not in_range(kodi_version, manifest.kodi_min, manifest.kodi_max):
@@ -81,20 +73,12 @@ def _stage(
     return manifest
 
 
-def stage(
-    zip_path: str,
-    fs: FS,
-    staging_dir: str,
-    km: KeepMap,
-    kodi_version: str,
-    tmp_dir: Optional[str] = None,
-) -> Manifest:
+def stage(zip_path: str, fs: FS, staging_dir: str, kodi_version: str) -> Manifest:
     """Validate the package at zip_path and unpack it into staging_dir; returns its manifest.
 
     staging_dir is emptied first (it is the wizard's own folder, never the Kodi home). The package must pass
-    validate_package and its Kodi range must contain
-    kodi_version; the files are then written through fs, directory entries skipped. tmp_dir is where the
-    validation makes its temporary copies of settings databases (default: the system temp folder).
+    validate_package and its Kodi range must contain kodi_version; the files are then written through fs, directory
+    entries skipped.
 
     Every failure, a full disk included, ends with the staging folder removed and a StagingError whose problems
     say why. If the folder itself cannot be removed, the problems also say so.
@@ -102,7 +86,7 @@ def stage(
     if not staging_dir:
         raise ValueError("staging_dir must be given")
     try:
-        return _stage(zip_path, fs, staging_dir, km, kodi_version, tmp_dir)
+        return _stage(zip_path, fs, staging_dir, kodi_version)
     except Exception as exc:
         left = _discard(fs, staging_dir)
         error = exc

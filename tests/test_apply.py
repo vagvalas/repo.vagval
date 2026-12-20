@@ -11,12 +11,9 @@ from helpers import FailingFS, LockingFS, good_backup_members, make_profile, rea
 
 from vagval.core.apply import ApplyReport, apply_restore
 from vagval.core.fs import LocalFS
-from vagval.core.keepmap import load_keepmap
 from vagval.core.record import WizardPaths
 from vagval.core.staging import stage
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KM = load_keepmap(read(os.path.join(ROOT, "builds", "keepmap.json")))
 NOW = "2026-10-20 10:00:00"
 KODI = "21.3.0"
 GREEK = "userdata/addon_data/plugin.video.seren/λίστα.json"
@@ -63,7 +60,7 @@ def staged_manifest(home, extra=None, **manifest_over):
     members.update(extra or {})
     os.makedirs(paths.downloads, exist_ok=True)
     zip_path = write_zip(os.path.join(paths.downloads, "backup.zip"), members)
-    return stage(zip_path, LocalFS(), paths.staging, KM, KODI)
+    return stage(zip_path, LocalFS(), paths.staging, KODI)
 
 
 def apply(home, fs=None, manifest=None):

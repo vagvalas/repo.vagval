@@ -143,7 +143,7 @@ def _describe(exc: BaseException) -> str:
 
 
 def _tmp_dir(paths: WizardPaths) -> str:
-    """Where packaging and the package check make their temporary copies: the system temp folder is not writable
+    """Where packaging makes its temporary copies (of SQLite files): the system temp folder is not writable
     on every device (Android, tvOS)."""
     return os.path.join(paths.data, "tmp")
 
@@ -176,14 +176,7 @@ def _drop_tmp(env: InstallEnv) -> None:
 
 
 def _stage(env: InstallEnv, zip_path: str) -> Manifest:
-    try:
-        tmp = _make_tmp(env)
-    except OSError as exc:
-        raise StagingError([str(exc)])
-    try:
-        return stage(zip_path, env.fs, env.paths.staging, env.km, env.kodi_version, tmp_dir=tmp)
-    finally:
-        _drop_tmp(env)
+    return stage(zip_path, env.fs, env.paths.staging, env.kodi_version)
 
 
 def _enable(manifest: Manifest) -> List[str]:

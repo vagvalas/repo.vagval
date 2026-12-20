@@ -64,6 +64,12 @@ def test_parse_bash_ws_keeps_only_dns_rows():
     assert parse_bash_ws(BASH) == [Resolver("162.158.1.1", "Cloudflare, Inc.", "Germany")]
 
 
+def test_parse_bash_ws_reads_a_json_null_as_nothing_never_none():  # F3
+    rows = b'[{"ip": null, "asn": null, "country_name": null, "type": "dns"}]'
+    assert parse_bash_ws(rows) == [Resolver("", "", "")]
+    assert classify(parse_bash_ws(rows)).providers == ("?",)  # an owner bash.ws did not name, as for ""
+
+
 @pytest.mark.parametrize("data", [b"<html>", b'{"a": 1}'])
 def test_parse_bash_ws_refuses_what_is_not_a_list(data):
     with pytest.raises(DnsProbeError):

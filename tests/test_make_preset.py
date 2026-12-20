@@ -1,0 +1,314 @@
+import json
+import os
+import shutil
+
+import pytest
+from helpers import preset_dict
+
+import hub_fakes  # noqa: F401  (puts tools/ on sys.path)
+from hub_fakes import FakeNet
+from presets_fixtures import (CATEGORIES, GUISETTINGS, NET, TIERS, build_profile, build_repo_root, settings_xml,
+                              write_addon, write_json, write_text)
+
+import make_preset
+from make_preset import (bump_version, merge_into, read_addon_settings, read_skin_settings, split_guisettings,
+                         top_level_addons)
+from vagval.core.fs import LocalFS
+from vagval.core.presets import SkinPart, parse_presets, preset_from_dict
+from vagval.core.reset import installed_addons
+
+
+@pytest.fixture
+def repo_root(tmp_path):
+    return build_repo_root(str(tmp_path))
+
+
+@pytest.fixture
+def profile(tmp_path):
+    return build_profile(str(tmp_path))
+
+
+def make_args(profile, repo_root, *extra):
+    return ["--profile", profile, "--preset", "confluence-gr", "--name", "Confluence GR", "--kodi", "21",
+            "--layouts", "plugin.video.umbrella", "--repo-root", repo_root] + list(extra)
+
+
+def preset_json(out):
+    return json.loads(out.split("--- preset ---\n", 1)[1].split("--- end ---", 1)[0])
+
+
+def printed(capsys):
+    return preset_json(capsys.readouterr().out)
+
+
+def presets_path(repo_root):
+    return os.path.join(repo_root, "presets", "presets.json")
+
+
+def categories(repo_root, **addons):
+    doc = json.loads(json.dumps(CATEGORIES))
+    doc["addons"].update(addons)
+    for addon_id, category in list(doc["addons"].items()):
+        if category is None:
+            del doc["addons"][addon_id]
+    write_json(os.path.join(repo_root, "presets", "categories.json"), doc)
+
+
+def test_dry_run_prints_the_preset_and_writes_nothing(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    p = preset_from_dict(printed(capsys))
+    assert [a.id for a in p.addons] == ["plugin.video.alivegr", "plugin.video.seren", "plugin.video.umbrella",
+                                        "service.subtitles.greeksubs"]
+    assert [a.category for a in p.addons] == ["live", "movies", "movies", "subtitles"]
+    assert p.skin == SkinPart("skin.confluence", {"autoscroll": True, "homepath": "x"}) and p.language == {}
+    assert p.subtitles == {"subtitles.languages": "English,Greek", "subtitles.fontsize": "44"}
+    assert p.kodi_settings == {"general.addonupdates": "2"} and (p.kodi_min, p.kodi_max) == ("21.0.0", "21.89.99")
+    assert p.addon_layouts == {"plugin.video.umbrella": {"sources.timeout": "30"}}
+    assert (p.id, p.name, p.version) == ("confluence-gr", "Confluence GR", "1.0.0")
+    assert not os.path.exists(presets_path(repo_root))
+
+
+def test_dry_run_counts_what_it_left_out(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "1 login setting" in out and "3 device or remote-access settings" in out
+
+
+def test_top_level_addons_only(profile):
+    info = installed_addons(LocalFS(), profile)
+    assert top_level_addons(info, frozenset({"inputstream.adaptive"})) == [
+        "plugin.video.alivegr", "plugin.video.seren", "plugin.video.thecrew", "plugin.video.umbrella",
+        "service.subtitles.greeksubs"]
+
+
+def test_top_level_addons_leave_out_binary_unreadable_and_builtin_ones(profile):
+    write_addon(profile, "inputstream.ffmpegdirect", files=["inputstream.ffmpegdirect.so"])
+    write_text(os.path.join(profile, "addons", "plugin.video.broken", "addon.xml"), b"<addon")
+    write_addon(profile, "script.module.certifi")
+    write_addon(profile, "metadata.local")
+    ids = top_level_addons(installed_addons(LocalFS(), profile), frozenset({"metadata.local"}))
+    assert ids == ["plugin.video.alivegr", "plugin.video.seren", "plugin.video.thecrew", "plugin.video.umbrella",
+                   "service.subtitles.greeksubs"]
+
+
+def test_unknown_addons_are_reported_and_left_out(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "Not served by the Hub, our tiers or Kodi's repo for Kodi 21: plugin.video.thecrew" in out
+    assert "plugin.video.thecrew" not in json.dumps(preset_json(out))
+
+
+def test_case_only_near_miss_is_named(profile, repo_root, capsys):
+    shutil.rmtree(os.path.join(profile, "addons", "plugin.video.alivegr"))
+    write_addon(profile, "plugin.video.AliveGR", requires=["script.module.tulip"])
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "plugin.video.AliveGR: did you mean plugin.video.alivegr?" in out
+    assert "plugin.video.AliveGR" in out.split("Not served", 1)[1].splitlines()[0]
+    assert [a["id"] for a in preset_json(out)["addons"]] == [
+        "plugin.video.seren", "plugin.video.umbrella", "service.subtitles.greeksubs"]
+
+
+def test_uncategorised_addons_stop_the_write(profile, repo_root, capsys):
+    categories(repo_root, **{"plugin.video.seren": None})
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 3
+    out = capsys.readouterr().out
+    assert "No category for: plugin.video.seren" in out and "--- preset ---" not in out
+    assert not os.path.exists(presets_path(repo_root))
+
+
+def test_suspect_login_settings_are_refused_without_their_values(tmp_path, repo_root, capsys):
+    profile = build_profile(str(tmp_path), umbrella_extra='    <setting id="realdebridtoken">zz-secret</setting>')
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 2
+    out = capsys.readouterr().out
+    assert "Settings that look like logins: plugin.video.umbrella:realdebridtoken" in out
+    assert "zz-secret" not in out and "--- preset ---" not in out
+
+
+def test_suspect_login_in_the_skin_settings_is_refused(profile, repo_root, capsys):
+    write_text(os.path.join(profile, "userdata", "addon_data", "skin.confluence", "settings.xml"),
+               settings_xml([("autoscroll", "true", False), ("weather.apikey", "k-123", False)]))
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 2
+    out = capsys.readouterr().out
+    assert "skin.confluence:weather.apikey" in out and "k-123" not in out
+    assert not os.path.exists(presets_path(repo_root))
+
+
+def test_a_blank_token_like_setting_is_dropped_not_refused(tmp_path, repo_root, capsys):
+    profile = build_profile(str(tmp_path), umbrella_extra='    <setting id="realdebrid.token"></setting>')
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "realdebrid.token" not in json.dumps(preset_json(out))
+    assert "2 login settings" in out
+
+
+def test_keepmap_logins_are_dropped(profile, repo_root, capsys):
+    make_preset.main(make_args(profile, repo_root), net=NET)
+    assert "trakt.token" not in json.dumps(printed(capsys))
+
+
+def test_device_and_remote_settings_never_appear(profile, repo_root, capsys):
+    make_preset.main(make_args(profile, repo_root), net=NET)
+    out = json.dumps(printed(capsys))
+    assert "audiooutput" not in out and "services.webserver" not in out and "custompath" not in out
+
+
+def test_write_merges_and_bumps_the_version(profile, repo_root, capsys):
+    other = preset_dict(id="other", name="Other")
+    old = preset_dict(version="1.0.3", addons=[])
+    write_json(presets_path(repo_root), {"schema": 1, "presets": [other, old]})
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "Wrote confluence-gr v1.0.4 to %s" % presets_path(repo_root) in out
+    assert preset_json(out)["version"] == "1.0.4"
+    with open(presets_path(repo_root), "rb") as fh:
+        presets, problems = parse_presets(fh.read())
+    assert problems == [] and [p.id for p in presets] == ["other", "confluence-gr"]
+    assert presets[0] == preset_from_dict(other) and presets[1].version == "1.0.4"
+    assert [a.id for a in presets[1].addons][0] == "plugin.video.alivegr"
+
+    with open(presets_path(repo_root), "rb") as fh:
+        before = fh.read()
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "No changes; confluence-gr stays v1.0.4" in out and preset_json(out)["version"] == "1.0.4"
+    with open(presets_path(repo_root), "rb") as fh:
+        assert fh.read() == before
+
+
+def test_write_new_preset_starts_at_1_0_0(profile, repo_root, capsys):
+    write_json(presets_path(repo_root), {"schema": 1, "presets": [preset_dict(id="other", version="4.2")]})
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    assert "Wrote confluence-gr v1.0.0 to " in capsys.readouterr().out
+    with open(presets_path(repo_root), "rb") as fh:
+        presets, problems = parse_presets(fh.read())
+    assert problems == [] and [(p.id, p.version) for p in presets] == [("other", "4.2"), ("confluence-gr", "1.0.0")]
+
+
+def test_write_without_a_presets_file_creates_it(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    with open(presets_path(repo_root), "rb") as fh:
+        presets, problems = parse_presets(fh.read())
+    assert problems == [] and [(p.id, p.version) for p in presets] == [("confluence-gr", "1.0.0")]
+
+
+def test_an_invalid_presets_file_is_never_overwritten(profile, repo_root, capsys):
+    bad = preset_dict(id="other", version="1.x")
+    write_json(presets_path(repo_root), {"schema": 1, "presets": [bad]})
+    with open(presets_path(repo_root), "rb") as fh:
+        before = fh.read()
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 3
+    with open(presets_path(repo_root), "rb") as fh:
+        assert fh.read() == before
+
+
+def test_language_part_from_non_default_locale(tmp_path, repo_root, capsys):
+    gui = [s for s in GUISETTINGS if not s[0].startswith("locale.")]
+    gui += [("locale.language", "resource.language.el_gr", False), ("locale.country", "Greece", False),
+            ("locale.subtitlelanguage", "Greek", False), ("locale.timezone", "Europe/Athens", True)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    p = preset_from_dict(printed(capsys))
+    assert p.language == {"locale.language": "resource.language.el_gr", "locale.country": "Greece"}
+    assert p.subtitles["locale.subtitlelanguage"] == "Greek"
+
+
+def test_another_non_default_locale_brings_the_current_language(tmp_path, repo_root, capsys):
+    gui = [s for s in GUISETTINGS if s[0] != "locale.country"] + [("locale.country", "Greece", False)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    assert printed(capsys)["language"] == {"locale.language": "resource.language.en_gb", "locale.country": "Greece"}
+
+
+def test_layouts_of_an_addon_that_is_not_installed_is_a_problem(profile, repo_root, capsys):
+    argv = make_args(profile, repo_root)
+    argv[argv.index("plugin.video.umbrella")] = "plugin.video.umbrella,plugin.video.nothere"
+    assert make_preset.main(argv, net=NET) == 3
+    assert "plugin.video.nothere" in capsys.readouterr().out
+
+
+def test_offline_keeps_unverified_ids_and_says_so(profile, repo_root, capsys):
+    categories(repo_root, **{"plugin.video.thecrew": "movies"})
+    net = FakeNet({})
+    assert make_preset.main(make_args(profile, repo_root, "--offline"), net=net) == 0
+    out = capsys.readouterr().out
+    assert net.fetched == []
+    ids = [a["id"] for a in preset_json(out)["addons"]]
+    assert "service.subtitles.greeksubs" in ids and "plugin.video.thecrew" in ids
+    unverified = [line for line in out.splitlines() if "unverified" in line]
+    assert len(unverified) == 1 and "plugin.video.thecrew, service.subtitles.greeksubs" in unverified[0]
+
+
+def test_an_unreadable_official_index_is_a_problem(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root), net=FakeNet({})) == 3
+    assert "mirrors.example/omega" in capsys.readouterr().out
+
+
+def test_a_kodi_major_without_exactly_one_tier_is_a_problem(tmp_path, profile, capsys):
+    repo_root = build_repo_root(str(tmp_path), tiers=[t for t in TIERS if t[0] != "piers"])
+    argv = make_args(profile, repo_root)
+    argv[argv.index("21")] = "22"
+    assert make_preset.main(argv, net=NET) == 3
+    assert "Kodi 22" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", [
+    ["--kodi", "19"], ["--preset", "Bad Id"], ["--name", "  "], ["--bogus"],
+])
+def test_bad_options_are_problems(profile, repo_root, capsys, change):
+    argv = make_args(profile, repo_root)
+    if change[0] in argv:
+        argv[argv.index(change[0]) + 1] = change[1]
+    else:
+        argv += change
+    assert make_preset.main(argv, net=NET) == 3
+    assert capsys.readouterr().out.strip()
+
+
+def test_a_folder_that_is_not_a_kodi_home_is_a_problem(tmp_path, repo_root, capsys):
+    assert make_preset.main(make_args(str(tmp_path), repo_root), net=NET) == 3
+    assert "guisettings.xml" in capsys.readouterr().out
+
+
+def test_bump_version():
+    assert bump_version("1.0.3") == "1.0.4" and bump_version("2") == "3" and bump_version("1.9.9.9") == "1.9.9.10"
+
+
+def test_read_skin_settings_types():
+    data = (b'<settings version="2"><setting id="a" type="bool">true</setting>'
+            b'<setting id="b" type="bool">false</setting><setting id="c" type="string">x</setting>'
+            b'<setting id="d" type="string" /></settings>')
+    assert read_skin_settings(data) == {"a": True, "b": False, "c": "x", "d": ""}
+
+
+def test_read_addon_settings_v2_and_v1():
+    v2 = b'<settings version="2"><setting id="a">1</setting><setting id="b" default="true">2</setting></settings>'
+    v1 = b'<settings><setting id="a" value="1" /><setting id="b" value="" /></settings>'
+    assert read_addon_settings(v2) == {"a": "1"}
+    assert read_addon_settings(v1) == {"a": "1", "b": ""}
+
+
+def test_split_guisettings():
+    data = settings_xml(GUISETTINGS).encode("utf-8")
+    skin, language, subtitles, kodi = split_guisettings(data)
+    assert (skin, language) == ("skin.confluence", {})
+    assert subtitles == {"subtitles.languages": "English,Greek", "subtitles.fontsize": "44"}
+    assert kodi == {"general.addonupdates": "2"}
+    assert split_guisettings(b'<settings version="2"></settings>') == ("skin.estuary", {}, {}, {})
+
+
+def test_merge_into_replaces_in_place_and_bumps_only_on_a_real_change():
+    mine = preset_from_dict(preset_dict(version="7.7"))
+    doc, version, changed = merge_into(None, mine)
+    assert (version, changed) == ("1.0.0", True)
+    doc, version, changed = merge_into(doc, preset_from_dict(preset_dict(id="a", name="A")))
+    assert (version, changed) == ("1.0.0", True)
+    presets, _ = parse_presets(doc)
+    assert [p.id for p in presets] == ["confluence-gr", "a"]
+    same, version, changed = merge_into(doc, mine)
+    assert (same, version, changed) == (doc, "1.0.0", False)
+    newer = preset_from_dict(preset_dict(name="Renamed"))
+    doc2, version, changed = merge_into(doc, newer)
+    presets, _ = parse_presets(doc2)
+    assert (version, changed) == ("1.0.1", True)
+    assert [(p.id, p.name, p.version) for p in presets] == [("confluence-gr", "Renamed", "1.0.1"), ("a", "A", "1.0.0")]

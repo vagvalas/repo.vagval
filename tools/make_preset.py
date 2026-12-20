@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""The preset maker: turns the owner's own Kodi profile into a preset entry of presets/presets.json.
+
+    python tools/make_preset.py --profile "<Kodi home>" --preset vagval-confluence --name "VagVal Confluence" \\
+        --kodi 21 [--description "..."] [--layouts plugin.video.umbrella,...] [--write] [--offline] [--repo-root .]
+
+It reads the profile (never changes it) and prints the preset for review:
+- the top-level addons (the ones no other installed addon requires) that the Hub, our own tiers or Kodi's official
+  repo serve for that Kodi version, each with its category from presets/categories.json. Addons served nowhere are
+  reported and left out; with --offline Kodi's repo is not read and addons found nowhere else are kept, unverified
+  until CI checks Kodi's repo;
+- the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
+  settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists.
+
+With --write it merges the preset into presets/presets.json: the same id is replaced in place and its version
+bumped when anything changed; a new id starts at 1.0.0. It never commits or pushes.
+
+Exit codes: 0 ok; 2 a skin or layout setting that looks like a login (named, never its value); 3 anything else that
+went wrong (a bad option, an unreadable profile, keepmap, categories or presets file, addons without a category,
+a --layouts addon that is not installed).
+
+This is a thin command line over vagval.core, which holds the rules. Python 3.8 or newer.
+"""
+
+import argparse
+import dataclasses
+import json
+import os
+import sys
+import xml.etree.ElementTree as ET
+from typing import Any, Dict, FrozenSet, List, NoReturn, Optional, Tuple, Union
+
+_TOOLS = os.path.dirname(os.path.abspath(__file__))
+_LIB = os.path.join(os.path.dirname(_TOOLS), "matrix", "plugin.program.vagval", "resources", "lib")
+for _path in (_TOOLS, _LIB):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from hublib.config import ConfigError, load_config  # noqa: E402
+from hublib.feeds import FeedError, Net  # noqa: E402
+from presetlib.indexes import available_ids, near_miss, tiers_for_range  # noqa: E402
+from vagval.core.fs import LocalFS  # noqa: E402
+from vagval.core.keepmap import KeepMap, KeepmapError, credential_problems, load_keepmap, without_logins  # noqa: E402
+from vagval.core.overlay import extract_overlay  # noqa: E402
+from vagval.core.presets import (  # noqa: E402
+    Preset,
+    PresetAddon,
+    PresetError,
+    SkinPart,
+    dump_presets,
+    parse_presets,
+    preset_from_dict,
+    preset_to_dict,
+)
+from vagval.core.reset import AddonInfo, installed_addons  # noqa: E402
+from vagval.core.rules import PROTECTED_ADDONS, is_excluded_setting  # noqa: E402
+from vagval.core.versions import kodi_range_for_major  # noqa: E402
+
+EXIT_OK = 0
+EXIT_CREDENTIALS = 2
+EXIT_PROBLEM = 3
+
+KODI_MAJORS = (20, 21, 22)
+FIRST_VERSION = "1.0.0"
+DEFAULT_SKIN = "skin.estuary"
+DEFAULT_LANGUAGE = "resource.language.en_gb"
+
+# Never a preset addon: the wizard and what it brings (repository.vagval, script.module.certifi); and the kinds of
+# addon a preset carries as its own parts (skin, language) or that Kodi pulls in itself (repositories).
+_NEVER = frozenset(a.lower() for a in PROTECTED_ADDONS)
+_NOT_ADDON_PARTS = ("skin.", "resource.language.", "repository.")
+_SKIN_KEY = "lookandfeel.skin"
+_LANGUAGE_KEY = "locale.language"
+_SUBTITLE_LANGUAGE = "locale.subtitlelanguage"
+
+SettingValue = Union[str, bool]
+
+
+class _UsageError(Exception):
+    pass
+
+
+class _Problem(Exception):
+    """Something that stops the maker with EXIT_PROBLEM; the message is printed as it is."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # argparse would exit with 2, which here means "logins found"; a usage error is a plain problem.
+        raise _UsageError(message)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="make_preset.py", description="Turn a Kodi profile into a preset of presets/presets.json.")
+    p.add_argument("--profile", required=True, help="the owner's Kodi profile folder (Kodi's home)")
+    p.add_argument("--preset", required=True, metavar="ID", help="preset id, e.g. vagval-confluence")
+    p.add_argument("--name", required=True, help="display name")
+    p.add_argument("--kodi", required=True, type=int, choices=KODI_MAJORS, help="Kodi major release it is for")
+    p.add_argument("--description", default="")
+    p.add_argument("--layouts", default="", metavar="IDS",
+                   help="comma-separated addon ids whose settings the preset carries")
+    p.add_argument("--write", action="store_true", help="merge the preset into the presets file")
+    p.add_argument("--offline", action="store_true", help="do not read Kodi's official index")
+    p.add_argument("--repo-root", default=".", help="the repo.vagval checkout (default: %(default)s)")
+    p.add_argument("--presets", help="presets file (default: <repo root>/presets/presets.json)")
+    p.add_argument("--categories", help="categories file (default: <repo root>/presets/categories.json)")
+    p.add_argument("--keepmap", help="keepmap file (default: <repo root>/builds/keepmap.json)")
+    p.add_argument("--sources", help="Hub sources file (default: <repo root>/hub/sources.json)")
+    return p
+
+
+# ---- reading the profile ---------------------------------------------------------------------------
+
+
+def top_level_addons(installed: Dict[str, AddonInfo], builtin: FrozenSet[str]) -> List[str]:
+    """The installed addons no installed addon requires, as addon.xml spells their ids, sorted; without skins,
+    language resources, repositories, the wizard and its own addons, binary and unreadable addons, and the ids Kodi
+    bundles (builtin)."""
+    required = {req.lower() for info in installed.values() for req in info.requires}
+    bundled = {b.lower() for b in builtin}
+    return sorted(
+        info.addon_id for key, info in installed.items()
+        if key not in required and key not in _NEVER and key not in bundled and not key.startswith(_NOT_ADDON_PARTS)
+        and info.readable and not info.binary
+    )  # fmt: skip
+
+
+def _settings(data: bytes) -> List[ET.Element]:
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError("not valid XML: %s" % exc)
+    if root.tag != "settings":
+        raise ValueError("root element is <%s>, not <settings>" % root.tag)
+    return [s for s in root.findall("setting") if s.get("id")]
+
+
+def read_skin_settings(data: bytes) -> Dict[str, SettingValue]:
+    """A skin's settings.xml as preset values: type="bool" settings as true/false, every other one as its text."""
+    values = {}  # type: Dict[str, SettingValue]
+    for setting in _settings(data):
+        text = setting.text or ""
+        values[setting.get("id", "")] = text.strip().lower() == "true" if setting.get("type") == "bool" else text
+    return values
+
+
+def read_addon_settings(data: bytes) -> Dict[str, str]:
+    """An addon's settings.xml: in the v2 format (Kodi 18+) the settings not marked default="true", in the old
+    value= format every setting."""
+    values = {}  # type: Dict[str, str]
+    for setting in _settings(data):
+        if "value" in setting.attrib:
+            values[setting.get("id", "")] = setting.get("value", "")
+        elif setting.get("default") != "true":
+            values[setting.get("id", "")] = setting.text or ""
+    return values
+
+
+def _changed_guisettings(data: bytes) -> Dict[str, str]:
+    """Every non-default setting of guisettings.xml, device and remote-access ones included."""
+    return {s.get("id", ""): s.text or "" for s in _settings(data) if s.get("default") != "true"}
+
+
+def split_guisettings(data: bytes) -> Tuple[str, Dict[str, str], Dict[str, str], Dict[str, str]]:
+    """(skin id, language, subtitles, kodi_settings) from guisettings.xml; device and remote-access settings
+    (rules.is_excluded_setting) are left out of all of them. Raises ValueError for unusable XML.
+
+    language: the non-default locale.* settings except locale.subtitlelanguage, with the current locale.language
+    whenever any of them is there; subtitles: the non-default subtitles.* and locale.subtitlelanguage; kodi_settings:
+    the overlay (extract_overlay) without those and lookandfeel.skin.
+    """
+    settings = _settings(data)
+    current = {s.get("id", ""): s.text or "" for s in settings}
+    changed = {k: v for k, v in _changed_guisettings(data).items() if not is_excluded_setting(k)}
+    skin = current.get(_SKIN_KEY, "").strip() or DEFAULT_SKIN
+
+    locale = {k: v for k, v in changed.items() if k.startswith("locale.") and k != _SUBTITLE_LANGUAGE}
+    language = {}  # type: Dict[str, str]
+    if locale:
+        language[_LANGUAGE_KEY] = current.get(_LANGUAGE_KEY, "").strip() or DEFAULT_LANGUAGE
+        language.update((k, v) for k, v in locale.items() if k != _LANGUAGE_KEY)
+    subtitles = {k: v for k, v in changed.items() if k.startswith("subtitles.") or k == _SUBTITLE_LANGUAGE}
+    kodi_settings = {
+        k: v for k, v in extract_overlay(data).items()
+        if not k.startswith(("locale.", "subtitles.")) and k != _SKIN_KEY
+    }  # fmt: skip
+    return skin, language, subtitles, kodi_settings
+
+
+# ---- the presets file ------------------------------------------------------------------------------
+
+
+def bump_version(version: str) -> str:
+    """The version with its last number one higher: "1.0.3" -> "1.0.4"."""
+    parts = version.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
+def merge_into(doc: Optional[bytes], preset: Preset) -> Tuple[bytes, str, bool]:
+    """(new document, version written, changed): the presets file doc (None when there is none yet) with preset in
+    it. A preset with the same id is replaced in place; its version goes up only when anything other than the
+    version differs (otherwise doc comes back unchanged). A new id is added at the end with version 1.0.0. preset's
+    own version is ignored. Raises PresetError when doc is not a presets file or holds an invalid preset, so a file
+    that needs fixing by hand is never overwritten."""
+    presets = []  # type: List[Preset]
+    if doc is not None:
+        presets, problems = parse_presets(doc)
+        if problems:
+            raise PresetError("it has invalid content, refusing to overwrite it: " + "; ".join(problems))
+    for index, old in enumerate(presets):
+        if old.id != preset.id:
+            continue
+        if dataclasses.replace(preset, version=old.version) == old:
+            return doc or b"", old.version, False
+        presets[index] = dataclasses.replace(preset, version=bump_version(old.version))
+        return dump_presets(presets), presets[index].version, True
+    presets.append(dataclasses.replace(preset, version=FIRST_VERSION))
+    return dump_presets(presets), FIRST_VERSION, True
+
+
+def _write_atomically(path: str, data: bytes) -> None:
+    """Replace the file in one step, so an interrupted run never leaves half a file."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    part = path + ".part"
+    try:
+        with open(part, "wb") as fh:
+            fh.write(data)
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+# ---- helpers ---------------------------------------------------------------------------------------
+
+
+def _read(path: str, what: str) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError as exc:
+        raise _Problem("cannot read %s %s: %s" % (what, path, exc))
+
+
+def _read_categories(path: str) -> Tuple[List[str], Dict[str, str]]:
+    """(category ids in order, addon id -> category) from categories.json."""
+    try:
+        doc = json.loads(_read(path, "the categories file").decode("utf-8"))
+    except ValueError as exc:
+        raise _Problem("cannot use the categories file %s: %s" % (path, exc))
+    order = doc.get("categories") if isinstance(doc, dict) else None
+    addons = doc.get("addons") if isinstance(doc, dict) else None
+    if (not isinstance(doc, dict) or isinstance(doc.get("schema"), bool) or doc.get("schema") != 1
+            or not isinstance(order, list) or not all(isinstance(c, str) for c in order)
+            or not isinstance(addons, dict) or not all(isinstance(c, str) and c in order for c in addons.values())):
+        raise _Problem("cannot use the categories file %s: it needs schema 1, a categories list and an addons map "
+                       "whose categories are in that list" % path)
+    return order, dict(addons)
+
+
+def _layout_ids(text: str) -> List[str]:
+    return list(dict.fromkeys(i.strip() for i in text.split(",") if i.strip()))
+
+
+def _count(n: int, what: str) -> str:
+    return "%d %s%s" % (n, what, "" if n == 1 else "s")
+
+
+def _without_logins(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
+                    found: List[str]) -> Tuple[Dict[str, SettingValue], int]:
+    """(values a preset may carry, how many were left out as logins). The ids the keepmap lists for the addon are
+    left out; anything else that holds a login is added to found ("addon:setting", never a value)."""
+    entry = km.get(addon_id)
+    listed = set(entry.settings) if entry is not None else set()
+    rest = {k: v for k, v in values.items() if k not in listed}
+    found.extend(credential_problems(addon_id, rest, km))
+    kept = without_logins(addon_id, rest, km)
+    return kept, len(values) - len(kept)
+
+
+def _fail(*lines: str) -> int:
+    for line in lines:
+        print(line)
+    return EXIT_PROBLEM
+
+
+# ---- main ------------------------------------------------------------------------------------------
+
+
+def main(argv: Optional[List[str]] = None, net: Optional[Any] = None) -> int:
+    parser = _parser()
+    try:
+        args = parser.parse_args(argv)
+    except _UsageError as exc:
+        return _fail(parser.format_usage().rstrip(), "make_preset.py: error: %s" % exc)
+    try:
+        return _make(args, net)
+    except _Problem as exc:
+        return _fail(str(exc))
+
+
+def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
+    root = args.repo_root
+    presets_path = args.presets or os.path.join(root, "presets", "presets.json")
+    categories_path = args.categories or os.path.join(root, "presets", "categories.json")
+    keepmap_path = args.keepmap or os.path.join(root, "builds", "keepmap.json")
+    sources_path = args.sources or os.path.join(root, "hub", "sources.json")
+    kodi_min, kodi_max = kodi_range_for_major(args.kodi)
+    try:  # the options a preset needs, checked by the catalog's own rules before anything is read
+        preset_from_dict({"id": args.preset, "name": args.name, "description": args.description,
+                          "version": FIRST_VERSION, "kodi": {"min": kodi_min, "max": kodi_max}})
+    except PresetError as exc:
+        raise _Problem("the options do not make a valid preset: %s" % exc)
+
+    try:
+        config = load_config(sources_path)
+    except (OSError, ValueError, ConfigError) as exc:
+        raise _Problem("cannot use the Hub sources file %s: %s" % (sources_path, exc))
+    try:
+        km = load_keepmap(_read(keepmap_path, "the keepmap"))
+    except KeepmapError as exc:
+        raise _Problem("cannot use the keepmap %s: %s" % (keepmap_path, exc))
+    order, category_of = _read_categories(categories_path)
+    tiers = tiers_for_range(config, kodi_min, kodi_max)
+    if len(tiers) != 1:
+        raise _Problem("Kodi %d (%s to %s) needs exactly one tier in %s, found %d: %s"
+                       % (args.kodi, kodi_min, kodi_max, sources_path, len(tiers),
+                          ", ".join(t.name for t in tiers) or "none"))
+    tier = tiers[0]
+
+    # The profile.
+    if not os.path.isdir(args.profile):
+        raise _Problem("--profile %s is not a folder" % args.profile)
+    userdata = os.path.join(args.profile, "userdata")
+    gui_path = os.path.join(userdata, "guisettings.xml")
+    try:
+        gui = _read(gui_path, "Kodi's settings")
+        skin_id, language, subtitles, kodi_settings = split_guisettings(gui)
+        device_count = sum(1 for k in _changed_guisettings(gui) if is_excluded_setting(k))
+    except ValueError as exc:
+        raise _Problem("cannot use %s: %s" % (gui_path, exc))
+    installed = installed_addons(LocalFS(), args.profile)
+    layout_ids = []  # type: List[str]
+    for wanted in _layout_ids(args.layouts):
+        info = installed.get(wanted.lower())
+        if info is None:
+            raise _Problem("--layouts %s is not installed in %s" % (wanted, args.profile))
+        layout_ids.append(info.addon_id)
+
+    # The addons the tier serves.
+    if net is None and not args.offline:
+        net = Net()
+    try:
+        available = available_ids(root, config, tier, net, offline=args.offline)
+    except (OSError, FeedError) as exc:
+        raise _Problem("cannot read the addon indexes for Kodi tier %s: %s" % (tier.name, exc))
+    top = top_level_addons(installed, config.builtin)
+    unknown = [i for i in top if i not in available.sources]
+    if unknown and args.offline:
+        print("Kept, unverified until CI checks Kodi's repo for Kodi %d: %s" % (args.kodi, ", ".join(unknown)))
+    elif unknown:
+        print("Not served by the Hub, our tiers or Kodi's repo for Kodi %d: %s" % (args.kodi, ", ".join(unknown)))
+    for addon_id in unknown:
+        hint = near_miss(available, addon_id)
+        if hint:
+            print("%s: did you mean %s?" % (addon_id, hint))
+    kept = top if args.offline else [i for i in top if i in available.sources]
+
+    uncategorised = [i for i in kept if i not in category_of]
+    if uncategorised:
+        return _fail("No category for: %s \u2014 add them to %s" % (", ".join(uncategorised), categories_path))
+    kept.sort(key=lambda i: (order.index(category_of[i]), i))
+
+    # Skin and layout settings, without logins.
+    suspects = []  # type: List[str]
+    skin_path = os.path.join(userdata, "addon_data", skin_id, "settings.xml")
+    try:
+        skin_values = read_skin_settings(_read(skin_path, "the skin settings")) if os.path.exists(skin_path) else {}
+    except ValueError as exc:
+        raise _Problem("cannot use %s: %s" % (skin_path, exc))
+    skin_settings, login_count = _without_logins(skin_id, skin_values, km, suspects)
+    layouts = {}  # type: Dict[str, Dict[str, str]]
+    for addon_id in layout_ids:
+        path = os.path.join(userdata, "addon_data", addon_id, "settings.xml")
+        try:
+            values = read_addon_settings(_read(path, "the settings of %s" % addon_id))
+        except ValueError as exc:
+            raise _Problem("cannot use %s: %s" % (path, exc))
+        layout, dropped = _without_logins(addon_id, dict(values), km, suspects)
+        layouts[addon_id] = dict(layout)  # type: ignore  # read_addon_settings gives text values only
+        login_count += dropped
+    if suspects:
+        print("Settings that look like logins: %s" % ", ".join(suspects))
+        print("A public preset must not carry logins: clear them in the profile, or add them to the keepmap "
+              "(%s), then run again." % keepmap_path)
+        return EXIT_CREDENTIALS
+
+    preset = Preset(
+        id=args.preset, name=args.name, description=args.description, version=FIRST_VERSION,
+        kodi_min=kodi_min, kodi_max=kodi_max,
+        addons=tuple(PresetAddon(i, category_of[i]) for i in kept),
+        skin=SkinPart(skin_id, skin_settings), language=language, subtitles=subtitles,
+        kodi_settings=kodi_settings, addon_layouts=layouts,
+    )
+    try:
+        preset = preset_from_dict(preset_to_dict(preset))  # the catalog's own rules, as the wizard will read it
+    except PresetError as exc:
+        raise _Problem("the profile does not make a valid preset: %s" % exc)
+    existing = _read(presets_path, "the presets file") if os.path.exists(presets_path) else None
+    try:  # also on a dry run, so the preset printed carries the version --write would give it
+        document, version, changed = merge_into(existing, preset)
+    except PresetError as exc:
+        raise _Problem("cannot use the presets file %s: %s" % (presets_path, exc))
+    preset = dataclasses.replace(preset, version=version)
+
+    print("--- preset ---")
+    print(json.dumps(preset_to_dict(preset), indent=2, ensure_ascii=False))
+    print("--- end ---")
+    print("Left out: %s, %s" % (_count(login_count, "login setting"),
+                                _count(device_count, "device or remote-access setting")))
+    if args.write:
+        if changed:
+            _write_atomically(presets_path, document)
+            print("Wrote %s v%s to %s" % (preset.id, version, presets_path))
+        else:
+            print("No changes; %s stays v%s" % (preset.id, version))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -157,6 +157,17 @@ def test_addon_xml_entry_points_and_version():
     assert root.get("version") == VERSION
 
 
+def test_addon_xml_is_2_0_0_for_presets():
+    root = ET.parse(ADDON_XML).getroot()
+    assert (root.get("id"), root.get("version")) == ("plugin.program.vagval", "2.0.0") and VERSION == "2.0.0"
+    assert {(i.get("addon"), i.get("version")) for i in root.iter("import")} == {
+        ("xbmc.python", "3.0.1"), ("script.module.certifi", "2023.5.7")}
+    meta = root.find("extension[@point='xbmc.addon.metadata']")
+    assert meta.find("summary[@lang='en_GB']").text == "Install VAGVAL presets on Kodi 20, 21 and 22"
+    assert meta.find("summary[@lang='el_GR']").text.startswith("Εγκατάσταση προρυθμίσεων VAGVAL")
+    assert "presets instead of builds" in meta.find("news").text
+
+
 # ---- routing ---------------------------------------------------------------------------------------
 
 

@@ -7,12 +7,14 @@
   <extension point="xbmc.python.pluginsource" library="default.py"><provides>executable</provides></extension>
   <extension point="xbmc.service" library="service.py"/>
   <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">Install VAGVAL builds on Kodi 20 and 21</summary>
-    <description lang="en_GB">Lists the builds for your Kodi version and installs them safely on Windows, macOS, Apple TV, Linux and Android. Keeps your logins, makes a backup first, and sets up each device's own binary add-ons.</description>
+    <summary lang="en_GB">Install VAGVAL presets on Kodi 20, 21 and 22</summary>
+    <summary lang="el_GR">Εγκατάσταση προρυθμίσεων VAGVAL σε Kodi 20, 21 και 22</summary>
+    <description lang="en_GB">Pick a preset and untick what you don't want: video addons by category, the skin and language, Greek subtitles and their look, Kodi settings and the owner's addon settings. Kodi installs everything from its repositories, so it works on any device. A backup is made before any reset, and your logins are kept. Includes a DNS check with help for your device.</description>
+    <description lang="el_GR">Διάλεξε μια προρύθμιση και ξετσέκαρε ό,τι δεν θέλεις: πρόσθετα βίντεο ανά κατηγορία, κέλυφος και γλώσσα, ελληνικούς υπότιτλους και την εμφάνισή τους, ρυθμίσεις Kodi και τις ρυθμίσεις πρόσθετων του δημιουργού. Το Kodi εγκαθιστά τα πάντα από τα αποθετήριά του, οπότε δουλεύει σε κάθε συσκευή. Πριν από κάθε επαναφορά γίνεται αντίγραφο ασφαλείας και οι συνδέσεις σου μένουν. Περιλαμβάνει έλεγχο DNS με οδηγίες για τη συσκευή σου.</description>
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/vagvalas/repo.vagval</source>
-    <news>v2.0.0: rewritten wizard — cross-platform builds, safe install, backups</news>
+    <news>v2.0.0: presets instead of builds — choose the parts, On top or Smart reset, FULL reset, DNS check, Greek</news>
     <assets><icon>icon.png</icon><fanart>fanart.png</fanart></assets>
   </extension>
 </addon>

@@ -24,15 +24,57 @@ Each tier has a `zips/` folder with `addons.xml`, `addons.xml.md5` and one zip p
 
 Also every time the repository has an update it pushes it as "repository.vagval.zip" in the homeppage of this repository to always download the latest zip file, for someone to add it first time via url.
 
-## VAGVAL Wizard 2.0
+## VAGVAL Wizard 2.0 — presets
 
-`plugin.program.vagval` 2.0.0 is the build wizard. It supports **Kodi 20 (Nexus) and Kodi 21 (Omega)**, and is written to keep working on Kodi 22. It needs Kodi 20 or newer (it declares `xbmc.python` 3.0.1), so Kodi 19 and older cannot install it; they use the addons in the repo only.
+`plugin.program.vagval` 2.0.0 is the preset wizard. It supports **Kodi 20 (Nexus) and Kodi 21 (Omega)** and should work on Kodi 22 (not acceptance-tested). It needs Kodi 20 or newer (it declares `xbmc.python` 3.0.1), so Kodi 19 and older cannot install it; they use the addons in the repo only.
 
-It lists the builds made for your Kodi version, makes a backup of your current setup first, installs the build, keeps your logins and sets up each device's own binary addons. It targets Windows, macOS and tvOS (acceptance tests on those devices are still pending); Linux, Android and iOS should work but are tested as devices allow. No telemetry: it only fetches the build catalog, the keepmap, the build zip and the addons Kodi installs itself.
+What it does:
+- You pick a preset and untick what you don't want: video addons by category, the skin and language, Greek subtitles and their look, Kodi settings and the owner's addon settings.
+- Kodi installs every addon from its own repositories, so nothing device-specific is shipped and it works on any device.
+- Three ways to apply a preset: **On top** (adds to what you have), **Smart reset** (resets, keeps your logins) and **FULL reset** (keeps only the repo and the wizard). A backup is made before any reset.
+- A **DNS check** with help for your device.
+- English and Greek.
+- No telemetry: it fetches only the preset list, the keepmap, the DNS help and what Kodi installs itself.
 
-The wizard source is `matrix/plugin.program.vagval/`.
+The wizard source is `matrix/plugin.program.vagval/`. The tests run with `.venv/bin/python -m pytest -q` (dev dependencies are in `requirements-dev.txt`).
 
-The tests run with `.venv/bin/python -m pytest -q` (dev dependencies are in `requirements-dev.txt`).
+### How to make a preset
+
+Set up Kodi the way you want the preset, then run, from the repo root:
+
+    python tools/make_preset.py --profile "<Kodi home>" --preset <id> --name "<name>" --kodi {20,21,22} [--description "<text>"] [--layouts <addon ids>] --write
+
+Without `--write` it only prints the preset. `--layouts` lists the addons whose settings the preset carries.
+
+Files you edit by hand:
+- `presets/categories.json`: the category of each addon. An addon without a category stops the tool (exit 3); add it here.
+- `presets/exclude.json`: settings no preset carries. Entries are `"<addon>:<setting>"`; `"*"` means any addon or skin (`"*:firsttimerun"`); `guisettings:<id>` is for Kodi's own settings. Use it for internal "already done" flags, such as a first-run marker.
+
+What the tool refuses (exit 2, it prints the ids, never the values):
+- Logins: ids listed in the keepmap, ids that look like token, secret, password, api key, auth, refresh, cookie or session, and URLs with `user:pass@`.
+- Personal data: username, email, account.
+
+To fix a refusal, either add the addon's login ids to BOTH keepmap copies (`builds/keepmap.json` and `matrix/plugin.program.vagval/resources/keepmap.json`, which must stay byte-identical), or clear the setting in Kodi.
+
+What the tool drops by itself (it prints the ids):
+- local paths (`/…`, `~…`, drive letters, `file://`, `smb://`, `nfs://`);
+- device ids (UUID values);
+- device or remote-access settings.
+
+Running `--write` again keeps the fields you added by hand to an addon (`name`, `replaces`, `login_hint`) and the description. It raises the preset's version only when something changed.
+
+Before committing, run `python tools/check_presets.py --repo-root .`. CI runs it on every push.
+
+### Editing the DNS help
+
+Edit `wizard/dns-help.json`. Give English and Greek text for every platform. The wizard fetches it from GitHub Pages and keeps a bundled copy (`matrix/plugin.program.vagval/resources/dns-help.json`), refreshed at each wizard release.
+
+### Releasing the wizard
+
+1. Update the bundled copies: `cp presets/presets.json matrix/plugin.program.vagval/resources/presets.json` and `cp wizard/dns-help.json matrix/plugin.program.vagval/resources/dns-help.json`.
+2. Run all the tests.
+3. Commit, then run `_repo_generator.py` from the repo root to build the zip under `matrix/zips/`.
+4. Pushing, merging and publishing need the owner's explicit yes. Test on a device first.
 
 ## VagVal Hub
 

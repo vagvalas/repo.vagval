@@ -45,7 +45,7 @@ UNREACHABLE = "Can't reach the preset list \u2014 check your connection"
 NO_REPOSITORY = "The VagVal repository isn't installed. Install repository.vagval, then open the wizard again."
 OFFLINE = "You're offline, so addons can't be installed now."
 SETTINGS_ONLY = "Applies the ticked settings. Nothing is removed. Continue?"
-FINISH_FIRST = "The setup of {name} hasn't finished yet. Use Finish setup first, then install another preset."
+FINISH_FIRST = "The setup of {name} hasn't finished yet. Use Finish setup first."
 BUSY = "The wizard is busy \u2014 wait for it to finish."
 RETRY_NOW = "Retry the parts that failed now?"
 ROWS = [
@@ -411,7 +411,7 @@ def test_an_addon_kodis_repositories_do_not_have_fails_without_waiting(fakes):
     fakes.select_answers = [0]
     fakes.yesno_answers([True, False])  # Continue; no retry now
     install_preset()
-    assert installs() == [] and sum(fakes.waits) < 60  # the repository's settle time, never the 300 s install wait
+    assert installs() == [] and sum(fakes.waits) == 70  # settle time and the one 60 s re-query wait, never the 300 s install wait
     assert messages("yesno")[-1].endswith(RETRY_NOW) and "Umbrella" in messages("yesno")[-1]
     assert read_record(LocalFS(), paths()).failed_parts == ["addon:plugin.video.umbrella"]
 

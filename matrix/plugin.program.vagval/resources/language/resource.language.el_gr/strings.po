@@ -457,8 +457,8 @@ msgid "Installs {count} addons and applies the ticked settings. These old addons
 msgstr "Εγκαθιστά {count} πρόσθετα και εφαρμόζει τις τσεκαρισμένες ρυθμίσεις. Αυτά τα παλιά πρόσθετα αντικαθίστανται από τις νέες εκδόσεις τους: {names}. Συνέχεια;"
 
 msgctxt "#30275"
-msgid "The setup of {name} hasn't finished yet. Use Finish setup first, then install another preset."
-msgstr "Η ρύθμιση του {name} δεν έχει ολοκληρωθεί ακόμη. Πάτα πρώτα Ολοκλήρωση ρύθμισης και μετά εγκατέστησε άλλη προρύθμιση."
+msgid "The setup of {name} hasn't finished yet. Use Finish setup first."
+msgstr "Η ρύθμιση του {name} δεν έχει ολοκληρωθεί ακόμη. Πάτα πρώτα Ολοκλήρωση ρύθμισης."
 
 msgctxt "#30276"
 msgid "Applies the ticked settings. Nothing is removed. Continue?"

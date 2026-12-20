@@ -457,7 +457,7 @@ msgid "Installs {count} addons and applies the ticked settings. These old addons
 msgstr ""
 
 msgctxt "#30275"
-msgid "The setup of {name} hasn't finished yet. Use Finish setup first, then install another preset."
+msgid "The setup of {name} hasn't finished yet. Use Finish setup first."
 msgstr ""
 
 msgctxt "#30276"

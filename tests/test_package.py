@@ -268,6 +268,17 @@ def test_a_backup_leaves_addon_caches_out_but_keeps_settings_databases(tmp_path)
 FEN_DATA = "userdata/addon_data/plugin.video.fenlight/databases/"
 
 
+def test_a_backup_leaves_a_cache_sqlite_and_its_sidecars_out_but_keeps_other_sqlite_and_its_wal(tmp_path):
+    home = make_profile(tmp_path / "h")
+    base = "userdata/addon_data/plugin.video.seren/"
+    for name in ("fooCache.sqlite", "fooCache.sqlite-wal", "fooCache.sqlite-shm", "foo.sqlite", "foo.sqlite-wal"):
+        put(home, base + name, name)
+    rep = build_package(LocalFS(), home, str(tmp_path / "k.zip"), META_BACKUP, KM)
+    assert [n[len(base):] for n in zip_names(rep.zip_path) if n.startswith(base) and "sqlite" in n] == [
+        "foo.sqlite", "foo.sqlite-wal",
+    ]  # fmt: skip
+
+
 def test_a_backup_keeps_every_addon_database_but_the_caches(tmp_path):
     """An addon's own data (Fen Light's watched list, favourites, menus) is the user's: a backup holds it, with the
     -wal/-shm SQLite keeps beside it; only a database whose name says cache stays out."""

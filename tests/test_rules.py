@@ -8,6 +8,7 @@ from vagval.core.rules import (
     PROTECTED_ADDONS,
     addon_id,
     backup_path_violation,
+    is_addon_database,
     is_binary_addon,
     is_device_setting,
     is_excluded_setting,
@@ -272,3 +273,24 @@ def test_backup_accepts(name):
 )
 def test_backup_rejects(name):
     assert backup_path_violation(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "userdata/addon_data/a.b/x.sqlite-wal",
+        "userdata/addon_data/a.b/y.sqlite3-shm",
+        "userdata/addon_data/a.b/z.sqlite-journal",
+        "userdata/addon_data/a.b/w.db-wal",
+        "userdata/addon_data/a.b/V.SQLITE3",
+    ],
+)
+def test_addon_databases_include_their_sidecars(name):
+    assert is_addon_database(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["userdata/addon_data/a.b/x.sqlite-bak", "userdata/addon_data/a.b/x.json", "userdata/Database/x.db"]
+)
+def test_not_addon_databases(name):
+    assert not is_addon_database(name)

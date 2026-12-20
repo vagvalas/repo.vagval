@@ -46,7 +46,7 @@ _NATIVE_FILE = re.compile(r"\.(dll|dylib|pyd)$|\.so(\.\d+)*$", re.IGNORECASE)
 _NATIVE_LIBRARY_SUFFIXES = (".dll", ".so", ".dylib", ".pyd")
 _DRIVE_LETTER = re.compile(r"[A-Za-z]:")
 # A SQLite file, with the sidecars SQLite leaves next to it.
-_DB_FILE = re.compile(r"\.(db(-wal|-shm|-journal)?|sqlite3?)$", re.IGNORECASE)
+_DB_FILE = re.compile(r"\.(db|sqlite3?)(-wal|-shm|-journal)?$", re.IGNORECASE)
 # Kodi's live Addons<N>.db and its thumbnail cache Textures<N>.db; both are rebuilt by Kodi.
 _KODI_REBUILT_DB = re.compile(r"userdata/Database/(Addons|Textures)\d+\.db(-wal|-shm|-journal)?$", re.IGNORECASE)
 

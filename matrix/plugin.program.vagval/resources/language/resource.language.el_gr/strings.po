@@ -357,12 +357,12 @@ msgid "A backup is made first. Then {count} addons are removed:"
 msgstr "Πρώτα γίνεται αντίγραφο ασφαλείας. Μετά αφαιρούνται {count} πρόσθετα:"
 
 msgctxt "#30245"
-msgid "Kept: your library, watched history, favourites, sources and logins, and these addons: {kept}. Continue?"
-msgstr "Μένουν: η βιβλιοθήκη, το ιστορικό προβολής, τα αγαπημένα, οι πηγές, οι συνδέσεις και αυτά τα πρόσθετα: {kept}. Συνέχεια;"
+msgid "Kept: Kodi's library and watched history, favourites, sources and logins, and these addons: {kept}. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
+msgstr "Μένουν: η βιβλιοθήκη και το ιστορικό προβολής του Kodi, τα αγαπημένα, οι πηγές, οι συνδέσεις και αυτά τα πρόσθετα: {kept}. Τα τσεκαρισμένα πρόσθετα που ήδη έχεις εγκαθίστανται από την αρχή: οι δικές τους ρυθμίσεις και δεδομένα (π.χ. η δική τους λίστα προβολών) ξεκινούν από την αρχή· οι συνδέσεις σου μένουν και το αντίγραφο ασφαλείας κρατά τα υπόλοιπα. Συνέχεια;"
 
 msgctxt "#30246"
-msgid "Kept: your library, watched history, favourites, sources and logins. Continue?"
-msgstr "Μένουν: η βιβλιοθήκη, το ιστορικό προβολής, τα αγαπημένα, οι πηγές και οι συνδέσεις. Συνέχεια;"
+msgid "Kept: Kodi's library and watched history, favourites, sources and logins. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
+msgstr "Μένουν: η βιβλιοθήκη και το ιστορικό προβολής του Kodi, τα αγαπημένα, οι πηγές και οι συνδέσεις. Τα τσεκαρισμένα πρόσθετα που ήδη έχεις εγκαθίστανται από την αρχή: οι δικές τους ρυθμίσεις και δεδομένα (π.χ. η δική τους λίστα προβολών) ξεκινούν από την αρχή· οι συνδέσεις σου μένουν και το αντίγραφο ασφαλείας κρατά τα υπόλοιπα. Συνέχεια;"
 
 msgctxt "#30250"
 msgid "Checking the VagVal repository…"

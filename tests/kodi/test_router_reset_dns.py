@@ -173,7 +173,7 @@ def test_full_reset_after_two_yeses_backs_up_wipes_and_closes(fakes, preset_env)
     route([BASE, "-1", "?action=full_reset"])
     assert fakes.force_closed and sorted(os.listdir(os.path.join(fakes.home, "addons"))) == [
         "broken.addon", "inputstream.adaptive", "plugin.program.vagval", "repository.vagval", "script.module.certifi"]
-    assert [n for n in os.listdir(paths().backups) if n.startswith("auto-") and n.endswith(".zip")]
+    assert [n for n in os.listdir(paths().backups) if n.startswith("full-") and n.endswith(".zip")]
     assert messages() == []  # Kodi closes at once, with no dialog
     assert LOCK not in fakes.window_props
 
@@ -191,6 +191,30 @@ def test_a_failed_full_reset_says_why_and_kodi_stays_open(fakes, monkeypatch):
     assert seen == ["install"]  # the reset runs holding the busy lock
     assert messages() == ["There isn't enough free space for the backup." + CR + "900 MB needed"]
     assert not fakes.force_closed and LOCK not in fakes.window_props
+
+
+def test_the_full_resets_backup_outlives_a_smart_reset_is_listed_and_restores(fakes, preset_env):
+    """I3: FULL reset, then a smart reset: the FULL reset's backup stays, Backup / Restore lists it, and it restores
+    with the logins kept beside it."""
+    write_json(LocalFS(), paths().pending_logins, LOGINS)
+    fakes.yesno_answers([True, True])
+    route([BASE, "-1", "?action=full_reset"])
+    full = [n for n in os.listdir(paths().backups) if n.startswith("full-") and n.endswith(".zip")]
+    assert len(full) == 1 and fakes.force_closed
+    fakes.force_closed = False
+    fakes.multiselect_answer = [8]  # Subtitles only: nothing to install, so no repository is needed
+    fakes.select_answers = [1]
+    fakes.yesno_answers([True])
+    route([BASE, "-1", "?action=preset&id=confluence-gr"])
+    assert fakes.force_closed and [n for n in os.listdir(paths().backups) if n.startswith("auto-")]
+    assert os.path.exists(os.path.join(paths().backups, full[0]))
+    route([BASE, "1", "?action=backups"])
+    row = next(item for item in fakes.listing if item["label"].startswith("full \u00b7 "))
+    fakes.force_closed = False
+    fakes.yesno_answers([True])
+    route([BASE, "-1", "?" + row["url"].split("?", 1)[1]])
+    assert fakes.force_closed and os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
+    assert read_json(LocalFS(), paths().pending_logins) == LOGINS
 
 
 @pytest.mark.parametrize("holder, message", [("install", BUSY), ("firstrun", SETUP_RUNNING)])

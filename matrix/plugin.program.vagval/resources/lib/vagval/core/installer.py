@@ -7,9 +7,9 @@ start_preset (spec §6.4 Phase A) checks the preset, then:
   applying marker and preset marker -> smart removal (reset.smart_remove) -> an older build's unfinished setup is
   forgotten -> the marker records that the removal finished. The caller then closes Kodi; Phase B runs on the next
   start.
-full_reset (spec §6.4a) goes: free space for the automatic backup -> automatic backup -> applying marker -> FULL
-removal (reset.full_remove) -> the wizard forgets the build, the preset, first start's work and every saved login ->
-the finished token. The caller then closes Kodi.
+full_reset (spec §6.4a) goes: free space for the automatic backup -> automatic backup (labelled "full") -> applying
+marker -> FULL removal (reset.full_remove) -> the wizard forgets the build, the preset, first start's work and every
+saved login -> the finished token. The caller then closes Kodi.
 A reset never runs without its automatic backup. Where the logins survive a reset: those in the home (addon_data)
 are in the backup zip; those the wizard keeps outside it (keep/pending_logins.json and keep/PRESET_LOGINS) are in the
 backup's logins sidecar (<zip>LOGINS_SUFFIX), which restore_backup hands to keep/pending_logins.json.
@@ -89,7 +89,10 @@ NOW_FORMAT = "%Y-%m-%d %H:%M:%S"  # what InstallEnv.now returns (Kodi's own date
 KEEP_LOGINS = "logins.json"  # in paths.keep: the logins saved for an install; removed once no longer needed
 KEEP_FILES_JSON = "files.json"  # in paths.keep: favourites/sources/advancedsettings saved by an earlier wizard
 RECORD_SUFFIX = ".record.json"  # <backup zip> + this: the install record when the backup was made
-LOGINS_SUFFIX = ".logins.json"  # <auto backup zip> + this: the logins the wizard kept outside the home at the time
+LOGINS_SUFFIX = ".logins.json"  # <automatic backup zip> + this: the logins the wizard kept outside the home then
+# The labels of the automatic backups a reset makes: "auto" (a smart reset), "full" (a FULL reset). Each keeps only its
+# newest backup of that label, so a smart reset never removes the way back from before a FULL reset.
+AUTO_LABELS = ("auto", "full")
 
 _STAMP_FORMAT = "%Y%m%d-%H%M%S"
 _LABEL = re.compile(r"[a-z0-9]+\Z")
@@ -225,11 +228,17 @@ def _bytes_or_none(fs: FS, path: str) -> Optional[bytes]:
 
 
 def _put_back(fs: FS, path: str, data: Optional[bytes]) -> None:
-    """Quietly make the file what _bytes_or_none read: data again, or no file when data is None."""
+    """Quietly make the file what _bytes_or_none read: data again, or no file when data is None. A file that already
+    holds data is not written again (a step that failed before it got to the file left it as it was)."""
     if data is None:
         _quietly(lambda: fs.delete(path))
-    else:
-        _quietly(lambda: fs.write_bytes(path, data))
+        return
+    try:
+        if _bytes_or_none(fs, path) == data:
+            return
+    except Exception:
+        pass  # cannot tell what it holds now: write it
+    _quietly(lambda: fs.write_bytes(path, data))
 
 
 def _snapshot(fs: FS, paths: List[str]) -> List[Tuple[str, Optional[bytes]]]:
@@ -273,10 +282,11 @@ def make_backup(env: InstallEnv, label: str) -> str:
 
     The zip is a package of kind "backup", id "backup", version the timestamp, for the whole Kodi major release
     that is running (so it still restores after a point update). It never holds the wizard's own folder. When an
-    install record exists, it is saved next to the zip as <zip>RECORD_SUFFIX, for restore_backup. An "auto" backup
-    also saves the logins the wizard keeps outside the home (_kept_logins; none: no file) as <zip>LOGINS_SUFFIX, and
-    then the older auto-*.zip are deleted with their sidecars. Raises PackageError (or another exception) when the
-    backup cannot be made; nothing is deleted then, and no zip or sidecar is left.
+    install record exists, it is saved next to the zip as <zip>RECORD_SUFFIX, for restore_backup. An automatic backup
+    (a label in AUTO_LABELS) also saves the logins the wizard keeps outside the home (_kept_logins; none: no file) as
+    <zip>LOGINS_SUFFIX, and then the older backups of the same label are deleted with their sidecars ("auto" never
+    deletes a "full" one). Raises PackageError (or another exception) when the backup cannot be made; nothing is
+    deleted then, and no zip or sidecar is left.
     """
     if not _LABEL.match(label):
         raise ValueError("a backup label is a plain lowercase word, not %r" % (label,))
@@ -286,7 +296,7 @@ def make_backup(env: InstallEnv, label: str) -> str:
     kodi_min, kodi_max = kodi_range_for_major(kodi_major(env.kodi_version))
     meta = PackageMeta(kind="backup", id="backup", version=stamp, kodi_min=kodi_min, kodi_max=kodi_max, name="Backup")
     record = _read_record_at(env.fs, env.paths, env.paths.record)
-    logins = _kept_logins(env.fs, env.paths) if label == "auto" else {}
+    logins = _kept_logins(env.fs, env.paths) if label in AUTO_LABELS else {}
     env.ui.progress("backup", 0)
     try:
         tmp = _make_tmp(env)
@@ -305,8 +315,8 @@ def make_backup(env: InstallEnv, label: str) -> str:
         for path in (zip_path, zip_path + RECORD_SUFFIX, zip_path + LOGINS_SUFFIX):  # the zip and sidecars, or nothing
             _quietly(lambda: env.fs.delete(path))
         raise
-    if label == "auto":
-        _prune_auto_backups(env, name)
+    if label in AUTO_LABELS:
+        _prune_auto_backups(env, label, name)
     env.ui.progress("backup", 100)
     return zip_path
 
@@ -315,10 +325,10 @@ def _path_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def _prune_auto_backups(env: InstallEnv, newest: str) -> None:
-    """Delete the auto-*.zip other than newest, each with its sidecars, but never the one applying.json names: until
-    it is restored, it may be the only copy of the setup from before an unfinished install. When applying.json is
-    there but cannot be read or parsed, nothing is deleted: it may name any of them."""
+def _prune_auto_backups(env: InstallEnv, label: str, newest: str) -> None:
+    """Delete the <label>-*.zip other than newest, each with its sidecars, but never the one applying.json names:
+    until it is restored, it may be the only copy of the setup from before an unfinished install. When applying.json
+    is there but cannot be read or parsed, nothing is deleted: it may name any of them."""
     try:
         applying = read_applying(env.fs, env.paths)
     except OSError:
@@ -327,7 +337,7 @@ def _prune_auto_backups(env: InstallEnv, newest: str) -> None:
         return
     named = _path_key(applying.backup) if applying is not None and applying.backup else None
     for other in env.fs.listdir(env.paths.backups)[1]:
-        if other != newest and other.startswith("auto-") and other.endswith(".zip"):
+        if other != newest and other.startswith(label + "-") and other.endswith(".zip"):
             other_path = os.path.join(env.paths.backups, other)
             if _path_key(other_path) != named and env.fs.delete(other_path):
                 env.fs.delete(other_path + RECORD_SUFFIX)
@@ -464,13 +474,14 @@ def _no_backup_room(env: InstallEnv) -> Optional[InstallOutcome]:
     return InstallOutcome(False, "no_space", "%d MB needed, %d MB free" % (_mb_up(need), free // _MB))
 
 
-def _auto_backup(env: InstallEnv) -> InstallOutcome:
-    """Make the automatic backup a reset needs: ok with backup set, or the refusal (no_space, backup_failed)."""
+def _auto_backup(env: InstallEnv, label: str = "auto") -> InstallOutcome:
+    """Make the automatic backup a reset needs, labelled label (AUTO_LABELS): ok with backup set, or the refusal
+    (no_space, backup_failed)."""
     refusal = _no_backup_room(env)
     if refusal is not None:
         return refusal
     try:
-        return InstallOutcome(True, backup=make_backup(env, "auto"))
+        return InstallOutcome(True, backup=make_backup(env, label))
     except Exception as exc:
         return InstallOutcome(False, "backup_failed", _describe(exc))
 
@@ -638,8 +649,9 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
     settings. Installs nothing.
 
     In order: refused while a change is unfinished (unfinished_install); room for the automatic backup (no_space);
-    the backup (backup_failed); applying.json with build_id FULL_RESET_ID, the backup's stamp as version and the
-    backup (save_failed; install.json and the files in _forgotten_by_full_reset are read first). Then full_remove; the
+    the backup, labelled "full" (backup_failed; only the next FULL reset prunes it); applying.json with build_id
+    FULL_RESET_ID, the backup's stamp as version and the backup (save_failed; install.json and the files in
+    _forgotten_by_full_reset are read first). Then full_remove; the
     files in _forgotten_by_full_reset are removed (one that stays raises); the finished token
     (record.full_reset_done_path) is written with applying.json's started_at, which tells first start the reset
     finished even when applying.json cannot be removed. Any exception in that step puts the forgotten files back as
@@ -654,7 +666,7 @@ def full_reset(env: InstallEnv) -> InstallOutcome:
     unfinished = _unfinished_install(env)
     if unfinished is not None:
         return unfinished
-    made = _auto_backup(env)
+    made = _auto_backup(env, "full")
     if not made.ok:
         return made
     backup = made.backup

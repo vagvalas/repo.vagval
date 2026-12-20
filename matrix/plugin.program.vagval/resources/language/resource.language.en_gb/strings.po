@@ -357,11 +357,11 @@ msgid "A backup is made first. Then {count} addons are removed:"
 msgstr ""
 
 msgctxt "#30245"
-msgid "Kept: your library, watched history, favourites, sources and logins, and these addons: {kept}. Continue?"
+msgid "Kept: Kodi's library and watched history, favourites, sources and logins, and these addons: {kept}. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
 msgstr ""
 
 msgctxt "#30246"
-msgid "Kept: your library, watched history, favourites, sources and logins. Continue?"
+msgid "Kept: Kodi's library and watched history, favourites, sources and logins. Ticked addons you already have are installed fresh: their own settings and data (for example an addon's own watched list) start over; your logins stay and the backup keeps the rest. Continue?"
 msgstr ""
 
 msgctxt "#30250"

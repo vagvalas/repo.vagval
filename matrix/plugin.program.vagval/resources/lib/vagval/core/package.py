@@ -1,9 +1,9 @@
 """The packager: a Kodi profile folder -> an on-device backup zip.
 
-A backup is a same-device rollback: the addons without binaries and nearly all of userdata, minus caches (addon
-databases other than the keepmap's settings databases are left out). It carries a build.json manifest and is checked
-with validate_package before it is handed back, so a zip that comes out of here always passes the same gate it will
-meet later.
+A backup is a same-device rollback: the addons without binaries and nearly all of userdata, minus caches (an addon
+database whose file name says "cache" is left out; every other one, an addon's own watched list or favourites, is
+kept with its SQLite sidecars). It carries a build.json manifest and is checked with validate_package before it is
+handed back, so a zip that comes out of here always passes the same gate it will meet later.
 
 Members are streamed into the zip in chunks (FS.iter_chunks), so a large file is never held in memory whole.
 
@@ -14,6 +14,7 @@ profile is never modified. Pure Python, no Kodi imports.
 
 import hashlib
 import os
+import posixpath
 import re
 import shutil
 import sqlite3
@@ -46,6 +47,7 @@ _SKIPPED_ADDON_FOLDERS = ("packages", "temp", "plugin.program.vagval")
 _WIZARD_DATA = "userdata/addon_data/plugin.program.vagval/"
 _ADDONS_DB = re.compile(r"Addons(\d+)\.db\Z", re.IGNORECASE)
 _SQLITE_SIDECAR = re.compile(r"-(wal|shm|journal)\Z", re.IGNORECASE)
+_CACHE = "cache"  # an addon database whose file name holds this (any case) is a cache: never in a backup
 
 # One fixed time and mode for every member, so the same profile always gives the same zip.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
@@ -108,13 +110,16 @@ def _check_kind(kind: str) -> None:
 
 def _backup_violation(name: str, settings_dbs: Set[str]) -> Optional[str]:
     """Why a profile file stays out of a backup: the validator's backup rule, plus the addon cache databases (a backup
-    is userdata minus caches). A settings database the keepmap lists stays, with its sidecars: a backup copies it as it
-    is, and its -wal may hold changes not yet in it."""
+    is userdata minus caches): an addon database, or one of its sidecars, whose file name holds "cache" in any case
+    (Fen Light's maincache.db). Every other addon database stays, with its sidecars: it is the addon's own data (a
+    watched list, favourites), copied as it is, and its -wal may hold changes not yet in it. A settings database the
+    keepmap lists always stays."""
     reason = backup_path_violation(name)
     if reason:
         return reason
-    if is_addon_database(name) and _SQLITE_SIDECAR.sub("", name) not in settings_dbs:
-        return "addon database that is not a settings database"
+    database = _SQLITE_SIDECAR.sub("", name)
+    if is_addon_database(name) and database not in settings_dbs and _CACHE in posixpath.basename(database).lower():
+        return "addon cache database"
     return None
 
 

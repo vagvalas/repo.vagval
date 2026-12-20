@@ -444,7 +444,7 @@ def test_full_reset_names_its_backup_while_it_removes(env, monkeypatch):
     monkeypatch.setattr(installer, "full_remove", spy)
     out = full_reset(env)
     assert (seen[0].build_id, seen[0].backup) == ("full-reset", out.backup)
-    assert os.path.basename(out.backup) == "auto-%s.zip" % seen[0].version  # the backup's stamp
+    assert os.path.basename(out.backup) == "full-%s.zip" % seen[0].version  # the backup's stamp
 
 
 def test_full_reset_leaves_its_token_when_the_applying_marker_stays(env):
@@ -498,8 +498,34 @@ def test_a_rolled_back_full_reset_puts_back_what_it_had_forgotten(env, stuck):
 
 def test_saved_logins_survive_a_smart_then_a_full_reset_beside_the_full_resets_backup(env):
     assert smart(env).ok  # Seren is gone from the home: its login waits in keep/preset_logins.json for Phase B
-    out = full_reset(env)  # its backup prunes the smart reset's, and backups never hold the wizard's folder
+    out = full_reset(env)  # backups never hold the wizard's folder: the login is in its logins sidecar
     assert out.ok and not os.path.exists(preset_logins(env))
     assert read_json(env.fs, out.backup + ".logins.json") == {"plugin.video.seren": {"trakt.auth": "T"}}
     assert restore_backup(env, out.backup).ok
     assert read_json(env.fs, env.paths.pending_logins) == {"plugin.video.seren": {"trakt.auth": "T"}}
+
+
+def test_a_smart_reset_after_a_full_reset_keeps_the_full_resets_backup(env):
+    """I3: the FULL reset's backup is labelled "full": a smart reset prunes only the older automatic backups, so the
+    way back to the setup from before the FULL reset stays, with the logins kept beside it."""
+    write_json(env.fs, env.paths.pending_logins, {"plugin.video.realdebrid": {"access_token": "A"}})
+    older_backup(env)
+    full = full_reset(env)
+    assert full.ok and os.path.basename(full.backup).startswith("full-")
+    assert read_json(env.fs, full.backup + ".logins.json") == {"plugin.video.realdebrid": {"access_token": "A"}}
+    assert OLDER_BACKUP in backups(env)  # a FULL reset prunes only older FULL reset backups
+    after = smart(env)
+    assert after.ok and os.path.basename(after.backup).startswith("auto-")
+    assert backups(env) == sorted([os.path.basename(after.backup), os.path.basename(full.backup)])
+    assert os.path.exists(full.backup + ".logins.json")
+    assert restore_backup(env, full.backup).ok
+    assert addon(env, "plugin.video.umbrella") and addon(env, "skin.confluence")  # the home from before both
+    assert read_json(env.fs, env.paths.pending_logins)["plugin.video.realdebrid"] == {"access_token": "A"}
+
+
+def test_only_the_next_full_reset_prunes_a_full_resets_backup(env):
+    first = full_reset(env).backup
+    LocalFS().write_bytes(first + ".record.json", b"{}")
+    second = full_reset(env).backup
+    assert first != second and backups(env) == [os.path.basename(second)]
+    assert not os.path.exists(first + ".record.json") and not os.path.exists(first + ".logins.json")

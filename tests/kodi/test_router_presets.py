@@ -389,7 +389,9 @@ def test_smart_reset_question_when_nothing_of_the_users_is_kept(fakes):
     install_preset()
     msg = fakes.dialogs[-1]["message"]
     assert msg.startswith("A backup is made first. Then 11 addons are removed:" + CR)
-    kept = "Kept: your library, watched history, favourites, sources and logins. Continue?"
+    kept = ("Kept: Kodi's library and watched history, favourites, sources and logins. Ticked addons you already have "
+            "are installed fresh: their own settings and data (for example an addon's own watched list) start over; "
+            "your logins stay and the backup keeps the rest. Continue?")
     assert msg.endswith(CR + kept + CR + CLOSES)
 
 
@@ -405,8 +407,10 @@ def test_smart_reset_question_caps_a_long_kept_list(fakes):
     install_preset()
     last = fakes.dialogs[-1]["message"].split(CR)[-2:]
     kept = ["resource.language.el_gr"] + ["resource.language.x%02d" % n for n in range(9)]
-    assert last == ["Kept: your library, watched history, favourites, sources and logins, and these addons: "
-                    + ", ".join(kept) + ", \u2026and 6 more. Continue?", CLOSES]
+    assert last == ["Kept: Kodi's library and watched history, favourites, sources and logins, and these addons: "
+                    + ", ".join(kept) + ", \u2026and 6 more. Ticked addons you already have are installed fresh: their "
+                    "own settings and data (for example an addon's own watched list) start over; your logins stay and "
+                    "the backup keeps the rest. Continue?", CLOSES]
 
 
 def test_smart_reset_question_lists_exactly_what_the_reset_removes(fakes, monkeypatch):

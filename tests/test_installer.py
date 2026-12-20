@@ -251,6 +251,21 @@ def test_restore_backup_round_trip(tmp_path):
     assert not os.path.exists(os.path.join(env.paths.home, "userdata", "extra.xml"))
 
 
+def test_restore_brings_back_an_addons_own_databases(tmp_path):
+    """C1: Fen Light's watched list is in the backup, so a restore puts it back as it was."""
+    env = env_for(tmp_path)
+    fen = os.path.join(env.paths.home, "userdata", "addon_data", "plugin.video.fenlight", "databases")
+    put(os.path.join(fen, "watched.db"), b"what I watched")
+    put(os.path.join(fen, "watched.db-wal"), b"and what I watched last night")
+    b = make_backup(env, "manual")
+    for name in ("watched.db", "watched.db-wal"):
+        os.remove(os.path.join(fen, name))
+    assert restore_backup(env, b).ok
+    assert read(os.path.join(fen, "watched.db")) == b"what I watched"
+    assert read(os.path.join(fen, "watched.db-wal")) == b"and what I watched last night"
+    assert not os.path.exists(os.path.join(fen, "maincache.db"))  # a cache is never in a backup
+
+
 def spy_applying(monkeypatch):
     """The Applying markers the installer writes, in order."""
     seen = []
@@ -647,3 +662,29 @@ def test_nothing_handed_to_the_login_retry_leaves_its_count(tmp_path):
     saved_logins(env, preset={})
     installer.hand_preset_logins_to_retry(env.fs, env.paths)  # an empty file: nothing to hand over
     assert read_json(env.fs, login_attempts(env)) == {"attempts": 2}
+
+
+class CountingFS(LocalFS):
+    """A LocalFS that records the path of every write."""
+
+    def __init__(self):
+        self.written = []
+
+    def write_bytes(self, p, data):
+        self.written.append(p)
+        super().write_bytes(p, data)
+
+
+def test_putting_back_a_file_that_is_already_as_it_was_writes_nothing(tmp_path):
+    """F2: _put_back rewrites a file only when its bytes changed since the snapshot (a file a failed step never touched
+    is left alone), and still puts back one that changed and removes one that was not there."""
+    fs = CountingFS()
+    same, changed, new = (str(tmp_path / name) for name in ("same.json", "changed.json", "new.json"))
+    put(same, b"as it was")
+    put(changed, b"before")
+    before = installer._snapshot(fs, [same, changed, new])
+    put(changed, b"after")
+    put(new, b"made by the step that failed")
+    installer._put_back_all(fs, before)
+    assert fs.written == [changed]
+    assert read(same) == b"as it was" and read(changed) == b"before" and not os.path.exists(new)

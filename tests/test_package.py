@@ -250,17 +250,40 @@ def test_backup_keeps_userdata_except_thumbnails_caches_rebuilt_dbs_and_the_wiza
 
 
 def test_a_backup_leaves_addon_caches_out_but_keeps_settings_databases(tmp_path):
-    home = make_profile(tmp_path / "h")
+    home = make_profile(tmp_path / "h")  # its seren/cache.db and fenlight/databases/maincache.db are caches
     put(home, FEN_DB + "-wal", "changes not yet in settings.db")
-    put(home, "userdata/addon_data/plugin.video.seren/torrents.sqlite", "cache")
+    put(home, "userdata/addon_data/plugin.video.seren/torrents.sqlite", "the addon's own data")
     put(home, "userdata/addon_data/plugin.video.seren/cache.db-wal", "cache changes")
     put(home, "userdata/addon_data/plugin.video.fenlight/databases/maincache.db-journal", "cache journal")
+    put(home, "userdata/addon_data/plugin.video.seren/TorrentCache.sqlite", "a cache, whatever the case")
     rep = build_package(LocalFS(), home, str(tmp_path / "k.zip"), META_BACKUP, KM)
     names = zip_names(rep.zip_path)
     assert [n for n in names if n.startswith("userdata/addon_data/") and (".db" in n or ".sqlite" in n)] == [
-        FEN_DB, FEN_DB + "-wal",
+        FEN_DB, FEN_DB + "-wal", "userdata/addon_data/plugin.video.seren/torrents.sqlite",
     ]  # fmt: skip
     assert "userdata/Database/MyVideos131.db" in names  # Kodi's own library is the user's, not a cache
+    assert validate_package(rep.zip_path, KM)[1] == []
+
+
+FEN_DATA = "userdata/addon_data/plugin.video.fenlight/databases/"
+
+
+def test_a_backup_keeps_every_addon_database_but_the_caches(tmp_path):
+    """An addon's own data (Fen Light's watched list, favourites, menus) is the user's: a backup holds it, with the
+    -wal/-shm SQLite keeps beside it; only a database whose name says cache stays out."""
+    home = make_profile(tmp_path / "h")
+    for name in ("watched.db", "favourites.db", "navigator.db"):
+        put(home, FEN_DATA + name, "fen light's own " + name)
+    put(home, FEN_DATA + "watched.db-wal", "changes not yet in watched.db")
+    put(home, FEN_DATA + "watched.db-shm", "shared memory of watched.db")
+    put(home, FEN_DATA + "maincache.db-shm", "cache")
+    rep = build_package(LocalFS(), home, str(tmp_path / "k.zip"), META_BACKUP, KM)
+    assert [n[len(FEN_DATA):] for n in zip_names(rep.zip_path) if n.startswith(FEN_DATA)] == [
+        "favourites.db", "navigator.db", "settings.db", "watched.db", "watched.db-shm", "watched.db-wal",
+    ]  # fmt: skip
+    planned = plan_files(LocalFS(), home, "backup", KM)[0]
+    assert FEN_DATA + "watched.db" in [member for _source, member in planned]  # and so in the space estimate
+    assert estimate_size(LocalFS(), home, "backup", KM) == sum(os.path.getsize(s) for s, _ in planned)
     assert validate_package(rep.zip_path, KM)[1] == []
 
 

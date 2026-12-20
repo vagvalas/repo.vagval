@@ -102,7 +102,7 @@ def test_a_hidden_second_button_cannot_be_clicked(fakes):
     assert ask(secondary=None) is True
 
 
-def test_onInit_fills_the_lists_once_and_focuses_after_filling(fakes):
+def test_oninit_fills_the_lists_once_and_focuses_after_filling(fakes):
     fakes.window_clicks = [("click", 110, 0)]  # the window stays open: doModal returns when the script ends
     dialog = ui.InfoDialog(ui.INFO_XML, ui.ADDON_FOLDER, "default", "1080i")
     dialog.set_content("Heading", "Summary", [("Left", ["a", "b"]), ("Right", ["c"])], "Continue", "Cancel", True)

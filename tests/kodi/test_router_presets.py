@@ -22,7 +22,6 @@ from vagval import PRESETS_URL
 from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallOutcome
 from vagval.core.record import read_json
-from vagval.core.reset import installed_addons, user_facing
 from vagval.core.presetrun import SetupResult
 from vagval.core.presets import parse_presets, preset_from_dict, preset_to_dict, select_parts
 from vagval.core.record import (
@@ -33,6 +32,7 @@ from vagval.core.record import (
     write_preset_marker,
     write_record,
 )
+from vagval.core.reset import installed_addons, user_facing
 from vagval.kodi import router, ui
 from vagval.kodi.router import route
 

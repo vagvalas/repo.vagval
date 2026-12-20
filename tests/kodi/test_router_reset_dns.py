@@ -40,7 +40,7 @@ pytestmark = pytest.mark.usefixtures("wizard")  # tests/kodi/conftest.py: the fa
 
 BASE = "plugin://plugin.program.vagval/"
 BASH_ID = "https://bash.ws/id"
-BASH_JSON = "https://bash.ws/dnsleak/test/8412345?json"
+BASH_JSON = "https://bash.ws/dnsleak/test/8d14529a476d4e17?json"
 LOCK = (10000, "vagval.firstrun")
 CR = "[CR]"
 BUSY = "The wizard is busy \u2014 wait for it to finish."
@@ -85,7 +85,7 @@ def rows(*owners):
 
 
 def serve_bash_ws(fakes, *owners):
-    fakes.opener.serve(BASH_ID, b"8412345")
+    fakes.opener.serve(BASH_ID, b"8d14529a476d4e17")
     fakes.opener.serve(BASH_JSON, rows(*owners))
 
 
@@ -243,7 +243,7 @@ def test_dns_check_shows_its_progress_and_looks_up_ten_names(fakes, lookups):
     route([BASE, "-1", "?action=dns"])
     assert fakes.progress[0] == ("create", ("VAGVAL Wizard", "Checking your DNS with bash.ws\u2026"))
     assert fakes.progress[-1] == ("close", ())
-    assert lookups == ["%d.8412345.bash.ws" % n for n in range(1, 11)]
+    assert lookups == ["%d.8d14529a476d4e17.bash.ws" % n for n in range(1, 11)]
 
 
 def test_dns_check_provider_shows_platform_help(fakes, fake_conditions):
@@ -324,8 +324,8 @@ def test_dns_check_with_zero_dns_rows_shows_couldnt_check_and_help(fakes, fake_c
 
 @pytest.mark.parametrize("id_body, json_body", [
     (b"<html>captive portal</html>", None),  # no test id
-    (b"8412345", b"<html>not json</html>"),  # HTML for the resolvers
-    (b"8412345", b'{"error": "rate limited"}'),  # JSON, but not the list of rows
+    (b"8d14529a476d4e17", b"<html>not json</html>"),  # HTML for the resolvers
+    (b"8d14529a476d4e17", b'{"error": "rate limited"}'),  # JSON, but not the list of rows
 ])  # fmt: skip
 def test_dns_check_with_an_unexpected_answer_never_says_ok(fakes, fake_conditions, id_body, json_body):
     fake_conditions({"System.Platform.Android"})

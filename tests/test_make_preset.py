@@ -6,7 +6,7 @@ import pytest
 from helpers import preset_dict
 
 import hub_fakes  # noqa: F401  (puts tools/ on sys.path)
-from hub_fakes import FakeNet
+from hub_fakes import FakeNet, addon_xml
 from presets_fixtures import (CATEGORIES, GUISETTINGS, NET, TIERS, build_profile, build_repo_root, settings_xml,
                               write_addon, write_json, write_text)
 
@@ -138,7 +138,7 @@ def test_a_blank_token_like_setting_is_dropped_not_refused(tmp_path, repo_root, 
     profile = build_profile(str(tmp_path), umbrella_extra='    <setting id="realdebrid.token"></setting>')
     assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
     out = capsys.readouterr().out
-    assert "realdebrid.token" not in json.dumps(preset_json(out))
+    assert "realdebrid.token" not in out
     assert "2 login settings" in out
 
 
@@ -195,6 +195,90 @@ def test_skin_settings_the_wizard_cannot_set_are_skipped(profile, repo_root, cap
     assert preset_json(out)["skin"]["settings"] == {"autoscroll": True}
 
 
+def test_login_ids_with_api_key_and_pass_spellings_are_refused(tmp_path, repo_root, capsys):
+    extra = '    <setting id="tmdb.api.key">k-123</setting>\n    <setting id="rd.pass">p-456</setting>'
+    profile = build_profile(str(tmp_path), umbrella_extra=extra)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 2
+    out = capsys.readouterr().out
+    assert "Settings that look like logins: plugin.video.umbrella:rd.pass, plugin.video.umbrella:tmdb.api.key" in out
+    assert "k-123" not in out and "p-456" not in out
+
+
+@pytest.mark.parametrize("where", ["layout", "skin", "guisettings"])
+def test_a_url_with_a_login_in_it_is_refused_without_its_value(tmp_path, repo_root, capsys, where):
+    url = "smb://owner:Hunter2@192.168.1.5/media/"
+    gui = GUISETTINGS + ([("videolibrary.source", url, False)] if where == "guisettings" else [])
+    extra = '    <setting id="library.source">%s</setting>' % url if where == "layout" else ""
+    profile = build_profile(str(tmp_path), guisettings=gui, umbrella_extra=extra)
+    if where == "skin":
+        write_text(os.path.join(profile, "userdata", "addon_data", "skin.confluence", "settings.xml"),
+                   settings_xml([("autoscroll", "true", False), ("background.source", url, False)]))
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 2
+    out = capsys.readouterr().out
+    entry = {"layout": "plugin.video.umbrella:library.source", "skin": "skin.confluence:background.source",
+             "guisettings": "guisettings:videolibrary.source"}[where]
+    assert "Settings that look like logins: %s" % entry in out
+    assert "Hunter2" not in out and "--- preset ---" not in out
+
+
+def test_file_smb_and_nfs_values_are_local_paths(tmp_path, repo_root, capsys):
+    extra = ('    <setting id="art.folder">file:///Users/owner/Pictures</setting>\n'
+             '    <setting id="nas.share">smb://nas/media</setting>\n'
+             '    <setting id="nas.video">NFS://192.168.1.5/volume1/video</setting>')
+    profile = build_profile(str(tmp_path), umbrella_extra=extra)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert preset_json(out)["addon_layouts"] == {"plugin.video.umbrella": {"sources.timeout": "30"}}
+    assert ("Dropped settings holding a local path: plugin.video.umbrella:art.folder, plugin.video.umbrella:nas.share, "
+            "plugin.video.umbrella:nas.video") in out
+    assert "/Users/owner" not in out and "192.168.1.5" not in out and "3 local-path settings" in out
+
+
+def test_kodi_settings_holding_local_paths_are_dropped(tmp_path, repo_root, capsys):
+    gui = GUISETTINGS + [("videolibrary.moviesetsfolder", "/Users/owner/Movie Sets", False),
+                         ("musiclibrary.artistsfolder", "C:\\Music\\Artists", False),
+                         ("subtitles.downloadfolder", "~/subs", False)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    p = preset_from_dict(preset_json(out))
+    assert p.kodi_settings == {"general.addonupdates": "2"}
+    assert p.subtitles == {"subtitles.languages": "English,Greek", "subtitles.fontsize": "44"}
+    assert ("Dropped settings holding a local path: guisettings:musiclibrary.artistsfolder, "
+            "guisettings:subtitles.downloadfolder, guisettings:videolibrary.moviesetsfolder") in out
+    assert "/Users/owner" not in out and "Artists" not in out and "3 local-path settings" in out
+
+
+def test_kodi_settings_that_look_like_logins_or_personal_data_are_refused(tmp_path, repo_root, capsys):
+    gui = GUISETTINGS + [("weather.owm.apikey", "w-123", False), ("myradio.account", "someone", False)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 2
+    out = capsys.readouterr().out
+    assert "Settings that look like logins: guisettings:weather.owm.apikey" in out
+    assert "Settings that look personal: guisettings:myradio.account" in out
+    assert "w-123" not in out and "someone" not in out and not os.path.exists(presets_path(repo_root))
+
+
+def test_parental_pin_and_smb_client_settings_never_appear(tmp_path, repo_root, capsys):
+    gui = GUISETTINGS + [("pvrparental.enabled", "true", False), ("pvrparental.pin", "1234", False),
+                         ("smb.workgroup", "HOME", False), ("smb.winsserver", "192.168.1.1", False)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert preset_from_dict(preset_json(out)).kodi_settings == {"general.addonupdates": "2"}
+    assert "1234" not in out and "HOME" not in out and "7 device or remote-access settings" in out
+
+
+def test_dependencies_are_named_as_left_out(profile, repo_root, capsys):
+    write_addon(profile, "script.module.optional")
+    write_text(os.path.join(profile, "addons", "plugin.video.thecrew", "addon.xml"),
+               addon_xml("plugin.video.thecrew", "1.0.0", requires=[("script.module.optional", None, True)]))
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert ("Left out as dependencies: context.seren, script.module.optional, script.module.requests, "
+            "script.module.tulip") in out
+
+
 def test_keepmap_logins_are_dropped(profile, repo_root, capsys):
     make_preset.main(make_args(profile, repo_root), net=NET)
     assert "trakt.token" not in json.dumps(printed(capsys))
@@ -208,17 +292,27 @@ def test_device_and_remote_settings_never_appear(profile, repo_root, capsys):
 
 def test_write_merges_and_bumps_the_version(profile, repo_root, capsys):
     other = preset_dict(id="other", name="Other")
-    old = preset_dict(version="1.0.3", addons=[])
+    old = preset_dict(version="1.0.3")  # hand-curated: addon names, replaces, a login hint and a description
     write_json(presets_path(repo_root), {"schema": 1, "presets": [other, old]})
     assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
     out = capsys.readouterr().out
     assert "Wrote confluence-gr v1.0.4 to %s" % presets_path(repo_root) in out
-    assert preset_json(out)["version"] == "1.0.4"
+    shown = preset_json(out)
+    assert shown["version"] == "1.0.4" and shown["description"] == old["description"]
     with open(presets_path(repo_root), "rb") as fh:
         presets, problems = parse_presets(fh.read())
     assert problems == [] and [p.id for p in presets] == ["other", "confluence-gr"]
     assert presets[0] == preset_from_dict(other) and presets[1].version == "1.0.4"
-    assert [a.id for a in presets[1].addons][0] == "plugin.video.alivegr"
+    assert presets[1] == preset_from_dict(shown)
+    addons = {a.id: a for a in presets[1].addons}
+    assert list(addons) == ["plugin.video.alivegr", "plugin.video.seren", "plugin.video.umbrella",
+                            "service.subtitles.greeksubs"]
+    assert (addons["plugin.video.alivegr"].name, addons["plugin.video.alivegr"].replaces) == (
+        "AliveGR", ("plugin.video.AliveGR",))
+    assert addons["plugin.video.umbrella"].login_hint == old["addons"][1]["login_hint"]
+    assert addons["service.subtitles.greeksubs"].name == "GreekSubs"
+    assert (addons["plugin.video.seren"].name, addons["plugin.video.seren"].replaces) == ("", ())
+    assert presets[1].description == old["description"]
 
     with open(presets_path(repo_root), "rb") as fh:
         before = fh.read()
@@ -227,6 +321,30 @@ def test_write_merges_and_bumps_the_version(profile, repo_root, capsys):
     assert "No changes; confluence-gr stays v1.0.4" in out and preset_json(out)["version"] == "1.0.4"
     with open(presets_path(repo_root), "rb") as fh:
         assert fh.read() == before
+
+
+def test_carried_fields_alone_are_no_change(profile, repo_root, capsys):
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    with open(presets_path(repo_root), encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["presets"][0]["description"] = "Hand-written"
+    doc["presets"][0]["addons"][0].update(name="AliveGR", replaces=["plugin.video.AliveGR"])
+    write_json(presets_path(repo_root), doc)
+    capsys.readouterr()
+    assert make_preset.main(make_args(profile, repo_root, "--write"), net=NET) == 0
+    out = capsys.readouterr().out
+    assert "No changes; confluence-gr stays v1.0.0" in out
+    assert preset_json(out)["description"] == "Hand-written"
+    assert preset_json(out)["addons"][0]["replaces"] == ["plugin.video.AliveGR"]
+
+
+def test_a_given_description_replaces_the_old_one(profile, repo_root, capsys):
+    write_json(presets_path(repo_root), {"schema": 1, "presets": [preset_dict(version="1.0.3")]})
+    assert make_preset.main(make_args(profile, repo_root, "--write", "--description", "New words"), net=NET) == 0
+    with open(presets_path(repo_root), "rb") as fh:
+        presets, _ = parse_presets(fh.read())
+    assert (presets[0].description, presets[0].version) == ("New words", "1.0.4")
+    assert presets[0].addons[0].replaces == ("plugin.video.AliveGR",)
 
 
 def test_write_new_preset_starts_at_1_0_0(profile, repo_root, capsys):
@@ -303,6 +421,14 @@ def test_a_kodi_major_without_exactly_one_tier_is_a_problem(tmp_path, profile, c
     argv[argv.index("21")] = "22"
     assert make_preset.main(argv, net=NET) == 3
     assert "Kodi 22" in capsys.readouterr().out
+
+
+def test_a_kodi_major_with_several_tiers_is_a_problem(tmp_path, profile, capsys):
+    tiers = [("nexus", "19.90.0", "21.0.0")] + [t for t in TIERS if t[0] != "nexus"]
+    repo_root = build_repo_root(str(tmp_path), tiers=tiers)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 3
+    out = capsys.readouterr().out
+    assert "Kodi 21" in out and "found 2: nexus, omega" in out and "--- preset ---" not in out
 
 
 @pytest.mark.parametrize("change", [

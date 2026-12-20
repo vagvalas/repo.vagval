@@ -9,17 +9,20 @@ It reads the profile (never changes it) and prints the preset for review:
   repo serve for that Kodi version, each with its category from presets/categories.json. Addons served nowhere are
   reported and left out; with --offline Kodi's repo is not read and addons found nowhere else are kept, unverified
   until CI checks Kodi's repo;
+  Installed addons another installed addon requires are named as dependencies and left out;
 - the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
   settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists,
-  nor skin and layout settings that hold a local path (/..., ~..., C:\\..., \\\\server...; special:// stays), nor
-  skin settings the wizard cannot set.
+  nor settings that hold a local path (/..., ~..., C:\\..., \\\\server..., file://, smb://, nfs://; special:// stays),
+  nor skin settings the wizard cannot set.
 
-With --write it merges the preset into presets/presets.json: the same id is replaced in place and its version
-bumped when anything changed; a new id starts at 1.0.0. It never commits or pushes.
+With --write it merges the preset into presets/presets.json: the same id is replaced in place, keeping the addon
+names, replaces and login hints written there by hand (and the description, when --description is not given), and
+its version is bumped when anything else changed; a new id starts at 1.0.0. It never commits or pushes.
 
-Exit codes: 0 ok; 2 a skin or layout setting that looks like a login or personal data (a user name, an e-mail
-address, an account; named, never its value); 3 anything else that went wrong (a bad option, an unreadable profile,
-keepmap, categories or presets file, addons without a category, a --layouts addon that is not installed).
+Exit codes: 0 ok; 2 a setting that looks like a login (by its id, or a URL with a user name in it) or like personal
+data (a user name, an e-mail address, an account), named, never its value; 3 anything else that went wrong (a bad
+option, an unreadable profile, keepmap, categories or presets file, addons without a category, a --layouts addon that
+is not installed).
 
 This is a thin command line over vagval.core, which holds the rules. Python 3.8 or newer.
 """
@@ -42,7 +45,13 @@ for _path in (_TOOLS, _LIB):
 from hublib.config import ConfigError, load_config  # noqa: E402
 from hublib.feeds import FeedError, Net  # noqa: E402
 from presetlib.indexes import available_ids, near_miss, tiers_for_range  # noqa: E402
-from presetlib.privacy import local_path_settings, personal_problems, without_local_paths  # noqa: E402
+from presetlib.privacy import (  # noqa: E402
+    has_url_login,
+    local_path_settings,
+    personal_problems,
+    url_login_problems,
+    without_local_paths,
+)
 from vagval.core.fs import LocalFS  # noqa: E402
 from vagval.core.keepmap import KeepMap, KeepmapError, credential_problems, load_keepmap, without_logins  # noqa: E402
 from vagval.core.overlay import extract_overlay  # noqa: E402
@@ -52,6 +61,7 @@ from vagval.core.presets import (  # noqa: E402
     PresetError,
     SkinPart,
     dump_presets,
+    find_preset,
     parse_presets,
     preset_from_dict,
     preset_to_dict,
@@ -78,6 +88,8 @@ _LANGUAGE_KEY = "locale.language"
 _SUBTITLE_LANGUAGE = "locale.subtitlelanguage"
 # A skin setting id the wizard can set (it ends up inside a Skin.* builtin): vagval.core.presets' own rule.
 _SKIN_SETTING_ID = re.compile(r"[A-Za-z0-9_.\-]+")
+# How Kodi's own settings (guisettings.xml) are named in the maker's messages: "guisettings:<setting id>".
+_KODI_SETTINGS = "guisettings"
 
 SettingValue = Union[str, bool]
 
@@ -102,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--preset", required=True, metavar="ID", help="preset id, e.g. vagval-confluence")
     p.add_argument("--name", required=True, help="display name")
     p.add_argument("--kodi", required=True, type=int, choices=KODI_MAJORS, help="Kodi major release it is for")
-    p.add_argument("--description", default="")
+    p.add_argument("--description", help="short description (default: the one presets.json already has, or none)")
     p.add_argument("--layouts", default="", metavar="IDS",
                    help="comma-separated addon ids whose settings the preset carries")
     p.add_argument("--write", action="store_true", help="merge the preset into the presets file")
@@ -118,17 +130,27 @@ def _parser() -> argparse.ArgumentParser:
 # ---- reading the profile ---------------------------------------------------------------------------
 
 
+def _split_addons(installed: Dict[str, AddonInfo], builtin: FrozenSet[str]) -> Tuple[List[str], List[str]]:
+    """(top-level addons, dependencies), both as addon.xml spells the ids, sorted. Candidates are the installed
+    addons except skins, language resources, repositories, the wizard and its own addons, binary and unreadable
+    addons, and the ids Kodi bundles (builtin); a candidate any installed addon requires (optional imports included)
+    is a dependency, the others are top-level."""
+    required = {req.lower() for info in installed.values() for req in info.requires}
+    bundled = {b.lower() for b in builtin}
+    top = []  # type: List[str]
+    dependencies = []  # type: List[str]
+    for key, info in installed.items():
+        if key in _NEVER or key in bundled or key.startswith(_NOT_ADDON_PARTS) or not info.readable or info.binary:
+            continue
+        (dependencies if key in required else top).append(info.addon_id)
+    return sorted(top), sorted(dependencies)
+
+
 def top_level_addons(installed: Dict[str, AddonInfo], builtin: FrozenSet[str]) -> List[str]:
     """The installed addons no installed addon requires, as addon.xml spells their ids, sorted; without skins,
     language resources, repositories, the wizard and its own addons, binary and unreadable addons, and the ids Kodi
     bundles (builtin)."""
-    required = {req.lower() for info in installed.values() for req in info.requires}
-    bundled = {b.lower() for b in builtin}
-    return sorted(
-        info.addon_id for key, info in installed.items()
-        if key not in required and key not in _NEVER and key not in bundled and not key.startswith(_NOT_ADDON_PARTS)
-        and info.readable and not info.binary
-    )  # fmt: skip
+    return _split_addons(installed, builtin)[0]
 
 
 def _settings(data: bytes) -> List[ET.Element]:
@@ -203,12 +225,30 @@ def bump_version(version: str) -> str:
     return ".".join(parts)
 
 
-def merge_into(doc: Optional[bytes], preset: Preset) -> Tuple[bytes, str, bool]:
+def _carry_over(old: Preset, new: Preset, keep_description: bool) -> Preset:
+    """new with what the owner wrote by hand in old: the name, replaces and login hint of every addon still in the
+    preset (ids compared ignoring case; a value new has itself wins), and old's description when keep_description."""
+    by_id = {a.id.lower(): a for a in old.addons}
+    addons = []  # type: List[PresetAddon]
+    for addon in new.addons:
+        was = by_id.get(addon.id.lower())
+        if was is not None:
+            addon = dataclasses.replace(
+                addon, name=addon.name or was.name, login_hint=addon.login_hint or was.login_hint,
+                replaces=addon.replaces or tuple(r for r in was.replaces if r != addon.id),
+            )
+        addons.append(addon)
+    return dataclasses.replace(new, addons=tuple(addons),
+                               description=old.description if keep_description else new.description)
+
+
+def merge_into(doc: Optional[bytes], preset: Preset, keep_description: bool = False) -> Tuple[bytes, str, bool]:
     """(new document, version written, changed): the presets file doc (None when there is none yet) with preset in
-    it. A preset with the same id is replaced in place; its version goes up only when anything other than the
-    version differs (otherwise doc comes back unchanged). A new id is added at the end with version 1.0.0. preset's
-    own version is ignored. Raises PresetError when doc is not a presets file or holds an invalid preset, so a file
-    that needs fixing by hand is never overwritten."""
+    it. A preset with the same id is replaced in place, keeping the addon names, replaces and login hints written in
+    the old entry (and its description, when keep_description); its version goes up only when anything other than
+    the version and those kept fields differs (otherwise doc comes back unchanged). A new id is added at the end with
+    version 1.0.0. preset's own version is ignored. Raises PresetError when doc is not a presets file or holds an
+    invalid preset, so a file that needs fixing by hand is never overwritten."""
     presets = []  # type: List[Preset]
     if doc is not None:
         presets, problems = parse_presets(doc)
@@ -217,9 +257,10 @@ def merge_into(doc: Optional[bytes], preset: Preset) -> Tuple[bytes, str, bool]:
     for index, old in enumerate(presets):
         if old.id != preset.id:
             continue
-        if dataclasses.replace(preset, version=old.version) == old:
+        merged = _carry_over(old, preset, keep_description)
+        if dataclasses.replace(merged, version=old.version) == old:
             return doc or b"", old.version, False
-        presets[index] = dataclasses.replace(preset, version=bump_version(old.version))
+        presets[index] = dataclasses.replace(merged, version=bump_version(old.version))
         return dump_presets(presets), presets[index].version, True
     presets.append(dataclasses.replace(preset, version=FIRST_VERSION))
     return dump_presets(presets), FIRST_VERSION, True
@@ -277,7 +318,7 @@ def _count(n: int, what: str) -> str:
 
 @dataclasses.dataclass
 class _LeftOut:
-    """What skin and layout settings lose on their way into a public preset ("addon:setting" entries, no values)."""
+    """What settings lose on their way into a public preset ("addon:setting" entries, no values)."""
 
     logins: List[str] = dataclasses.field(default_factory=list)  # refused
     personal: List[str] = dataclasses.field(default_factory=list)  # refused
@@ -288,14 +329,15 @@ class _LeftOut:
 def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
                    left: _LeftOut) -> Dict[str, SettingValue]:
     """The values a public preset may carry. The ids the keepmap lists for the addon are left out; anything else
-    that holds a login is refused (left.logins); then settings holding a local path are left out and the rest that
-    look personal are refused (left.personal)."""
+    that holds a login, by its id or as a URL with a user name in it, is refused (left.logins); then settings holding
+    a local path are left out and the rest that look personal are refused (left.personal)."""
     entry = km.get(addon_id)
     listed = set(entry.settings) if entry is not None else set()
     rest = {k: v for k, v in values.items() if k not in listed}
-    left.logins.extend(credential_problems(addon_id, rest, km))
+    left.logins.extend(sorted(set(credential_problems(addon_id, rest, km)) | set(url_login_problems(addon_id, rest))))
     kept = without_logins(addon_id, rest, km)
     left.login_count += len(values) - len(kept)
+    kept = {k: v for k, v in kept.items() if not has_url_login(v)}  # refused above; named once, not as a path too
     left.local_paths.extend(local_path_settings(addon_id, kept))
     kept = without_local_paths(kept)
     left.personal.extend(personal_problems(addon_id, kept))
@@ -331,7 +373,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     sources_path = args.sources or os.path.join(root, "hub", "sources.json")
     kodi_min, kodi_max = kodi_range_for_major(args.kodi)
     try:  # the options a preset needs, checked by the catalog's own rules before anything is read
-        preset_from_dict({"id": args.preset, "name": args.name, "description": args.description,
+        preset_from_dict({"id": args.preset, "name": args.name, "description": args.description or "",
                           "version": FIRST_VERSION, "kodi": {"min": kodi_min, "max": kodi_max}})
     except PresetError as exc:
         raise _Problem("the options do not make a valid preset: %s" % exc)
@@ -378,7 +420,9 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
         available = available_ids(root, config, tier, net, offline=args.offline)
     except (OSError, FeedError) as exc:
         raise _Problem("cannot read the addon indexes for Kodi tier %s: %s" % (tier.name, exc))
-    top = top_level_addons(installed, config.builtin)
+    top, dependencies = _split_addons(installed, config.builtin)
+    if dependencies:
+        print("Left out as dependencies: %s" % ", ".join(dependencies))
     unknown = [i for i in top if i not in available.sources]
     if unknown and args.offline:
         print("Kept, unverified until CI checks Kodi's repo for Kodi %d: %s" % (args.kodi, ", ".join(unknown)))
@@ -395,8 +439,10 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
         return _fail("No category for: %s \u2014 add them to %s" % (", ".join(uncategorised), categories_path))
     kept.sort(key=lambda i: (order.index(category_of[i]), i))
 
-    # Skin and layout settings, without logins, local paths or personal data.
+    # Kodi, skin and layout settings, without logins, local paths or personal data.
     left = _LeftOut()
+    language, subtitles, kodi_settings = (  # type: ignore  # text values in, text values out
+        _public_values(_KODI_SETTINGS, part, km, left) for part in (language, subtitles, kodi_settings))
     skin_path = os.path.join(userdata, "addon_data", skin_id, "settings.xml")
     try:
         skin_values = read_skin_settings(_read(skin_path, "the skin settings")) if os.path.exists(skin_path) else {}
@@ -416,19 +462,18 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
             raise _Problem("cannot use %s: %s" % (path, exc))
         layout = _public_values(addon_id, dict(values), km, left)
         layouts[addon_id] = dict(layout)  # type: ignore  # read_addon_settings gives text values only
-    if left.local_paths:
-        print("Dropped settings holding a local path: %s" % ", ".join(left.local_paths))
-    if left.logins:
-        print("Settings that look like logins: %s" % ", ".join(left.logins))
-    if left.personal:
-        print("Settings that look personal: %s" % ", ".join(left.personal))
+    for label, entries in (("Dropped settings holding a local path", left.local_paths),
+                           ("Settings that look like logins", left.logins),
+                           ("Settings that look personal", left.personal)):
+        if entries:
+            print("%s: %s" % (label, ", ".join(sorted(set(entries)))))
     if left.logins or left.personal:
         print("A public preset must not carry logins or personal data: clear them in the profile, or add them to "
               "the keepmap (%s), then run again." % keepmap_path)
         return EXIT_CREDENTIALS
 
     preset = Preset(
-        id=args.preset, name=args.name, description=args.description, version=FIRST_VERSION,
+        id=args.preset, name=args.name, description=args.description or "", version=FIRST_VERSION,
         kodi_min=kodi_min, kodi_max=kodi_max,
         addons=tuple(PresetAddon(i, category_of[i]) for i in kept),
         skin=SkinPart(skin_id, skin_settings), language=language, subtitles=subtitles,
@@ -439,11 +484,13 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     except PresetError as exc:
         raise _Problem("the profile does not make a valid preset: %s" % exc)
     existing = _read(presets_path, "the presets file") if os.path.exists(presets_path) else None
-    try:  # also on a dry run, so the preset printed carries the version --write would give it
-        document, version, changed = merge_into(existing, preset)
+    try:  # also on a dry run, so the preset printed is the one --write writes (version, kept hand-written fields)
+        document, version, changed = merge_into(existing, preset, keep_description=args.description is None)
+        merged = find_preset(parse_presets(document)[0], preset.id)
     except PresetError as exc:
         raise _Problem("cannot use the presets file %s: %s" % (presets_path, exc))
-    preset = dataclasses.replace(preset, version=version)
+    assert merged is not None  # merge_into has just put it there
+    preset = merged
 
     print("--- preset ---")
     print(json.dumps(preset_to_dict(preset), indent=2, ensure_ascii=False))

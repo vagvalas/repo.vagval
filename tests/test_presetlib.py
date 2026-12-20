@@ -9,7 +9,8 @@ from presets_fixtures import NET, build_repo_root
 from hublib.config import load_config
 from hublib.feeds import FeedError
 from presetlib.indexes import Available, available_ids, near_miss, tiers_for_range
-from presetlib.privacy import is_local_path, local_path_settings, personal_problems, without_local_paths
+from presetlib.privacy import (is_local_path, local_path_settings, personal_problems, url_login_problems,
+                               without_local_paths)
 
 
 @pytest.fixture
@@ -74,7 +75,9 @@ def test_near_miss_of_a_plain_record():
 @pytest.mark.parametrize("value, expected", [
     ("/Users/x/Downloads", True), ("~/Pictures", True), ("\\\\nas\\media", True), ("C:\\Kodi", True),
     ("c:/kodi", True), ("  /srv/media", True), ("special://profile/x", False), ("x", False), ("", False),
-    ("http://example.org/a", False), ("smb://nas/media", False), ("C:", False), (True, False),
+    ("http://example.org/a", False), ("C:", False), (True, False),
+    ("file:///Users/owner/Pictures", True), ("smb://nas/media", True), ("SMB://nas/media", True),
+    ("nfs://192.168.1.5/volume1/video", True), ("NFS://nas/x", True), ("ftp://example.org/x", False),
 ])
 def test_is_local_path(value, expected):
     assert is_local_path(value) is expected
@@ -93,3 +96,11 @@ def test_personal_problems_name_filled_personal_ids_only():
     assert personal_problems("plugin.video.x", values) == [
         "plugin.video.x:E-Mail", "plugin.video.x:OS_User_Name", "plugin.video.x:account.id",
         "plugin.video.x:contact.email", "plugin.video.x:trakt.username"]
+
+
+def test_url_login_problems_name_any_scheme_with_a_user_part():
+    values = {"src": "smb://owner:Hunter2@192.168.1.5/media/", "feed": "https://user@example.org/x",
+              "list": "a.m3u, ftp://u:p@host/b", "Up": "HTTP://x:y@h", "plain": "https://example.org/@x",
+              "mail": "me@example.org", "special": "special://profile/x", "blank": "", "on": True}
+    assert url_login_problems("plugin.video.x", values) == [
+        "plugin.video.x:Up", "plugin.video.x:feed", "plugin.video.x:list", "plugin.video.x:src"]

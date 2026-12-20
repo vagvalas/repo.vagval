@@ -33,9 +33,11 @@ STORES = ("xml", "db", "file")
 _DECLARATION = b'<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'
 _SAFE_ADDON_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
 _SQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-# A setting id that names some kind of login, and a value that is a switch or a number rather than one (v2's build
-# maker's patterns).
-_SUSPECT_SETTING_ID = re.compile(r"token|secret|passw|apikey|api_key|auth|refresh|cookie|session", re.IGNORECASE)
+# A setting id that names some kind of login (v2's build maker's patterns, plus api.key / api-key spellings and "pass"
+# as a whole word: rd.pass, but not bypass or passthrough), and a value that is a switch or a number rather than one.
+_SUSPECT_SETTING_ID = re.compile(
+    r"token|secret|passw|api[._-]?key|auth|refresh|cookie|session|(^|[._-])pass($|[._-])", re.IGNORECASE
+)
 _NOT_A_LOGIN_VALUE = re.compile(r"(true|false|[+-]?\d+(\.\d+)?)\Z", re.IGNORECASE)
 
 
@@ -522,8 +524,9 @@ def without_logins(addon_id: str, values: PresetValues, km: KeepMap) -> Dict[str
 def credential_problems(addon_id: str, values: PresetValues, km: KeepMap) -> List[str]:
     """The settings of one addon in values that hold a login, as sorted "addon_id:setting" entries (never a value):
     every id the keepmap lists for the addon with a value that is not blank, and every id that names some kind of
-    login (token, secret, passw, apikey, api_key, auth, refresh, cookie, session; any case) whose value is not blank,
-    not true/false and not a number."""
+    login (token, secret, passw, apikey / api_key / api.key / api-key, auth, refresh, cookie, session, or pass as a
+    whole word between dots, dashes or underscores; any case) whose value is not blank, not true/false and not a
+    number."""
     listed = _listed(addon_id, km)
     found = []  # type: List[str]
     for setting_id, value in values.items():

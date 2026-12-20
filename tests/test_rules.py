@@ -151,6 +151,12 @@ def test_repository_detection():
         "subtitles.custompath",
         "audiocds.recordingpath",
         "debug.screenshotpath",
+        "pvrparental.enabled",
+        "pvrparental.pin",
+        "pvrparental.duration",
+        "smb.workgroup",
+        "smb.winsserver",
+        "smb.minprotocol",
     ],
 )
 def test_excluded_settings(sid):
@@ -167,6 +173,7 @@ def test_kept_settings(sid):
 
 def test_setting_pattern_constants():
     assert "videoscreen.*" in DEVICE_SETTING_PATTERNS and "*password*" in PRIVATE_SETTING_PATTERNS
+    assert {"pvrparental.*", "smb.*"} <= set(PRIVATE_SETTING_PATTERNS)
     assert {"audiooutput.*", "videoplayer.use*", "videoplayer.hqscalers", "*path"} <= set(DEVICE_SETTING_PATTERNS)
     assert {"audiooutput.audiodevice", "audiooutput.passthrough*", "videoplayer.adjustrefreshrate"} <= set(
         DEVICE_SETTING_PATTERNS
@@ -176,7 +183,8 @@ def test_setting_pattern_constants():
 
 def test_is_device_setting_is_the_device_list_only():
     assert all(is_device_setting(s) for s in ("audiooutput.audiodevice", "videoscreen.resolution", "subtitles.custompath"))
-    assert not any(is_device_setting(s) for s in ("services.webserver", "locale.language"))
+    assert not any(is_device_setting(s) for s in ("services.webserver", "locale.language", "smb.workgroup",
+                                                  "pvrparental.pin"))  # private, so a FULL reset clears them
 
 @pytest.mark.parametrize(
     "name",

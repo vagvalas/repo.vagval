@@ -380,6 +380,18 @@ def test_layout_never_writes_a_keepmap_login(tmp_path):
     assert not os.path.exists(os.path.join(paths.home, "userdata", "addon_data", "plugin.video.umbrella"))
 
 
+def test_layout_never_writes_a_setting_that_looks_like_a_login(tmp_path):
+    fs, paths = at(tmp_path)
+    layout = {"tmdb.api.key": "k-1", "rd.pass": "p-1", "bypass.mode": "auto", "sources.timeout": "30"}
+    local = preset_from_dict(preset_dict(addon_layouts={"plugin.video.umbrella": layout}))
+    write_preset_marker(fs, paths, PresetMarker(local.id, local.name, local.version, "on_top", ["layout:plugin.video.umbrella"],
+                                                preset_to_dict(select_parts(local, {"layout:plugin.video.umbrella"}))))
+    ops = FakePresetOps(present={"plugin.video.umbrella"})
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert ops.addon_settings == {("plugin.video.umbrella", "bypass.mode"): "auto",
+                                  ("plugin.video.umbrella", "sources.timeout"): "30"} and r.status == "ready"
+
+
 def test_layout_for_an_addon_that_is_not_installed_is_skipped(tmp_path):
     fs, paths = at(tmp_path)
     ops = FakePresetOps()

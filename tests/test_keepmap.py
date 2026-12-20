@@ -688,6 +688,17 @@ def test_credential_problems_skips_blank_logins_and_numbers():
                                                       "cache.refresh": "-1.5"}, KM) == ["plugin.video.seren:trakt.expires"]
 
 
+def test_login_ids_include_api_key_spellings_and_a_whole_word_pass():
+    values = {"tmdb.api.key": "k1", "api-key": "k2", "API_KEY": "k3", "rd.pass": "p1", "pass": "p2",
+              "ftp_pass_word": "p3", "bypass.mode": "auto", "passthrough": "on", "compass": "n",
+              "sources.timeout": "30"}  # fmt: skip
+    assert credential_problems("plugin.video.x", values, KM) == [
+        "plugin.video.x:API_KEY", "plugin.video.x:api-key", "plugin.video.x:ftp_pass_word", "plugin.video.x:pass",
+        "plugin.video.x:rd.pass", "plugin.video.x:tmdb.api.key"]
+    assert without_logins("plugin.video.x", values, KM) == {
+        "bypass.mode": "auto", "passthrough": "on", "compass": "n", "sources.timeout": "30"}
+
+
 def test_a_switch_is_never_a_login():
     assert credential_problems("plugin.video.umbrella", {"autorefresh": True}, KM) == []
     assert credential_problems("plugin.video.seren", {"trakt.refresh": False}, KM) == []

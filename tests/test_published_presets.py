@@ -1,0 +1,32 @@
+import json
+import os
+
+from helpers import read
+from vagval.core.presets import find_preset, parse_presets
+from vagval.core.versions import kodi_range_for_major
+
+import hub_fakes  # noqa: F401  (puts tools/ on sys.path)
+import check_presets
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def test_published_presets_parse_with_no_problems():
+    presets, problems = parse_presets(read(os.path.join(ROOT, "presets", "presets.json")))
+    p = find_preset(presets, "vagval-confluence")
+    assert problems == [] and p.skin.id == "skin.confluence" and (p.kodi_min, p.kodi_max) == kodi_range_for_major(21)
+
+
+def test_categories_cover_the_hub_video_and_subtitle_picks():
+    cats = json.loads(read(os.path.join(ROOT, "presets", "categories.json")))
+    picks = {i for s in json.loads(read(os.path.join(ROOT, "hub", "sources.json")))["sources"] for i in s["pick"]}
+    assert cats["categories"] == ["live", "series", "movies", "sports", "kids", "subtitles", "tools"]
+    assert {i for i in picks if not i.startswith("script.module.")} <= set(cats["addons"])
+
+
+def test_bundled_presets_copy_parses():
+    assert parse_presets(read(os.path.join(ROOT, "matrix", "plugin.program.vagval", "resources", "presets.json")))[1] == []
+
+
+def test_check_presets_passes_offline_on_the_published_files():
+    assert check_presets.main(["--repo-root", ROOT, "--offline"]) == 0

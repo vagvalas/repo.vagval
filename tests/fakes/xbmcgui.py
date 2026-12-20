@@ -1,5 +1,9 @@
 """Fake xbmcgui: dialogs are recorded in STATE.dialogs (and STATE.progress for DialogProgress, STATE.progress_bg for
-DialogProgressBG), questions are answered from the shared state, window properties live in STATE.window_props."""
+DialogProgressBG), questions are answered from the shared state, window properties live in STATE.window_props. A
+WindowXMLDialog loads its controls from the addon's real skin XML and plays STATE.window_clicks."""
+
+import os
+import xml.etree.ElementTree as ET
 
 from fakestate import STATE
 
@@ -134,3 +138,185 @@ class Window:
 
     def clearProperty(self, key):
         STATE.window_props.pop((self._id, key.lower()), None)
+
+
+# ---- windows from an addon's skin XML (WindowXMLDialog) -------------------------------------------------
+
+ACTION_PREVIOUS_MENU, ACTION_NAV_BACK = 10, 92
+
+
+class Action:
+    def __init__(self, action_id):
+        self._id = action_id
+
+    def getId(self):
+        return self._id
+
+
+class Control:
+    def __init__(self, control_id):
+        self._id = control_id
+
+    def getId(self):
+        return self._id
+
+
+class ControlLabel(Control):
+    def __init__(self, control_id):
+        super().__init__(control_id)
+        self._label = ""
+
+    def setLabel(self, label="", *args, **kwargs):
+        self._label = label
+
+    def getLabel(self):
+        return self._label
+
+
+class ControlButton(ControlLabel):
+    pass
+
+
+class ControlList(Control):
+    """A list control: its items are the ListItem objects added (so a property set on one shows in the list), and
+    calls records ("reset",), ("addItems", n) and ("addItem",) in order, so a test can tell the list was rebuilt."""
+
+    def __init__(self, control_id):
+        super().__init__(control_id)
+        self._items = []
+        self._selected = -1
+        self.calls = []
+
+    def reset(self):
+        self.calls.append(("reset",))
+        self._items, self._selected = [], -1
+
+    def addItem(self, item):
+        self.calls.append(("addItem",))
+        self._add(item)
+
+    def addItems(self, items):
+        items = list(items)
+        self.calls.append(("addItems", len(items)))
+        for item in items:
+            self._add(item)
+
+    def _add(self, item):
+        self._items.append(item if isinstance(item, ListItem) else ListItem(str(item)))
+        if self._selected < 0:
+            self._selected = 0
+
+    def size(self):
+        return len(self._items)
+
+    def getListItem(self, index):
+        if not 0 <= index < len(self._items):
+            raise RuntimeError("Index out of range")
+        return self._items[index]
+
+    def getSelectedPosition(self):
+        return self._selected
+
+    def selectItem(self, item):
+        if 0 <= item < len(self._items):
+            self._selected = item
+
+
+_CONTROL_TYPES = {"label": ControlLabel, "button": ControlButton, "list": ControlList}
+
+
+def _load_controls(xml_path):
+    """id -> fake control of every control with an id in the window XML (another type: a plain Control)."""
+    controls = {}
+    for element in ET.parse(xml_path).getroot().iter("control"):
+        if element.get("id"):
+            control_id = int(element.get("id"))
+            controls[control_id] = _CONTROL_TYPES.get(element.get("type"), Control)(control_id)
+    return controls
+
+
+class WindowXMLDialog:
+    """A dialog from an addon's skin XML, as Kodi finds it: <scriptPath>/resources/skins/<defaultSkin>/<defaultRes>/
+    <xmlFilename> (no skin of ours has it); a missing file raises RuntimeError, as Kodi's constructor does. Its
+    controls are those the XML declares with an id; they exist from doModal on (getControl raises before, as in Kodi).
+
+    doModal runs onInit, records the window in STATE.dialogs ({"kind": "window", "xml", "heading": control 1's label,
+    "options": the labels of list 100, "preselect": the indices of its items whose "checked" property is "true"}), then
+    plays STATE.window_clicks, each step used once: ("click", control id, position or None) selects the position in a
+    list, then calls onClick; ("action", action id) calls onAction. With no steps it answers as the multiselect fake
+    did, by STATE.multiselect_answer: "preselect" clicks OK (201) as it is, None clicks Cancel (202), a list sets
+    exactly those rows "checked" and clicks OK. doModal returns once the window is closed or the steps are used up.
+    """
+
+    def __init__(self, xmlFilename, scriptPath, defaultSkin="Default", defaultRes="720p", isMedia=False):
+        self._xml = xmlFilename
+        self._path = os.path.join(scriptPath, "resources", "skins", defaultSkin, defaultRes, xmlFilename)
+        if not os.path.isfile(self._path):
+            raise RuntimeError("XML File for Window is missing")
+        self._controls = None
+        self._open = False
+
+    def getControl(self, iControlId):
+        control = (self._controls or {}).get(iControlId)
+        if control is None:
+            raise RuntimeError("Non-Existent Control %d" % iControlId)
+        return control
+
+    def onInit(self):
+        pass
+
+    def onClick(self, controlId):
+        pass
+
+    def onAction(self, action):
+        if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
+            self.close()
+
+    def close(self):
+        self._open = False
+
+    def doModal(self):
+        self._controls = _load_controls(self._path)
+        self._open = True
+        self.onInit()
+        STATE.dialogs.append(self._record())
+        if not STATE.window_clicks:
+            self._answer_as_multiselect()
+        while self._open and STATE.window_clicks:
+            step = STATE.window_clicks.pop(0)
+            if step[0] == "click":
+                _, control_id, position = step
+                if position is not None:
+                    self.getControl(control_id).selectItem(position)
+                self.onClick(control_id)
+            elif step[0] == "action":
+                self.onAction(Action(step[1]))
+            else:
+                raise ValueError("unknown window step %r" % (step,))
+        self._open = False
+
+    def _rows(self):
+        listing = self._controls.get(100)
+        if not isinstance(listing, ControlList):
+            return []
+        return [listing.getListItem(n) for n in range(listing.size())]
+
+    def _record(self):
+        heading = self._controls.get(1)
+        rows = self._rows()
+        return {
+            "kind": "window", "xml": self._xml, "message": "",
+            "heading": heading.getLabel() if isinstance(heading, ControlLabel) else "",
+            "options": [item.getLabel() for item in rows],
+            "preselect": [n for n, item in enumerate(rows) if item.getProperty("checked") == "true"],
+        }  # fmt: skip
+
+    def _answer_as_multiselect(self):
+        answer = STATE.multiselect_answer
+        if answer is None:
+            self.onClick(202)
+            return
+        if answer != "preselect":
+            for n, item in enumerate(self._rows()):
+                item.setProperty("checked", "true" if n in answer else "false")
+        self.onClick(201)

@@ -79,6 +79,12 @@ def dialogs(kind):
     return [d for d in STATE.dialogs if d["kind"] == kind]
 
 
+def checklists():
+    """The preset checklist dialogs shown (ui.ChecklistDialog, never Kodi's multiselect fallback)."""
+    assert dialogs("multiselect") == []
+    return [d for d in dialogs("window") if d["xml"] == "vagval-checklist.xml"]
+
+
 def messages(kind="ok"):
     return [d["message"] for d in dialogs(kind)]
 
@@ -228,7 +234,7 @@ def test_a_bad_preset_in_the_catalog_is_logged_and_left_out(fakes):
 def test_checklist_starts_all_ticked_with_category_rows(fakes):
     fakes.multiselect_answer = None
     install_preset()
-    d = dialogs("multiselect")[0]
+    d = checklists()[0]
     assert d["heading"] == "Untick what you don't want" and d["options"] == ROWS
     assert d["preselect"] == list(range(11)) and not os.path.exists(paths().preset_marker)
     assert dialogs("select") == [] and LOCK not in fakes.window_props
@@ -246,6 +252,37 @@ def test_a_category_row_without_its_addons_is_nothing_ticked(fakes):
     assert fakes.dialogs[-1]["message"] == "Nothing is ticked." and dialogs("select") == []
 
 
+def test_the_checklist_dialogs_ticks_choose_what_on_top_applies(fakes):
+    """Clicks in the checklist dialog: the three category rows (each unticks its addon rows), Skin, Language, Kodi
+    settings and Umbrella's settings; then OK. Only Subtitles is left, so On top applies only subtitle settings."""
+    fakes.window_clicks = [("click", 100, row) for row in (0, 2, 4, 6, 7, 9, 10)] + [("click", 201, None)]
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    fakes.yesno_answer = False  # never a retry
+    install_preset()
+    assert len(checklists()) == 1
+    assert messages("yesno") == [SETTINGS_ONLY] and set_ids() == SUBTITLE_SETTINGS and installs() == []
+    assert read_record(LocalFS(), paths()).parts == ["subtitles"]
+
+
+def test_an_addon_unticked_in_the_checklist_dialog_stays_on_a_smart_reset(fakes):
+    """A click on AliveGR's row unticks it (and the Live TV row, whose only addon it is): the smart reset keeps it
+    and removes the rest, Umbrella among them."""
+    fakes.window_clicks = [("click", 100, 1), ("click", 201, None)]
+    fakes.select_answers = [1]
+    fakes.yesno_answers([False])
+    install_preset()
+    question = messages("yesno")[0]
+    assert "plugin.video.umbrella" in question and "these addons: plugin.video.alivegr" in question
+
+
+def test_back_in_the_checklist_dialog_stops_the_preset(fakes):
+    fakes.window_clicks = [("action", 92)]
+    install_preset()
+    assert len(checklists()) == 1 and dialogs("select") == [] and messages() == []
+    assert not os.path.exists(paths().preset_marker) and LOCK not in fakes.window_props
+
+
 def test_the_mode_question_offers_on_top_and_smart_reset(fakes):
     fakes.multiselect_answer = [8]  # select_answers is empty: the question is cancelled
     install_preset()
@@ -259,20 +296,20 @@ def test_the_mode_question_offers_on_top_and_smart_reset(fakes):
 
 def test_a_preset_that_left_the_catalog(fakes):
     install_preset("gone-preset")
-    assert messages() == ["That preset isn't in the list any more."] and dialogs("multiselect") == []
+    assert messages() == ["That preset isn't in the list any more."] and checklists() == []
 
 
 def test_a_preset_for_another_kodi_is_refused_before_the_checklist(fakes):
     fakes.kodi_version("20.2.0")
     install_preset()
-    assert messages() == ["This preset isn't made for your Kodi version."] and dialogs("multiselect") == []
+    assert messages() == ["This preset isn't made for your Kodi version."] and checklists() == []
 
 
 def test_presets_unreachable_when_a_preset_is_clicked(fakes, monkeypatch, tmp_path):
     del fakes.opener.routes[PRESETS_URL]
     monkeypatch.setattr(ui, "BUNDLED_PRESETS", str(tmp_path / "missing.json"))
     install_preset()
-    assert messages() == [UNREACHABLE] and dialogs("multiselect") == []
+    assert messages() == [UNREACHABLE] and checklists() == []
 
 
 # ---- on top ----------------------------------------------------------------------------------------
@@ -570,7 +607,7 @@ def test_offline_installs_are_refused(fakes):
 def test_a_second_install_waits_for_the_first(fakes):
     fakes.window_props[LOCK] = "install"
     install_preset()
-    assert fakes.dialogs[-1]["message"] == BUSY and dialogs("multiselect") == []
+    assert fakes.dialogs[-1]["message"] == BUSY and checklists() == []
     assert fakes.opener.requests == [] and fakes.window_props[LOCK] == "install"
 
 
@@ -816,7 +853,7 @@ def waiting_setup(name="Confluence GR"):
 def test_a_preset_is_refused_before_the_checklist_while_a_setup_waits(fakes, name, shown):  # M6
     before = waiting_setup(name)
     install_preset()
-    assert messages() == [FINISH_FIRST.format(name=shown)] and dialogs("multiselect") == []
+    assert messages() == [FINISH_FIRST.format(name=shown)] and checklists() == []
     with open(paths().preset_marker, "rb") as fh:
         assert fh.read() == before  # the waiting setup is left as it was
     assert LOCK not in fakes.window_props
@@ -827,7 +864,7 @@ def test_a_damaged_marker_does_not_stop_a_preset(fakes):  # M6
         fh.write(b"{not json")
     fakes.multiselect_answer = None  # the checklist comes up; cancelled
     install_preset()
-    assert len(dialogs("multiselect")) == 1 and messages() == []
+    assert len(checklists()) == 1 and messages() == []
 
 
 def test_a_retry_is_refused_while_a_setup_waits(fakes, monkeypatch):  # M6

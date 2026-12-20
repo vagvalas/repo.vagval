@@ -549,8 +549,8 @@ def _install_preset(preset_id: str) -> None:
         ui.ok(text(S.WRONG_KODI))
         return
     rows = checklist_rows(preset)
-    selected = xbmcgui.Dialog().multiselect(text(S.CHECKLIST), ui.checklist_labels(rows),
-                                            preselect=list(range(len(rows))))  # fmt: skip
+    selected = ui.choose_parts(text(S.CHECKLIST), ui.checklist_labels(rows), [row.kind for row in rows],
+                               list(range(len(rows))))  # fmt: skip
     if selected is None:
         return
     ticked = ticked_from_rows(rows, selected)

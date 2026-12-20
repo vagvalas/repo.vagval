@@ -101,6 +101,9 @@ class FakeKodi:
         self.progress_cancelled = False  # what DialogProgress.iscanceled() answers
         self.progress_bg = []  # type: List[Any]  # ("create" | "update" | "close", args) of each DialogProgressBG call
         self.multiselect_answer = "preselect"  # type: Any  # what Dialog().multiselect returns ("preselect": that)
+        # what the user does in the next WindowXMLDialog: ("click", control id, list position or None) and
+        # ("action", action id) steps, each used once; none: it answers by multiselect_answer (fake xbmcgui)
+        self.window_clicks = []  # type: List[Tuple[Any, ...]]
         self.select_answers = []  # type: List[int]  # the next Dialog().select answers (then -1: cancelled)
         self.window_props = {}  # type: Dict[Any, str]  # (window id, key) -> value
 

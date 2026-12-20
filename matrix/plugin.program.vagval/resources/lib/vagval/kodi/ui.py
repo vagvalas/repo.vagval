@@ -1,6 +1,7 @@
 """The wizard's UI layer: its strings, list items and dialogs, the preset catalog, keepmap and DNS help as the screens
-load them, the checklist's labels, the install environment and the progress dialogs the installer and a preset's
-setup run in, and how an install outcome and a setup's result are told to the user.
+load them, the checklist (its labels, and its dialog with a round tick button on each row, in the wizard's own skin
+file resources/skins/default/1080i/vagval-checklist.xml), the install environment and the progress dialogs the
+installer and a preset's setup run in, and how an install outcome and a setup's result are told to the user.
 
 An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
 write its settings over the new files) while the user reads one. The question before it says so (closing_note), and
@@ -440,6 +441,124 @@ def checklist_labels(rows: List[ChecklistRow]) -> List[str]:
         else:  # a layout
             labels.append(text(S.LAYOUT_ROW, name=row.subject))
     return labels
+
+
+def _addon_rows_end(kinds: List[str], first: int) -> int:
+    """The end (exclusive) of the run of addon rows that starts at first."""
+    end = first
+    while end < len(kinds) and kinds[end] == "addon":
+        end += 1
+    return end
+
+
+def toggle_checklist(states: List[bool], kinds: List[str], index: int) -> List[bool]:
+    """The checklist's ticks after the user toggles row index (states is left as it is). kinds[i] is row i's
+    ChecklistRow.kind. A category row sets every addon row of its group (the addon rows right after it, up to the next
+    row that is not an addon) to its own new state; an addon row flips, and its category row becomes "an addon row of
+    the group is ticked"; any other row flips alone."""
+    new = list(states)
+    new[index] = not states[index]
+    if kinds[index] == "category":
+        end = _addon_rows_end(kinds, index + 1)
+        new[index + 1:end] = [new[index]] * (end - index - 1)
+    elif kinds[index] == "addon":
+        first = index
+        while first > 0 and kinds[first - 1] == "addon":
+            first -= 1
+        if first > 0 and kinds[first - 1] == "category":
+            new[first - 1] = any(new[first:_addon_rows_end(kinds, first)])
+    return new
+
+
+# The checklist dialog: resources/skins/default/1080i/CHECKLIST_XML of this addon, its images in .../default/media/.
+ADDON_FOLDER = os.path.dirname(_RESOURCES)
+CHECKLIST_XML = "vagval-checklist.xml"
+_HEADING_ID, _LIST_ID, _OK_ID, _CANCEL_ID = 1, 100, 201, 202  # the control ids in CHECKLIST_XML
+_CLOSE_ACTIONS = (10, 92)  # ACTION_PREVIOUS_MENU, ACTION_NAV_BACK
+_CHECKED = "checked"  # the ListItem property CHECKLIST_XML shows as a filled ("true") or an empty round button
+
+
+def _checked_value(ticked: bool) -> str:
+    return "true" if ticked else "false"
+
+
+class ChecklistDialog(xbmcgui.WindowXMLDialog):
+    """The preset checklist in the wizard's own skin file (CHECKLIST_XML), so it looks the same in every skin: one row
+    per part with a round button on its right, filled when the row is ticked. A click on a row toggles it
+    (toggle_checklist) in place; OK leaves the ticked rows' indices in result, Cancel, Back and the Previous menu
+    leave None. Call set_rows before doModal."""
+
+    result = None  # type: Optional[List[int]]
+    _heading = ""
+    _kinds = ()  # type: Any
+    _items = ()  # type: Any
+
+    def set_rows(self, heading: str, labels: List[str], kinds: List[str], preselect: List[int]) -> None:
+        """The heading and the rows (labels[i] of kind kinds[i]); the rows in preselect start ticked."""
+        ticked = set(preselect)
+        self._heading = heading
+        self._kinds = list(kinds)
+        self._items = []
+        for index, label in enumerate(labels):
+            item = xbmcgui.ListItem(label=label)  # not offscreen: its property changes while it is on screen
+            item.setProperty(_CHECKED, _checked_value(index in ticked))
+            self._items.append(item)
+        self.result = None
+
+    def onInit(self) -> None:
+        self.getControl(_HEADING_ID).setLabel(self._heading)
+        rows = self.getControl(_LIST_ID)
+        rows.reset()  # onInit runs again when Kodi reloads the skin: the items keep their ticks
+        rows.addItems(self._items)
+
+    def onClick(self, controlId: int) -> None:
+        if controlId == _LIST_ID:
+            self._toggle_selected()
+        elif controlId == _OK_ID:
+            self.result = [index for index, ticked in enumerate(self._states()) if ticked]
+            self.close()
+        elif controlId == _CANCEL_ID:
+            self.result = None
+            self.close()
+
+    def onAction(self, action: Any) -> None:
+        if action.getId() in _CLOSE_ACTIONS:
+            self.result = None
+            self.close()
+
+    def _states(self) -> List[bool]:
+        rows = self.getControl(_LIST_ID)
+        return [rows.getListItem(index).getProperty(_CHECKED) == "true" for index in range(rows.size())]
+
+    def _toggle_selected(self) -> None:
+        """Toggle the selected row and set the property of each row that changed; the list is not rebuilt, so the
+        focus stays where it is."""
+        rows = self.getControl(_LIST_ID)
+        index = rows.getSelectedPosition()
+        old = self._states()
+        if not 0 <= index < min(len(old), len(self._kinds)):
+            return
+        new = toggle_checklist(old, self._kinds, index)
+        for row, (was, now) in enumerate(zip(old, new)):
+            if was != now:
+                rows.getListItem(row).setProperty(_CHECKED, _checked_value(now))
+
+
+def choose_parts(heading: str, labels: List[str], kinds: List[str], preselect: List[int]) -> Optional[List[int]]:
+    """The checklist: the indices of the rows the user leaves ticked (sorted), or None when they cancel it. It is
+    ChecklistDialog; when that cannot be made or shown (its XML does not load, say), the reason goes to the log at
+    LOGWARNING and Kodi's own multiselect list asks instead."""
+    try:
+        dialog = ChecklistDialog(CHECKLIST_XML, ADDON_FOLDER, "default", "1080i")
+        dialog.set_rows(heading, labels, kinds, preselect)
+        dialog.doModal()
+        result = dialog.result
+        del dialog
+        return result
+    except Exception as exc:
+        log("the checklist dialog failed (%s): Kodi's list asks instead" % describe(exc), xbmc.LOGWARNING)
+    selected = xbmcgui.Dialog().multiselect(heading, labels, preselect=list(preselect))
+    return None if selected is None else sorted(selected)
 
 
 # ---- folders and the install environment -----------------------------------------------------------

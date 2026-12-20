@@ -140,6 +140,29 @@ def test_personal_skin_setting_fails(repo_root, capsys):
     assert code == 1 and "personal setting skin.confluence:trakt.username" in out and "bob" not in out
 
 
+FAKE_UUID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+@pytest.mark.parametrize("over, where", [
+    ({"kodi_settings": {"pvrmanager.backend.uuid": FAKE_UUID}}, "guisettings:pvrmanager.backend.uuid"),
+    ({"addon_layouts": {"plugin.video.umbrella": {"device.id": FAKE_UUID.upper()}}}, "plugin.video.umbrella:device.id"),
+    ({"skin": {"id": "skin.confluence", "settings": {"widget.uuid": " %s " % FAKE_UUID}}},
+     "skin.confluence:widget.uuid"),
+])
+def test_a_device_id_fails_without_the_value(repo_root, capsys, over, where):
+    publish(repo_root, preset_dict(**over))
+    code, out = run(repo_root, capsys)
+    assert code == 1 and "confluence-gr: device id in %s" % where in out and FAKE_UUID not in out.lower()
+
+
+@pytest.mark.parametrize("setting, value", [("services.deviceuuid", FAKE_UUID), ("window.width", "1920")])
+def test_device_uuid_and_window_size_are_device_settings_in_a_preset(repo_root, capsys, setting, value):
+    publish(repo_root, preset_dict(kodi_settings={setting: value}))
+    code, out = run(repo_root, capsys)
+    assert code == 1 and "kodi_settings: %s is a device or remote-access setting" % setting in out
+    assert value not in out
+
+
 def test_workflow_runs_the_check():
     wf = open(os.path.join(ROOT, ".github", "workflows", "wizard-ci.yml"), encoding="utf-8").read()
     assert "python tools/check_presets.py --repo-root ." in wf and "presets/**" in wf and "check_build" not in wf

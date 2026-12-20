@@ -1,9 +1,9 @@
 """Setting values a published preset must never carry, besides the logins vagval.core.keepmap finds by setting id:
-the owner's local paths, URLs with a login in them, and personal data.
+the owner's local paths, device ids, URLs with a login in them, and personal data.
 
 Each rule takes one addon's (or skin's, or Kodi's) settings as {setting id: value}, the value text or true/false,
 and names what it finds as sorted "addon_id:setting" entries, never a value. The preset maker drops the local paths
-and refuses the other two; the preset check refuses all three in the published presets.
+and device ids and refuses the other two; the preset check refuses all four in the published presets.
 """
 import re
 from typing import Dict, List, Mapping, Union
@@ -15,6 +15,9 @@ SettingValue = Union[str, bool]
 _DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/]")
 _LOCAL_PATH_STARTS = ("/", "~", "\\\\")
 _LOCAL_URL_STARTS = ("file://", "smb://", "nfs://")
+# A UUID (8-4-4-4-12 hex digits, any case) as the whole value: some device's own identity, whatever the setting is
+# called (the denylist in vagval.core.rules names the ones known).
+_DEVICE_ID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 # scheme://user@ or scheme://user:password@ anywhere in a value.
 _URL_LOGIN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/@\s]*@")
 # A setting id that names personal data, and a value that is a switch or a number rather than some.
@@ -40,6 +43,21 @@ def local_path_settings(addon_id: str, values: Mapping[str, SettingValue]) -> Li
 
 def without_local_paths(values: Mapping[str, SettingValue]) -> Dict[str, SettingValue]:
     return {k: v for k, v in values.items() if not is_local_path(v)}
+
+
+def is_device_id(value: SettingValue) -> bool:
+    """True when the whole value (blanks around it aside) is a UUID, 8-4-4-4-12 hex digits in any case: a device's
+    own identity, which no preset may hand to many devices. A UUID inside a longer text and a true/false are False."""
+    return not isinstance(value, bool) and bool(_DEVICE_ID.fullmatch(value.strip()))
+
+
+def device_id_settings(addon_id: str, values: Mapping[str, SettingValue]) -> List[str]:
+    """The settings in values that hold a device id (is_device_id), as sorted "addon_id:setting" entries."""
+    return sorted("%s:%s" % (addon_id, k) for k, v in values.items() if is_device_id(v))
+
+
+def without_device_ids(values: Mapping[str, SettingValue]) -> Dict[str, SettingValue]:
+    return {k: v for k, v in values.items() if not is_device_id(v)}
 
 
 def has_url_login(value: SettingValue) -> bool:

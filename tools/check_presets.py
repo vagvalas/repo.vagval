@@ -13,7 +13,8 @@ It reads presets/presets.json and presets/categories.json and fails (exit 1, one
   when only the case differs. Not being able to read Kodi's official index is a failure too;
 - a preset addon replaces one of the wizard's protected addons;
 - a skin setting, a layout setting or a language/subtitles/Kodi setting holds a login (a listed or login-looking id,
-  or a URL with a user name in it), a local path or personal data. Problems name "addon:setting", never a value.
+  or a URL with a user name in it), a local path, a device id (a UUID) or personal data. Problems name
+  "addon:setting", never a value.
 
 With --offline Kodi's official index is not read (and no network is made): ids found nowhere else are printed as
 "warning: ... unverified" and do not fail the check. Exit 0 prints "OK: <n> presets".
@@ -38,6 +39,7 @@ from hublib.config import ConfigError, load_config  # noqa: E402
 from hublib.feeds import FeedError, Net  # noqa: E402
 from presetlib.indexes import Available, available_ids, near_miss, tiers_for_range  # noqa: E402
 from presetlib.privacy import (  # noqa: E402
+    device_id_settings,
     has_url_login,
     local_path_settings,
     personal_problems,
@@ -91,11 +93,13 @@ def _categories(path: str, problems: List[str]) -> List[str]:
 
 
 def _setting_problems(label: str, addon_id: str, values: Dict[str, Any], km: KeepMap) -> List[str]:
-    """What is wrong with one settings map of a published preset: logins, local paths, personal data (ids only)."""
+    """What is wrong with one settings map of a published preset: logins, local paths, device ids, personal data
+    (ids only)."""
     logins = sorted(set(credential_problems(addon_id, values, km)) | set(url_login_problems(addon_id, values)))
     plain = {k: v for k, v in values.items() if not has_url_login(v)}  # named as logins; not again as paths
     out = ["%s: login setting %s" % (label, p) for p in logins]
     out += ["%s: local path in %s" % (label, p) for p in local_path_settings(addon_id, plain)]
+    out += ["%s: device id in %s" % (label, p) for p in device_id_settings(addon_id, plain)]
     out += ["%s: personal setting %s" % (label, p) for p in personal_problems(addon_id, plain)]
     return out
 

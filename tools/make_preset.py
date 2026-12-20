@@ -13,7 +13,7 @@ It reads the profile (never changes it) and prints the preset for review:
 - the skin and its settings, the language (locale.*), subtitle and other Kodi settings from guisettings.xml, and the
   settings of each --layouts addon. Device and remote-access settings never go in, nor the logins the keepmap lists,
   nor settings that hold a local path (/..., ~..., C:\\..., \\\\server..., file://, smb://, nfs://; special:// stays),
-  nor skin settings the wizard cannot set.
+  nor settings whose value is a device id (a UUID), nor skin settings the wizard cannot set.
 
 With --write it merges the preset into presets/presets.json: the same id is replaced in place, keeping the addon
 names, replaces and login hints written there by hand (and the description, when --description is not given), and
@@ -46,10 +46,12 @@ from hublib.config import ConfigError, load_config  # noqa: E402
 from hublib.feeds import FeedError, Net  # noqa: E402
 from presetlib.indexes import available_ids, near_miss, tiers_for_range  # noqa: E402
 from presetlib.privacy import (  # noqa: E402
+    device_id_settings,
     has_url_login,
     local_path_settings,
     personal_problems,
     url_login_problems,
+    without_device_ids,
     without_local_paths,
 )
 from vagval.core.fs import LocalFS  # noqa: E402
@@ -323,6 +325,7 @@ class _LeftOut:
     logins: List[str] = dataclasses.field(default_factory=list)  # refused
     personal: List[str] = dataclasses.field(default_factory=list)  # refused
     local_paths: List[str] = dataclasses.field(default_factory=list)  # dropped
+    device_ids: List[str] = dataclasses.field(default_factory=list)  # dropped
     login_count: int = 0  # dropped as logins: the keepmap's ids and blank login-like ones
 
 
@@ -330,7 +333,7 @@ def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
                    left: _LeftOut) -> Dict[str, SettingValue]:
     """The values a public preset may carry. The ids the keepmap lists for the addon are left out; anything else
     that holds a login, by its id or as a URL with a user name in it, is refused (left.logins); then settings holding
-    a local path are left out and the rest that look personal are refused (left.personal)."""
+    a local path or a device id are left out and the rest that look personal are refused (left.personal)."""
     entry = km.get(addon_id)
     listed = set(entry.settings) if entry is not None else set()
     rest = {k: v for k, v in values.items() if k not in listed}
@@ -340,6 +343,8 @@ def _public_values(addon_id: str, values: Dict[str, SettingValue], km: KeepMap,
     kept = {k: v for k, v in kept.items() if not has_url_login(v)}  # refused above; named once, not as a path too
     left.local_paths.extend(local_path_settings(addon_id, kept))
     kept = without_local_paths(kept)
+    left.device_ids.extend(device_id_settings(addon_id, kept))
+    kept = without_device_ids(kept)
     left.personal.extend(personal_problems(addon_id, kept))
     return kept
 
@@ -463,6 +468,7 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
         layout = _public_values(addon_id, dict(values), km, left)
         layouts[addon_id] = dict(layout)  # type: ignore  # read_addon_settings gives text values only
     for label, entries in (("Dropped settings holding a local path", left.local_paths),
+                           ("Dropped settings holding a device id", left.device_ids),
                            ("Settings that look like logins", left.logins),
                            ("Settings that look personal", left.personal)):
         if entries:
@@ -495,9 +501,10 @@ def _make(args: argparse.Namespace, net: Optional[Any]) -> int:
     print("--- preset ---")
     print(json.dumps(preset_to_dict(preset), indent=2, ensure_ascii=False))
     print("--- end ---")
-    print("Left out: %s, %s, %s" % (_count(left.login_count, "login setting"),
-                                    _count(len(left.local_paths), "local-path setting"),
-                                    _count(device_count, "device or remote-access setting")))
+    print("Left out: %s, %s, %s, %s" % (_count(left.login_count, "login setting"),
+                                        _count(len(left.local_paths), "local-path setting"),
+                                        _count(len(left.device_ids), "device-id setting"),
+                                        _count(device_count, "device or remote-access setting")))
     if args.write:
         if changed:
             _write_atomically(presets_path, document)

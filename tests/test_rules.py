@@ -157,6 +157,10 @@ def test_repository_detection():
         "smb.workgroup",
         "smb.winsserver",
         "smb.minprotocol",
+        # the device's own identity and window size
+        "services.deviceuuid",
+        "window.width",
+        "window.height",
     ],
 )
 def test_excluded_settings(sid):
@@ -178,11 +182,14 @@ def test_setting_pattern_constants():
     assert {"audiooutput.audiodevice", "audiooutput.passthrough*", "videoplayer.adjustrefreshrate"} <= set(
         DEVICE_SETTING_PATTERNS
     )  # the older entries stay
+    assert {"services.deviceuuid", "window.*"} <= set(DEVICE_SETTING_PATTERNS)
 
 
 
 def test_is_device_setting_is_the_device_list_only():
     assert all(is_device_setting(s) for s in ("audiooutput.audiodevice", "videoscreen.resolution", "subtitles.custompath"))
+    # a FULL reset keeps the device's own identity and window size
+    assert all(is_device_setting(s) for s in ("services.deviceuuid", "window.width", "window.height"))
     assert not any(is_device_setting(s) for s in ("services.webserver", "locale.language", "smb.workgroup",
                                                   "pvrparental.pin"))  # private, so a FULL reset clears them
 

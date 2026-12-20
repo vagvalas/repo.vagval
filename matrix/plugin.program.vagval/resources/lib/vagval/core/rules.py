@@ -20,6 +20,8 @@ DEVICE_SETTING_PATTERNS = (
     "videoplayer.hqscalers",
     "input.*",
     "services.devicename",
+    "services.deviceuuid",  # the device's own identity (UPnP, Zeroconf): never one for many devices
+    "window.*",  # the desktop window's size
     "powermanagement.*",
     "*path",  # the owner's local folders: pictures.screenshotpath, subtitles.custompath, audiocds.recordingpath
 )

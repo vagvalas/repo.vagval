@@ -9,8 +9,8 @@ from presets_fixtures import NET, build_repo_root
 from hublib.config import load_config
 from hublib.feeds import FeedError
 from presetlib.indexes import Available, available_ids, near_miss, tiers_for_range
-from presetlib.privacy import (is_local_path, local_path_settings, personal_problems, url_login_problems,
-                               without_local_paths)
+from presetlib.privacy import (device_id_settings, is_device_id, is_local_path, local_path_settings,
+                               personal_problems, url_login_problems, without_device_ids, without_local_paths)
 
 
 @pytest.fixture
@@ -87,6 +87,25 @@ def test_local_path_settings_and_without_local_paths_name_ids_only():
     values = {"z.dir": "/home/me", "a.dir": "D:\\Films", "keep": "special://home/x", "on": True}
     assert local_path_settings("skin.x", values) == ["skin.x:a.dir", "skin.x:z.dir"]
     assert without_local_paths(values) == {"keep": "special://home/x", "on": True}
+
+
+FAKE_UUID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+@pytest.mark.parametrize("value, expected", [
+    (FAKE_UUID, True), (FAKE_UUID.upper(), True), ("  %s\n" % FAKE_UUID, True),
+    ("{%s}" % FAKE_UUID, False), ("uuid:" + FAKE_UUID, False), (FAKE_UUID + "0", False),
+    ("a %s b" % FAKE_UUID, False), (FAKE_UUID.replace("-", ""), False), (FAKE_UUID[:-1], False),
+    (FAKE_UUID.replace("a", "g"), False), ("", False), ("1920", False), (True, False),
+])
+def test_is_device_id_is_a_whole_uuid_value(value, expected):
+    assert is_device_id(value) is expected
+
+
+def test_device_id_settings_and_without_device_ids_name_ids_only():
+    values = {"z.uuid": FAKE_UUID, "a.id": FAKE_UUID.upper(), "note": "id " + FAKE_UUID, "on": True, "n": "3"}
+    assert device_id_settings("guisettings", values) == ["guisettings:a.id", "guisettings:z.uuid"]
+    assert without_device_ids(values) == {"note": "id " + FAKE_UUID, "on": True, "n": "3"}
 
 
 def test_personal_problems_name_filled_personal_ids_only():

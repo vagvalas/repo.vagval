@@ -249,6 +249,38 @@ def test_kodi_settings_holding_local_paths_are_dropped(tmp_path, repo_root, caps
     assert "/Users/owner" not in out and "Artists" not in out and "3 local-path settings" in out
 
 
+FAKE_UUID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+def test_settings_holding_a_device_id_are_dropped_without_their_values(tmp_path, repo_root, capsys):
+    gui = GUISETTINGS + [("pvrmanager.backend.uuid", FAKE_UUID, False)]
+    profile = build_profile(str(tmp_path), guisettings=gui,
+                            umbrella_extra='    <setting id="device.id">%s</setting>' % FAKE_UUID.upper())
+    write_text(os.path.join(profile, "userdata", "addon_data", "skin.confluence", "settings.xml"),
+               settings_xml([("autoscroll", "true", False), ("homepath", "x", False),
+                             ("widget.uuid", "  %s " % FAKE_UUID, False)]))
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    p = preset_from_dict(preset_json(out))
+    assert p.kodi_settings == {"general.addonupdates": "2"}
+    assert p.addon_layouts == {"plugin.video.umbrella": {"sources.timeout": "30"}}
+    assert p.skin.settings == {"autoscroll": "true", "homepath": "x"}
+    assert ("Dropped settings holding a device id: guisettings:pvrmanager.backend.uuid, "
+            "plugin.video.umbrella:device.id, skin.confluence:widget.uuid") in out
+    assert FAKE_UUID not in out.lower() and "3 device-id settings" in out
+
+
+def test_device_uuid_and_window_size_are_device_settings(tmp_path, repo_root, capsys):
+    gui = GUISETTINGS + [("services.deviceuuid", FAKE_UUID, False), ("window.width", "1920", False),
+                         ("window.height", "1080", False)]
+    profile = build_profile(str(tmp_path), guisettings=gui)
+    assert make_preset.main(make_args(profile, repo_root), net=NET) == 0
+    out = capsys.readouterr().out
+    assert preset_from_dict(preset_json(out)).kodi_settings == {"general.addonupdates": "2"}
+    assert FAKE_UUID not in out and "window." not in out and "6 device or remote-access settings" in out
+    assert "0 device-id settings" in out
+
+
 def test_kodi_settings_that_look_like_logins_or_personal_data_are_refused(tmp_path, repo_root, capsys):
     gui = GUISETTINGS + [("weather.owm.apikey", "w-123", False), ("myradio.account", "someone", False)]
     profile = build_profile(str(tmp_path), guisettings=gui)

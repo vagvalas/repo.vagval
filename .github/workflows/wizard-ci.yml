@@ -1,6 +1,6 @@
 name: Wizard CI
 on:
-  push: {paths: ["builds/**", "matrix/plugin.program.vagval/**", "tools/**", "tests/**", ".github/workflows/wizard-ci.yml"]}
+  push: {paths: ["builds/**", "presets/**", "wizard/**", "hub/**", "matrix/plugin.program.vagval/**", "tools/**", "tests/**", ".github/workflows/wizard-ci.yml"]}
   pull_request:
   schedule: [{cron: "0 6 * * 1"}]
   workflow_dispatch:
@@ -20,3 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
       - run: pip install kodi-addon-checker && kodi-addon-checker --branch nexus matrix/plugin.program.vagval
+  presets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: python tools/check_presets.py --repo-root .

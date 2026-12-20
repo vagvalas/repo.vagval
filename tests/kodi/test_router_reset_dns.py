@@ -645,6 +645,23 @@ def test_finish_setup_runs_phase_b_under_the_firstrun_lock(fakes, preset_env, mo
     assert seen == ["firstrun"] and LOCK not in fakes.window_props
 
 
+def test_finish_setup_offline_with_installs_left_is_refused_and_the_marker_stays(fakes, preset_env, monkeypatch):
+    monkeypatch.setattr(router, "run_preset_setup", lambda *args: pytest.fail("Phase B while offline"))
+    fakes.opener.fail(KEEPMAP_URL)
+    write_marker(mode="on_top", parts=["addon:plugin.video.umbrella", "subtitles"], attempts=1)
+    before = open(paths().preset_marker, "rb").read()
+    route([BASE, "-1", "?action=maint&op=finish_setup"])
+    assert messages() == ["You're offline, so addons can't be installed now."] and fakes.progress == []
+    assert open(paths().preset_marker, "rb").read() == before and LOCK not in fakes.window_props
+
+
+def test_finish_setup_offline_with_only_settings_left_runs(fakes, preset_env):
+    fakes.opener.fail(KEEPMAP_URL)
+    write_marker(mode="on_top", parts=["subtitles"])
+    route([BASE, "-1", "?action=maint&op=finish_setup"])
+    assert set_ids() == SUBTITLE_SETTINGS and not os.path.exists(paths().preset_marker)
+
+
 def test_finish_setup_retry_answer_runs_the_retry_under_the_same_lock(fakes, preset_env, monkeypatch):
     calls = record_retries(monkeypatch)
     fakes.kodi_setting_refused = {"subtitles.fontsize"}

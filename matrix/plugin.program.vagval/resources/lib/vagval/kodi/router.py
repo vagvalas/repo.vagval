@@ -61,6 +61,7 @@ from vagval.core.presets import (
     find_update,
     installs,
     majors_with_presets,
+    preset_from_dict,
     part_keys,
     presets_for_kodi,
     select_parts,
@@ -68,6 +69,7 @@ from vagval.core.presets import (
 )
 from vagval.core.record import (
     InstallRecord,
+    PresetMarker,
     WizardPaths,
     clear_preset_marker,
     read_json,
@@ -655,6 +657,18 @@ def _nothing_to_finish(fs: FS, paths: WizardPaths) -> bool:
     return record is None or (bool(record.parts) and not record.failed_binaries)
 
 
+def _installs_left(marker: PresetMarker, ops: KodiPlatformOps) -> bool:
+    """True when the waiting preset still has an addon to install through Kodi (not done, not there yet). A marker
+    whose preset does not parse says False: the run itself gives it up."""
+    try:
+        preset = preset_from_dict(marker.preset)
+    except ValueError:
+        return False
+    return any(
+        "install:" + addon_id not in marker.done and not ops.has_addon(addon_id) for addon_id in installs(preset)
+    )
+
+
 def _finish_setup() -> None:
     if _while_holding(HOLDER_FIRSTRUN, _finish_setup_now):
         xbmc.executebuiltin("Container.Refresh")
@@ -671,8 +685,12 @@ def _finish_setup_now() -> bool:
         if apply_unfinished(fs, paths):
             ui.ok(text(S.UNFINISHED_INSTALL))
             return False
-        _setup_then_retry(marker.preset_id, KodiPlatformOps(), ui.load_keepmap(kodi.make_kodi_opener()),
-                          ui.ProgressSetupUI)  # fmt: skip
+        ops = KodiPlatformOps()
+        km, fetch_error = ui.load_keepmap_and_fetch_error(kodi.make_kodi_opener())
+        if fetch_error == "network" and _installs_left(marker, ops):  # they could only time out: the marker stays as it is
+            ui.ok(text(S.OFFLINE))
+            return False
+        _setup_then_retry(marker.preset_id, ops, km, ui.ProgressSetupUI)
         return True
     # Decided before the run: a ValueError from inside it is a failure of the run, for the route boundary.
     if _nothing_to_finish(fs, paths):

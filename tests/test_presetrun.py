@@ -143,7 +143,7 @@ def test_full_run_result_names_what_it_installed(tmp_path):
     ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE)
     write_preset_marker(fs, paths, marker_for(ALL))
     r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
-    assert (r.name, r.version, r.notes) == ("Confluence GR", "1.0.0", [])
+    assert (r.name, r.version, r.notes) == ("Confluence GR", "1.0.0", ["installable ids Kodi reported: 0"])
     assert r.installed == ["resource.language.el_gr", "skin.confluence", "plugin.video.alivegr",
                            "plugin.video.umbrella", "service.subtitles.greeksubs"]
     assert read_record(fs, paths).addons == r.installed
@@ -207,8 +207,9 @@ def test_an_addon_kodis_repositories_do_not_have_fails_at_once_like_a_timeout(tm
     assert r.failures == ["install:plugin.video.umbrella", "layout-missing:plugin.video.umbrella"]
     assert r.retry == ["addon:plugin.video.umbrella", "layout:plugin.video.umbrella"]
     assert read_record(fs, paths).failed_parts == r.retry
-    assert r.notes == ["install:plugin.video.umbrella: not available in Kodi's repositories"]
-    assert ops.known_asked == 1
+    assert r.notes == ["installable ids Kodi reported: 4", "installable ids Kodi reported: 4",
+                       "install:plugin.video.umbrella: not available in Kodi's repositories"]  # fmt: skip
+    assert ops.known_asked == 2 and ops.waits[-12:] == [5] * 12
 
 
 def test_an_addon_kodis_repositories_have_is_installed(tmp_path):
@@ -216,7 +217,8 @@ def test_an_addon_kodis_repositories_have_is_installed(tmp_path):
     ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, known=INSTALLABLE)
     write_preset_marker(fs, paths, marker_for(ALL))
     r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
-    assert len(ops.install_calls) == 5 and (r.status, r.failures, r.notes) == ("ready", [], [])
+    assert len(ops.install_calls) == 5 and (r.status, r.failures, r.notes) == (
+        "ready", [], ["installable ids Kodi reported: %d" % len(INSTALLABLE)])
     assert ops.known_asked == 1
 
 
@@ -226,7 +228,39 @@ def test_installs_are_waited_for_when_kodi_does_not_say_what_it_can_install(tmp_
     write_preset_marker(fs, paths, marker_for({"addon:plugin.video.alivegr", "addon:plugin.video.umbrella"}))
     r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
     assert ops.install_calls == ["plugin.video.alivegr", "plugin.video.umbrella"]  # an empty answer says nothing
-    assert (r.failures, r.notes) == (["install:plugin.video.umbrella"], [])
+    assert (r.failures, r.notes) == (["install:plugin.video.umbrella"], ["installable ids Kodi reported: 0"])
+
+
+def test_an_id_that_appears_on_the_second_query_is_installed(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE,
+                        known=INSTALLABLE - {"plugin.video.umbrella"}, known_later=[INSTALLABLE])  # fmt: skip
+    write_preset_marker(fs, paths, marker_for(ALL))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert (r.status, r.failures) == ("ready", []) and "plugin.video.umbrella" in ops.install_calls
+    assert ops.known_asked == 2 and [w for w in ops.waits if w == 5] == [5] * 12
+    assert r.notes == ["installable ids Kodi reported: 4", "installable ids Kodi reported: 5"]
+
+
+def test_an_id_missing_twice_fails_after_one_bounded_wait_and_kodi_is_asked_once_more_per_run(tmp_path):
+    fs, paths = at(tmp_path)
+    known = INSTALLABLE - {"plugin.video.umbrella", "service.subtitles.greeksubs"}
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, known=known)
+    write_preset_marker(fs, paths, marker_for(ALL))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    assert "install:plugin.video.umbrella" in r.failures and "install:service.subtitles.greeksubs" in r.failures
+    assert ops.known_asked == 2 and [w for w in ops.waits if w == 5] == [5] * 12  # one wait, one re-query
+
+
+def test_shutdown_during_the_requery_wait_stops_the_run_without_a_failure(tmp_path):
+    fs, paths = at(tmp_path)
+    ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE,
+                        known=INSTALLABLE - {"plugin.video.umbrella"}, abort_in_wait=True)  # fmt: skip
+    write_preset_marker(fs, paths, marker_for(ALL))
+    r = run_preset_setup(fs, paths, ops, KM, RecordingUI(), Clock())
+    m = read_preset_marker(fs, paths)
+    assert r.status == "aborted" and m.failed == [] and "install:plugin.video.umbrella" not in m.done
+    assert ops.known_asked == 1 and ops.waits.count(5) == 1 and read_record(fs, paths) is None
 
 
 def test_kodi_is_not_asked_what_it_can_install_when_nothing_needs_installing(tmp_path):

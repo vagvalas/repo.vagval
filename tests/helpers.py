@@ -394,6 +394,7 @@ class FakePresetOps(PresetOps):
     def __init__(
         self, platform="osx", present=(), installable=(), disabled=(), skin="skin.estuary", skin_ok=True,
         rejected_settings=(), rejected_addon_settings=(), abort_after_installs=None, known=None,
+        known_later=None, abort_in_wait=False,
     ):  # fmt: skip
         self.platform = platform
         self.present = set(present)
@@ -405,6 +406,9 @@ class FakePresetOps(PresetOps):
         self.rejected_addon_settings = set(rejected_addon_settings)
         self.abort_after_installs = abort_after_installs
         self.known = known
+        self.known_later = known_later  # answers of the 2nd, 3rd... installable_ids call (the last one repeats)
+        self.abort_in_wait = abort_in_wait
+        self.aborted = False
         self.known_asked = 0
         self.install_calls = []  # type: List[str]
         self.enabled_calls = []  # type: List[Tuple[str, bool]]
@@ -434,7 +438,10 @@ class FakePresetOps(PresetOps):
 
     def installable_ids(self):
         self.known_asked += 1
-        return None if self.known is None else set(self.known)
+        answer = self.known
+        if self.known_later and self.known_asked > 1:
+            answer = self.known_later[min(self.known_asked - 2, len(self.known_later) - 1)]
+        return None if answer is None else set(answer)
 
     def is_enabled(self, addon_id):
         return addon_id in self.present and addon_id not in self.disabled
@@ -471,7 +478,9 @@ class FakePresetOps(PresetOps):
         self.summaries.append((title, list(lines)))
 
     def aborting(self):
-        return self.abort_after_installs is not None and len(self.install_calls) >= self.abort_after_installs
+        return self.aborted or (
+            self.abort_after_installs is not None and len(self.install_calls) >= self.abort_after_installs
+        )
 
     def set_kodi_setting(self, setting_id, value):
         self.events.append("set:" + setting_id)
@@ -493,4 +502,6 @@ class FakePresetOps(PresetOps):
 
     def wait(self, seconds):
         self.waits.append(seconds)
+        if self.abort_in_wait and seconds < 10:  # not the repository's settle wait, only the short polls
+            self.aborted = True
         return self.aborting()

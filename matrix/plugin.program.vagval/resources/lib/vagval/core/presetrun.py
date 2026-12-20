@@ -73,6 +73,8 @@ from .rules import addon_id as addon_xml_id
 REPOSITORY_ID = "repository.vagval"
 REPO_SETTLE_S = 10.0  # how long Kodi gets to read the repository's index after UpdateAddonRepos
 PRESET_INSTALL_TIMEOUT_S = 300  # how long one addon of a preset gets to install
+REQUERY_WAIT_S = 60  # once per run: how long Kodi gets to learn an addon missing from its installable list
+REQUERY_POLL_S = 5  # that wait is made of waits this long, each ends at once when Kodi shuts down
 
 
 class PresetOps(KodiOps):
@@ -335,6 +337,7 @@ class _PhaseB:
         self.notes = []  # type: List[str]
         self._installable = None  # type: Optional[Set[str]]  # PresetOps.installable_ids, lower case; None: unknown
         self._asked = False
+        self._requeried = False
 
     # ---- the steps ----
 
@@ -395,13 +398,28 @@ class _PhaseB:
 
         return run
 
+    def _snapshot(self) -> None:
+        ids = self.ops.installable_ids()
+        self._installable = {i.lower() for i in ids} if ids else None
+        self.notes.append("installable ids Kodi reported: %d" % (len(self._installable) if self._installable else 0))
+
     def _offered(self, addon_id: str) -> bool:
         """False when Kodi's repositories do not have addon_id; True when they do, or when Kodi does not say. Kodi is
-        asked the first time this run needs it (PresetOps.installable_ids)."""
+        asked the first time this run needs it (PresetOps.installable_ids). The first time an id is missing from that
+        answer, the run waits once (REQUERY_WAIT_S, ended at once by shutdown) and asks again, keeping the new answer;
+        only an id still missing fails. Shutdown during the wait: False, and the caller sees ops.aborting()."""
         if not self._asked:
             self._asked = True
-            ids = self.ops.installable_ids()
-            self._installable = {i.lower() for i in ids} if ids else None
+            self._snapshot()
+        if self._installable is None or addon_id.lower() in self._installable:
+            return True
+        if self._requeried:
+            return False
+        self._requeried = True
+        for _ in range(int(REQUERY_WAIT_S // REQUERY_POLL_S)):
+            if self.ops.wait(REQUERY_POLL_S):
+                return False
+        self._snapshot()
         return self._installable is None or addon_id.lower() in self._installable
 
     def _installer(self, addon_id: str) -> Callable[[List[str]], bool]:
@@ -409,6 +427,8 @@ class _PhaseB:
             if self.ops.has_addon(addon_id):
                 _ensure_enabled(self.ops, addon_id)
             elif not self._offered(addon_id):  # no wait for what can never come: the same failure as a timeout
+                if self.ops.aborting():
+                    return False
                 failures.append("install:" + addon_id)
                 self.notes.append("install:%s: not available in Kodi's repositories" % addon_id)
             elif self.ops.install_addon(addon_id, PRESET_INSTALL_TIMEOUT_S):

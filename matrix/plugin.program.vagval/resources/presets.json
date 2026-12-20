@@ -14,135 +14,147 @@
         {
           "id": "plugin.video.alivegr",
           "category": "live",
+          "name": "AliveGR",
           "replaces": [
             "plugin.video.AliveGR"
           ]
         },
         {
           "id": "plugin.video.fen",
-          "category": "movies"
+          "category": "movies",
+          "name": "Fen"
         },
         {
           "id": "plugin.video.fenlight",
-          "category": "movies"
+          "category": "movies",
+          "name": "Fen Light"
         },
         {
           "id": "plugin.video.seren",
-          "category": "movies"
+          "category": "movies",
+          "name": "Seren"
         },
         {
           "id": "plugin.video.umbrella",
-          "category": "movies"
+          "category": "movies",
+          "name": "Umbrella"
         },
         {
           "id": "script.module.cocoscrapers",
-          "category": "movies"
+          "category": "movies",
+          "name": "CocoScrapers Module"
         },
         {
           "id": "service.subtitles.a4ksubtitles",
-          "category": "subtitles"
+          "category": "subtitles",
+          "name": "a4kSubtitles"
         },
         {
           "id": "service.subtitles.greeksubs",
-          "category": "subtitles"
+          "category": "subtitles",
+          "name": "Greek Subs"
         },
         {
           "id": "service.subtitles.opensubtitles-com",
-          "category": "subtitles"
+          "category": "subtitles",
+          "name": "OpenSubtitles.com"
         },
         {
           "id": "service.subtitles.opensubtitles_by_opensubtitles_dualsub",
-          "category": "subtitles"
+          "category": "subtitles",
+          "name": "OpenSubtitles.org by OpenSubtitles with dual subs"
         },
         {
           "id": "service.subtitles.subtitles.gr",
-          "category": "subtitles"
+          "category": "subtitles",
+          "name": "Subtitles.gr"
         },
         {
           "id": "script.logviewer",
-          "category": "tools"
+          "category": "tools",
+          "name": "Log Viewer for Kodi"
         }
       ],
       "skin": {
         "id": "skin.confluence",
         "settings": {
-          "masterhomemenunotvshowbutton": false,
-          "titleformat_2nd": false,
-          "autoscroll": false,
           "homemenunoradiobutton": false,
-          "masterhomemenunogamesbutton": false,
+          "autoscroll": false,
+          "titleformat_2nd": false,
+          "show_profilename": false,
           "showbackgroundvideo": false,
           "masterhomemenunoradiobutton": false,
-          "show_profilename": false,
           "homemenunoprogramsbutton": false,
-          "titleformat_1st": false,
-          "masterhomemenunovideosbutton": false,
           "usecustombackground": false,
-          "windowedtrailer": false,
-          "homemenutvshowuseplaylist": false,
-          "homemenunogamesbutton": false,
-          "homemenunomoviebutton": false,
+          "masterhomemenunogamesbutton": false,
           "debuggrid": false,
           "masterhomemenunomusicbutton": false,
           "homepageweatherinfo": false,
+          "homemenunosystembutton": false,
+          "masterhomemenunotvbutton": false,
+          "homepagehiderecentlyaddedalbums": false,
+          "hidefilenameflagging": false,
+          "hidebackgroundfanart": false,
           "homemenunotvshowbutton": false,
           "homemenumusicuseplaylist": false,
-          "hidebackgroundfanart": false,
-          "homemenunosystembutton": false,
-          "hidefilenameflagging": false,
-          "homepagehiderecentlyaddedalbums": false,
-          "masterhomemenunotvbutton": false,
+          "homepagehidesearch": false,
           "homemenunomusicbutton": false,
           "view508hideinfo": false,
-          "homepagehidesearch": false,
           "titleformat_only": false,
-          "showbackgroundvis": false,
-          "show_profileavatar": false,
-          "masterhomemenunoweatherbutton": false,
-          "homemenunotvbutton": false,
-          "homepagehiderecentlyaddedvideo": false,
-          "homemenunovideosbutton": false,
-          "homemenunopicturesbutton": false,
           "masterhomemenunomoviebutton": false,
-          "showposterinsteadthumb": false,
-          "homemenunoweatherbutton": false,
+          "show_profileavatar": false,
+          "homemenunopicturesbutton": false,
+          "homemenunovideosbutton": false,
+          "homepagehiderecentlyaddedvideo": false,
+          "showbackgroundvis": false,
+          "homemenunotvbutton": false,
+          "masterhomemenunoweatherbutton": false,
           "masterhomemenunopicturesbutton": false,
+          "homemenunoweatherbutton": false,
+          "showposterinsteadthumb": false,
           "homemenumovieuseplaylist": false,
           "homepagemusicinfo": false,
+          "homemenunomoviebutton": false,
+          "homemenunogamesbutton": false,
+          "homemenutvshowuseplaylist": false,
           "homepagehidefavourite": false,
+          "masterhomemenunoprogramsbutton": false,
           "homepagevideoinfo": false,
           "coloredflags": false,
-          "masterhomemenunoprogramsbutton": false,
-          "HomePictureButton4": "",
-          "HomeProgramButton5": "",
-          "defaulthomefocusitem": "VIDEOS",
-          "HomePictureButton3": "",
+          "masterhomemenunovideosbutton": false,
+          "masterhomemenunotvshowbutton": false,
+          "windowedtrailer": false,
+          "titleformat_1st": false,
+          "HomePictureButton1": "",
+          "custombackgroundpath": "",
           "HomeGameButton2": "",
-          "HomeVideosButton3": "",
-          "HomeMusicButton1": "",
-          "HomeGameButton4": "",
+          "HomePictureButton5": "",
           "HomeGameButton1": "",
           "HomePictureButton2": "",
-          "HomeVideosButton1": "",
-          "focuscolor.name": "",
-          "HomeGameButton3": "",
+          "HomeVideosButton4": "",
+          "HomeProgramButton3": "",
+          "defaulthomefocusitem": "VIDEOS",
+          "HomeGameButton5": "",
+          "HomePictureButton4": "",
+          "HomeMusicButton5": "",
           "HomeMusicButton3": "",
-          "HomeMusicButton2": "",
-          "DefaultHomeFocus": "5",
-          "MasterCustomBackgroundPath": "",
+          "HomeGameButton3": "",
+          "HomeMusicButton1": "",
+          "HomeVideosButton1": "",
+          "HomePictureButton3": "",
+          "HomeProgramButton5": "",
+          "HomeVideosButton3": "",
+          "HomeGameButton4": "",
+          "focuscolor.name": "",
           "HomeVideosButton2": "",
+          "MasterCustomBackgroundPath": "",
           "HomeProgramButton4": "",
+          "HomeProgramButton2": "",
           "HomeProgramButton1": "",
           "HomeMusicButton4": "",
-          "HomeProgramButton2": "",
+          "HomeMusicButton2": "",
           "HomeVideosButton5": "",
-          "HomeMusicButton5": "",
-          "custombackgroundpath": "",
-          "HomePictureButton1": "",
-          "HomePictureButton5": "",
-          "HomeProgramButton3": "",
-          "HomeVideosButton4": "",
-          "HomeGameButton5": ""
+          "DefaultHomeFocus": "5"
         }
       },
       "language": {

@@ -50,3 +50,11 @@ def test_the_first_preset_replaces_the_old_alivegr():
         presets, problems = parse_presets(read(os.path.join(ROOT, *path)))
         alivegr = next(a for a in find_preset(presets, "vagval-confluence").addons if a.id == "plugin.video.alivegr")
         assert problems == [] and alivegr.replaces == ("plugin.video.AliveGR",), path
+
+
+def test_every_published_preset_addon_has_a_name():
+    """The checklist and the questions name each addon: the maker takes it from the owner's addon.xml."""
+    for path in (("presets", "presets.json"), ("matrix", "plugin.program.vagval", "resources", "presets.json")):
+        presets, problems = parse_presets(read(os.path.join(ROOT, *path)))
+        unnamed = [(p.id, a.id) for p in presets for a in p.addons if not a.name.strip()]
+        assert problems == [] and presets and unnamed == [], path

@@ -129,12 +129,38 @@ def test_probe_ignores_failed_lookups():
     assert BashWsProbe(Serve(pages), lookup).resolvers() == [Resolver("162.158.1.1", "Cloudflare, Inc.", "Germany")]
 
 
-@pytest.mark.parametrize("body", [b"", b"<html>", b"12 34", b"9" * 21])
+@pytest.mark.parametrize("body", [b"", b"<html>", b"12 34", b"a" * 33, "caf\u00e9".encode("utf-8"), "\u03b1\u03b2".encode("utf-8")])
 def test_probe_refuses_an_id_that_is_not_one(body):
     looked = []
     with pytest.raises(DnsProbeError):
         BashWsProbe(Serve({"https://bash.ws/id": body}), looked.append).resolvers()
     assert looked == []
+
+
+@pytest.mark.parametrize("test_id", ["8d14529a476d4e17", "ABCdef0123", "8412345", "a" * 32])
+def test_probe_accepts_a_numeric_or_hex_id(test_id):
+    pages = {"https://bash.ws/id": test_id.encode() + b"\n", "https://bash.ws/dnsleak/test/%s?json" % test_id: BASH}
+    looked = []
+    assert BashWsProbe(Serve(pages), looked.append).resolvers() == [Resolver("162.158.1.1", "Cloudflare, Inc.", "Germany")]
+    assert looked[0] == "1.%s.bash.ws" % test_id
+
+
+def test_owner_name_drops_the_as_number_prefix():
+    rows = b'[{"ip": "1.2.3.4", "asn": "AS6799 Ote SA (Hellenic Telecommunications Organisation)", "country_name": "Greece", "type": "dns"}]'
+    assert parse_bash_ws(rows) == [Resolver("1.2.3.4", "Ote SA (Hellenic Telecommunications Organisation)", "Greece")]
+
+
+def test_owner_name_falls_back_to_org_when_asn_is_empty():
+    rows = b'[{"ip": "1.2.3.4", "asn": "", "org": "Some Provider SA", "country_name": "Greece", "type": "dns"}]'
+    assert parse_bash_ws(rows)[0].owner == "Some Provider SA"
+
+
+def test_public_match_still_sees_the_whole_asn_and_org_text():
+    rows = b'[{"ip": "1.1.1.1", "asn": "AS13335", "org": "", "country_name": "x", "type": "dns"}]'
+    assert classify(parse_bash_ws(rows)).public == ("Cloudflare",)
+    rows = b'[{"ip": "1.1.1.1", "asn": "AS999 Acme", "org": "Google LLC", "country_name": "x", "type": "dns"}]'
+    verdict = classify(parse_bash_ws(rows))
+    assert verdict.public == ("Google",) and verdict.providers == ()
 
 
 def test_probe_turns_network_errors_into_probe_errors():

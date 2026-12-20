@@ -9,7 +9,7 @@ replace it. Pure Python, no Kodi imports.
 import json
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Tuple
 
 from vagval.core.download import DownloadError, Opener, fetch_bytes
@@ -37,7 +37,8 @@ BASH_WS = "https://bash.ws"
 LOOKUPS = 10
 HELP_PLATFORMS = ("android", "windows", "osx", "ios", "tvos", "linux", "libreelec", "coreelec", "router")
 
-_ID = re.compile(r"[0-9]{1,20}")
+_ID = re.compile(r"[0-9A-Za-z]{1,32}", re.ASCII)  # bash.ws answers a hex id; safe in a URL path and a hostname label
+_AS_PREFIX = re.compile(r"AS[0-9]+\s+")
 
 # (public resolver name, lower-case substrings of the owner name bash.ws reports)
 _PUBLIC = (
@@ -59,6 +60,7 @@ class Resolver:
     ip: str
     owner: str
     country: str = ""
+    match: str = field(default="", compare=False)  # the whole asn + org text bash.ws gave, for the public-resolver match
 
 
 @dataclass(frozen=True)
@@ -90,8 +92,9 @@ def parse_bash_ws(data: bytes) -> List[Resolver]:
     found = []
     for row in rows:
         if isinstance(row, dict) and row.get("type") == "dns":  # a JSON null (None) reads as "", never "None"
-            ip, asn, country = (str(row.get(key) or "") for key in ("ip", "asn", "country_name"))
-            found.append(Resolver(ip, asn, country))
+            ip, asn, country, org = (str(row.get(key) or "") for key in ("ip", "asn", "country_name", "org"))
+            owner = _AS_PREFIX.sub("", asn, count=1).strip() or org or asn
+            found.append(Resolver(ip, owner, country, (asn + " " + org).strip()))
     return found
 
 
@@ -132,7 +135,7 @@ def classify(resolvers: List[Resolver]) -> DnsVerdict:
     public = []  # type: List[str]
     providers = []  # type: List[str]
     for resolver in resolvers:
-        name = public_resolver_name(resolver.owner)
+        name = public_resolver_name(resolver.match or resolver.owner)
         target, value = (public, name) if name else (providers, resolver.owner or "?")
         if value not in target:
             target.append(value)

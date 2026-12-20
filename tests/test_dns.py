@@ -239,3 +239,22 @@ def test_help_keeps_extra_platforms_and_joins_lines():
     doc["platforms"]["plan9"] = {"en": ["a", "b"]}
     help = parse_dns_help(json.dumps(doc).encode())
     assert help.texts["plan9"]["en"] == "a\nb"
+
+
+BANNED_GLYPHS = ("\u2192", "\u24d8", "\u2630")  # arrow, circled i, trigram: Kodi's fonts draw them as boxes
+GLYPH_FILES = (
+    os.path.join(ROOT, "wizard", "dns-help.json"),
+    BUNDLED,
+    os.path.join(ROOT, "matrix", "plugin.program.vagval", "resources", "language", "resource.language.en_gb", "strings.po"),
+    os.path.join(ROOT, "matrix", "plugin.program.vagval", "resources", "language", "resource.language.el_gr", "strings.po"),
+)
+
+
+@pytest.mark.parametrize("path", GLYPH_FILES)
+def test_no_glyphs_kodi_fonts_lack(path):
+    text = read(path).decode("utf-8")
+    assert [g for g in BANNED_GLYPHS if g in text] == []
+
+
+def test_dns_help_is_dated_for_the_glyph_fix():
+    assert HELP.updated == "2026-12-20"

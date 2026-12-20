@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+import xbmcgui
 from fakestate import ADDON_DIR
 from vagval.kodi import ui
 
@@ -146,14 +147,13 @@ def test_a_click_refreshes_the_rows_in_place_and_keeps_the_focus(fakes):
     assert dialog.result is None
 
 
-def test_the_dialog_honours_the_multiselect_answer_without_a_script(fakes):
-    fakes.multiselect_answer = [0, 6]  # exactly these rows ticked, then OK
-    assert choose([]) == [0, 6]
-    fakes.multiselect_answer = None  # Cancel
-    assert choose([]) is None
-    fakes.multiselect_answer = "preselect"
-    assert choose([], preselect=[1, 2]) == [1, 2]
-    assert multiselects() == []
+def test_the_list_has_the_focus_after_oninit(fakes):
+    """Kodi focuses <defaultcontrol> before onInit runs, while list 100 is still empty, so onInit focuses it."""
+    fakes.window_clicks = [("click", 100, MOVIES)]
+    dialog = ui.ChecklistDialog(ui.CHECKLIST_XML, ui.ADDON_FOLDER, "default", "1080i")
+    dialog.set_rows("Heading", LABELS, KINDS, ALL)
+    dialog.doModal()
+    assert dialog.getFocusId() == 100 and not dialog.failed
 
 
 # ---- choose_parts falls back to Kodi's list ----------------------------------------------------------------
@@ -167,13 +167,40 @@ def test_choose_parts_falls_back_to_multiselect_when_the_dialog_cannot_be_made(f
     assert shown["heading"] == "Untick what you don't want" and shown["options"] == LABELS
     assert shown["preselect"] == ALL and windows() == []
     warnings = [line for level, line in fakes.log_records if level == 2]  # xbmc.LOGWARNING
-    assert any("checklist" in line and "XML File" in line for line in warnings)
+    assert any("checklist" in line and "Traceback" in line and "XML File" in line for line in warnings), warnings
 
 
 def test_choose_parts_fallback_cancelled_is_none(fakes, monkeypatch, tmp_path):
     monkeypatch.setattr(ui, "ADDON_FOLDER", str(tmp_path))
     fakes.multiselect_answer = None
     assert choose([]) is None
+
+
+@pytest.mark.parametrize("answer", [[7], None])
+def test_an_exception_in_oninit_falls_back_to_multiselect(fakes, monkeypatch, answer):
+    def broken(self, items):
+        raise RuntimeError("the list refused its items")
+
+    monkeypatch.setattr(xbmcgui.ControlList, "addItems", broken)
+    fakes.multiselect_answer = answer
+    assert choose([]) == answer
+    assert len(windows()) == 1 and len(multiselects()) == 1
+    errors = [line for level, line in fakes.log_records if level == 3]  # xbmc.LOGERROR
+    assert any("onInit" in line and "Traceback" in line and "the list refused its items" in line for line in errors)
+    assert not any("EXCEPTION Thrown" in line for line in errors)  # the dialog caught it: Kodi saw none
+
+
+@pytest.mark.parametrize("answer", [[7], None])
+def test_an_exception_in_onclick_falls_back_to_multiselect(fakes, monkeypatch, answer):
+    def broken(states, kinds, index):
+        raise ValueError("cannot toggle")
+
+    monkeypatch.setattr(ui, "toggle_checklist", broken)
+    fakes.multiselect_answer = answer
+    assert choose([("click", 100, MOVIES), ("click", 201, None)]) == answer
+    assert len(windows()) == 1 and len(multiselects()) == 1
+    errors = [line for level, line in fakes.log_records if level == 3]
+    assert any("onClick" in line and "Traceback" in line and "cannot toggle" in line for line in errors)
 
 
 def test_choose_parts_falls_back_when_showing_the_dialog_raises(fakes, monkeypatch):

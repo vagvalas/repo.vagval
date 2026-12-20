@@ -3,8 +3,10 @@ DialogProgressBG), questions are answered from the shared state, window properti
 WindowXMLDialog loads its controls from the addon's real skin XML and plays STATE.window_clicks."""
 
 import os
+import traceback
 import xml.etree.ElementTree as ET
 
+import xbmc
 from fakestate import STATE
 
 NOTIFICATION_INFO, NOTIFICATION_WARNING, NOTIFICATION_ERROR = "info", "warning", "error"
@@ -226,13 +228,21 @@ _CONTROL_TYPES = {"label": ControlLabel, "button": ControlButton, "list": Contro
 
 
 def _load_controls(xml_path):
-    """id -> fake control of every control with an id in the window XML (another type: a plain Control)."""
+    """(id -> fake control of every control with an id in the window XML (another type: a plain Control), the id of
+    its <defaultcontrol> or None)."""
+    root = ET.parse(xml_path).getroot()
     controls = {}
-    for element in ET.parse(xml_path).getroot().iter("control"):
+    for element in root.iter("control"):
         if element.get("id"):
             control_id = int(element.get("id"))
             controls[control_id] = _CONTROL_TYPES.get(element.get("type"), Control)(control_id)
-    return controls
+    default = (root.findtext("defaultcontrol") or "").strip()
+    return controls, int(default) if default.isdigit() else None
+
+
+def _can_focus(control):
+    """A button can take the focus; a list only once it has items."""
+    return isinstance(control, ControlButton) or (isinstance(control, ControlList) and control.size() > 0)
 
 
 class WindowXMLDialog:
@@ -240,12 +250,16 @@ class WindowXMLDialog:
     <xmlFilename> (no skin of ours has it); a missing file raises RuntimeError, as Kodi's constructor does. Its
     controls are those the XML declares with an id; they exist from doModal on (getControl raises before, as in Kodi).
 
-    doModal runs onInit, records the window in STATE.dialogs ({"kind": "window", "xml", "heading": control 1's label,
+    doModal focuses <defaultcontrol> first, as Kodi does before it queues onInit, but only when that control can take
+    the focus then (an empty list cannot: getFocusId then raises, as Kodi's does with nothing focused). Then it runs
+    onInit, records the window in STATE.dialogs ({"kind": "window", "xml", "heading": control 1's label,
     "options": the labels of list 100, "preselect": the indices of its items whose "checked" property is "true"}), then
     plays STATE.window_clicks, each step used once: ("click", control id, position or None) selects the position in a
     list, then calls onClick; ("action", action id) calls onAction. With no steps it answers as the multiselect fake
     did, by STATE.multiselect_answer: "preselect" clicks OK (201) as it is, None clicks Cancel (202), a list sets
     exactly those rows "checked" and clicks OK. doModal returns once the window is closed or the steps are used up.
+    An exception raised in onInit, onClick or onAction never leaves doModal: as in Kodi, it is logged at LOGERROR
+    ("EXCEPTION Thrown ...") and the window stays open.
     """
 
     def __init__(self, xmlFilename, scriptPath, defaultSkin="Default", defaultRes="720p", isMedia=False):
@@ -255,12 +269,21 @@ class WindowXMLDialog:
             raise RuntimeError("XML File for Window is missing")
         self._controls = None
         self._open = False
+        self._focused = None
 
     def getControl(self, iControlId):
         control = (self._controls or {}).get(iControlId)
         if control is None:
             raise RuntimeError("Non-Existent Control %d" % iControlId)
         return control
+
+    def setFocusId(self, iControlId):
+        self._focused = iControlId
+
+    def getFocusId(self):
+        if self._focused is None:
+            raise RuntimeError("No control in this window has focus")
+        return self._focused
 
     def onInit(self):
         pass
@@ -276,11 +299,12 @@ class WindowXMLDialog:
         self._open = False
 
     def doModal(self):
-        self._controls = _load_controls(self._path)
+        self._controls, default = _load_controls(self._path)
         self._open = True
-        self.onInit()
+        self._focused = default if default is not None and _can_focus(self._controls.get(default)) else None
+        self._callback(self.onInit)
         STATE.dialogs.append(self._record())
-        if not STATE.window_clicks:
+        if self._open and not STATE.window_clicks:
             self._answer_as_multiselect()
         while self._open and STATE.window_clicks:
             step = STATE.window_clicks.pop(0)
@@ -288,12 +312,19 @@ class WindowXMLDialog:
                 _, control_id, position = step
                 if position is not None:
                     self.getControl(control_id).selectItem(position)
-                self.onClick(control_id)
+                self._callback(self.onClick, control_id)
             elif step[0] == "action":
-                self.onAction(Action(step[1]))
+                self._callback(self.onAction, Action(step[1]))
             else:
                 raise ValueError("unknown window step %r" % (step,))
         self._open = False
+
+    @staticmethod
+    def _callback(function, *args):
+        try:
+            function(*args)
+        except Exception:
+            xbmc.log("EXCEPTION Thrown (PythonToCppException) : %s" % traceback.format_exc(), xbmc.LOGERROR)
 
     def _rows(self):
         listing = self._controls.get(100)
@@ -314,9 +345,9 @@ class WindowXMLDialog:
     def _answer_as_multiselect(self):
         answer = STATE.multiselect_answer
         if answer is None:
-            self.onClick(202)
+            self._callback(self.onClick, 202)
             return
         if answer != "preselect":
             for n, item in enumerate(self._rows()):
                 item.setProperty("checked", "true" if n in answer else "false")
-        self.onClick(201)
+        self._callback(self.onClick, 201)

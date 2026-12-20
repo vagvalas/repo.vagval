@@ -239,9 +239,9 @@ def notify(message: str) -> None:
     xbmcgui.Dialog().notification(text(S.TITLE), message, icon, 5000)
 
 
-def log_exception(what: str) -> None:
+def log_exception(what: str, level: int = xbmc.LOGERROR) -> None:
     """Log the exception being handled, with its traceback; call it inside the except block."""
-    log("%s failed:\n%s" % (what, traceback.format_exc()), xbmc.LOGERROR)
+    log("%s failed:\n%s" % (what, traceback.format_exc()), level)
 
 
 def show_unexpected(what: str) -> None:
@@ -486,9 +486,13 @@ class ChecklistDialog(xbmcgui.WindowXMLDialog):
     """The preset checklist in the wizard's own skin file (CHECKLIST_XML), so it looks the same in every skin: one row
     per part with a round button on its right, filled when the row is ticked. A click on a row toggles it
     (toggle_checklist) in place; OK leaves the ticked rows' indices in result, Cancel, Back and the Previous menu
-    leave None. Call set_rows before doModal."""
+    leave None. Call set_rows before doModal.
+
+    Kodi only logs an exception raised in onInit or onClick and leaves the dialog open, so they catch their own: the
+    traceback goes to the log, failed becomes True and the dialog closes (choose_parts then asks with Kodi's list)."""
 
     result = None  # type: Optional[List[int]]
+    failed = False
     _heading = ""
     _kinds = ()  # type: Any
     _items = ()  # type: Any
@@ -504,22 +508,37 @@ class ChecklistDialog(xbmcgui.WindowXMLDialog):
             item.setProperty(_CHECKED, _checked_value(index in ticked))
             self._items.append(item)
         self.result = None
+        self.failed = False
 
     def onInit(self) -> None:
-        self.getControl(_HEADING_ID).setLabel(self._heading)
-        rows = self.getControl(_LIST_ID)
-        rows.reset()  # onInit runs again when Kodi reloads the skin: the items keep their ticks
-        rows.addItems(self._items)
+        try:
+            self.getControl(_HEADING_ID).setLabel(self._heading)
+            rows = self.getControl(_LIST_ID)
+            rows.reset()  # onInit runs again when Kodi reloads the skin: the items keep their ticks
+            rows.addItems(self._items)
+            self.setFocusId(_LIST_ID)  # Kodi focused <defaultcontrol> before onInit, while the list was still empty
+        except Exception:
+            self._fail("onInit")
 
     def onClick(self, controlId: int) -> None:
-        if controlId == _LIST_ID:
-            self._toggle_selected()
-        elif controlId == _OK_ID:
-            self.result = [index for index, ticked in enumerate(self._states()) if ticked]
-            self.close()
-        elif controlId == _CANCEL_ID:
-            self.result = None
-            self.close()
+        try:
+            if controlId == _LIST_ID:
+                self._toggle_selected()
+            elif controlId == _OK_ID:
+                self.result = [index for index, ticked in enumerate(self._states()) if ticked]
+                self.close()
+            elif controlId == _CANCEL_ID:
+                self.result = None
+                self.close()
+        except Exception:
+            self._fail("onClick")
+
+    def _fail(self, where: str) -> None:
+        """An exception in a callback (call it inside the except block): log it, mark the dialog failed, close it."""
+        log_exception("the checklist dialog's %s" % where)
+        self.result = None
+        self.failed = True
+        self.close()
 
     def onAction(self, action: Any) -> None:
         if action.getId() in _CLOSE_ACTIONS:
@@ -544,19 +563,31 @@ class ChecklistDialog(xbmcgui.WindowXMLDialog):
                 rows.getListItem(row).setProperty(_CHECKED, _checked_value(now))
 
 
-def choose_parts(heading: str, labels: List[str], kinds: List[str], preselect: List[int]) -> Optional[List[int]]:
-    """The checklist: the indices of the rows the user leaves ticked (sorted), or None when they cancel it. It is
-    ChecklistDialog; when that cannot be made or shown (its XML does not load, say), the reason goes to the log at
-    LOGWARNING and Kodi's own multiselect list asks instead."""
+def _checklist_dialog(
+    heading: str, labels: List[str], kinds: List[str], preselect: List[int]
+) -> Tuple[bool, Optional[List[int]]]:
+    """(worked, result): ChecklistDialog's result, and False when it could not be made or shown (its traceback goes to
+    the log at LOGWARNING) or failed in a callback (ChecklistDialog.failed: logged there)."""
     try:
         dialog = ChecklistDialog(CHECKLIST_XML, ADDON_FOLDER, "default", "1080i")
         dialog.set_rows(heading, labels, kinds, preselect)
         dialog.doModal()
-        result = dialog.result
+        worked, result = not dialog.failed, dialog.result
         del dialog
+    except Exception:
+        log_exception("the checklist dialog", xbmc.LOGWARNING)
+        return False, None
+    return worked, result
+
+
+def choose_parts(heading: str, labels: List[str], kinds: List[str], preselect: List[int]) -> Optional[List[int]]:
+    """The checklist: the indices of the rows the user leaves ticked (sorted), or None when they cancel it. It is
+    ChecklistDialog; when that cannot be made or shown (its XML does not load, say) or fails while it is open, the
+    traceback goes to the log and Kodi's own multiselect list asks instead."""
+    worked, result = _checklist_dialog(heading, labels, kinds, preselect)
+    if worked:
         return result
-    except Exception as exc:
-        log("the checklist dialog failed (%s): Kodi's list asks instead" % describe(exc), xbmc.LOGWARNING)
+    log("the checklist dialog did not work: Kodi's list asks instead", xbmc.LOGWARNING)
     selected = xbmcgui.Dialog().multiselect(heading, labels, preselect=list(preselect))
     return None if selected is None else sorted(selected)
 

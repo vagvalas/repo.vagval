@@ -372,12 +372,12 @@ def _delete_backup_now(name: str) -> None:
     if not _is_listed_backup(fs, paths, os.path.join(paths.backups, name)) or os.path.basename(name) != name:
         ui.ok(text(S.BACKUP_GONE))
         return
-    if not _backup_deletable(lambda: check_backup_deletable(fs, paths, name)):
+    if not _run_backup_step(lambda: check_backup_deletable(fs, paths, name)):
         return
     if not ui.yesno(text(S.CONFIRM_DELETE_BACKUP)):
         return
     left = []  # type: List[str]
-    if not _backup_deletable(lambda: left.extend(delete_backup(fs, paths, name))):
+    if not _run_backup_step(lambda: left.extend(delete_backup(fs, paths, name))):
         return
     for path in left:
         ui.log("a deleted backup left %s behind: it could not be deleted" % path, xbmc.LOGWARNING)
@@ -385,7 +385,7 @@ def _delete_backup_now(name: str) -> None:
     xbmc.executebuiltin("Container.Refresh")
 
 
-def _backup_deletable(work: Callable[[], Any]) -> bool:
+def _run_backup_step(work: Callable[[], Any]) -> bool:
     """Run work (installer.check_backup_deletable or delete_backup); False, once the user is told why, when it refused
     (BackupGone, BackupInUse) or failed (OSError)."""
     try:

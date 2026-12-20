@@ -197,8 +197,10 @@ def test_keepmap_keeps_simkl_mdblist_and_the_addons_that_had_no_entry():
                                "premiumize.token", "alldebrid.apikey"},
         "plugin.video.pov": {"mdblist.token", "trakt.token", "tmdb.session_id", "rd.token", "ad.token", "tb.token"},
         "plugin.video.jacktook": {"simkl_access_token", "mdblist_api_key", "trakt_secret", "real_debrid_token",
-                                  "alldebrid_token", "torbox_token"},
-        "plugin.video.otaku": {"simkl.token", "anilist.token", "mal.refresh", "kitsu.password", "kitsu.token"},
+                                  "alldebrid_token", "torbox_token", "trakt_token", "trakt_refresh"},
+        "plugin.video.otaku": {"simkl.token", "anilist.token", "mal.refresh", "kitsu.password", "kitsu.token", "anilist.authvar",
+                              "anilist.password", "kitsu.authvar", "mal.authvar", "mal.password",
+                              "simkl.password"},
         "script.module.tmdbhelper.sync.simkl": {"authorization"},
         "script.module.tmdbhelper.sync.mdblist": {"apikey"},
         "script.module.tmdbhelper.sync.trakt": {"token"},
@@ -469,6 +471,32 @@ def test_restore_xml_replaces_a_corrupt_file(tmp_path):
     LocalFS().write_bytes(path, b"<settings><setting")
     assert restore_logins(LocalFS(), home, {"plugin.video.seren": {"trakt.auth": "T"}}, KM) == {}
     assert collect_logins(LocalFS(), home, KM) == {"plugin.video.seren": {"trakt.auth": "T"}}
+
+
+def test_script_simkl_identity_file_is_saved_and_put_back(tmp_path):
+    home = str(tmp_path)
+    data = b'{"id": "x"}\n'
+    path = addon_path(home, "script.simkl", "identity.json")
+    LocalFS().write_bytes(path, data)
+    saved = collect_logins(LocalFS(), home, KM)
+    assert saved["script.simkl"] == {"identity.json": b64(data)}
+    os.remove(path)
+    assert restore_logins(LocalFS(), home, saved, KM) == {}
+    assert LocalFS().read_bytes(path) == data
+
+
+def test_jacktook_tokens_are_saved_and_written_into_a_fresh_settings_xml(tmp_path):
+    home = str(tmp_path)
+    path = addon_path(home, "plugin.video.jacktook", "settings.xml")
+    LocalFS().write_bytes(path, (
+        b'<settings version="2"><setting id="trakt_token">T1</setting><setting id="trakt_refresh">R1</setting>'
+        b'<setting id="real_debrid_token">D1</setting><setting id="view_mode">keep</setting></settings>'))
+    saved = collect_logins(LocalFS(), home, KM)
+    assert saved["plugin.video.jacktook"] == {"trakt_token": "T1", "trakt_refresh": "R1", "real_debrid_token": "D1"}
+    os.remove(path)
+    assert restore_logins(LocalFS(), home, saved, KM) == {}
+    got = {s.get("id"): s.text for s in ET.fromstring(LocalFS().read_bytes(path))}
+    assert got == {"trakt_token": "T1", "trakt_refresh": "R1", "real_debrid_token": "D1"}
 
 
 def test_restore_file_store_writes_decoded_bytes(tmp_path):

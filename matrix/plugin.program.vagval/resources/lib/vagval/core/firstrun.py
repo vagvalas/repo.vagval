@@ -61,6 +61,7 @@ MAX_ATTEMPTS = 3
 INSTALL_TIMEOUT_S = 120  # how long one binary addon may take to install
 BUILT_IN_PLATFORMS = ("tvos", "ios")  # binary addons are part of the Kodi app; nothing can be installed
 WIZARD_TITLE = "VAGVAL Wizard"  # the summary title when no build is ready (gave up, interrupted apply)
+FULL_RESET_NAME = "FULL reset"  # what ask_restore is given for an interrupted FULL reset (its question names it so)
 
 # User-facing lines. U+2014 EM DASH, U+2192 RIGHTWARDS ARROW.
 READY_TITLE = "{name} v{version} ready"
@@ -185,10 +186,11 @@ def _finished_applying(fs: FS, paths: WizardPaths) -> bool:
 
 
 def _display_name(applying: Applying) -> str:
-    """What ask_restore calls the unfinished install: the build id, "Backup" for a restore (installer's naming)."""
+    """What ask_restore calls the unfinished install: the build id, "Backup" for a restore (installer's naming),
+    FULL_RESET_NAME for a FULL reset."""
     if applying.build_id == "backup":
         return "Backup"
-    return "FULL reset" if applying.build_id == FULL_RESET_ID else applying.build_id
+    return FULL_RESET_NAME if applying.build_id == FULL_RESET_ID else applying.build_id
 
 
 # ---- pending logins --------------------------------------------------------------------------------
@@ -424,12 +426,13 @@ def apply_unfinished(fs: FS, paths: WizardPaths) -> bool:
 
 
 def setup_unfinished(fs: FS, paths: WizardPaths) -> bool:
-    """True when Finish build setup has work to do: a pending or given-up marker or a usable preset marker is there
-    (a damaged one can never run), or the install record is incomplete or lists binary addons that failed. Raises
-    OSError when install.json or the preset marker cannot be read."""
+    """True when Finish setup has work to do: a pending or given-up marker or a usable preset marker is there (a
+    damaged one can never run), or the install record lists binary addons that failed, or it is an incomplete record
+    of a build. A preset's record (it has parts) alone is never unfinished: only a marker carries a preset's setup.
+    Raises OSError when install.json or the preset marker cannot be read."""
     if fs.exists(paths.pending) or fs.exists(_gave_up_paths(paths).pending):
         return True
     if read_preset_marker(fs, paths) is not None:
         return True
     rec = read_record(fs, paths)
-    return rec is not None and (not rec.complete or bool(rec.failed_binaries))
+    return rec is not None and (bool(rec.failed_binaries) or (not rec.complete and not rec.parts))

@@ -6,7 +6,8 @@ use helpers.FakePresetOps.
 
 Phase B runs from the preset marker (preset_pending.json), which carries the preset cut down to its ticked parts, so
 it needs no catalog. Its steps, in order (each runs only when the preset has something for it):
-1. "repository": repository.vagval enabled and re-read (ensure_repository), when anything is to be installed.
+1. "repository": repository.vagval enabled and re-read (ensure_repository), when anything is to be installed (the
+   English that comes with Kodi, presets.BUNDLED_LANGUAGE, is not).
 2. "replace:<old>": an addon a ticked one replaces is disabled and its addons/ folder removed (its addon_data stays).
 3. "install:<id>": the language resource, the skin, then the addons (presets.install_order), through Kodi. Kodi is
    asked once per run which addons its repositories have (PresetOps.installable_ids): one they do not have fails at
@@ -48,6 +49,7 @@ from .presets import (
     PresetError,
     SkinPart,
     install_order,
+    installs,
     language_resource,
     part_keys,
     preset_from_dict,
@@ -341,7 +343,7 @@ class _PhaseB:
         preset = self.preset
         steps = []  # type: List[Step]
         order = install_order(preset)
-        if order:
+        if installs(preset):
             steps.append(("repository", "repository", REPOSITORY_ID, self._repository))
         for old in _replaced_ids(preset):
             steps.append(("replace:" + old, "replace", old, self._replacer(old)))

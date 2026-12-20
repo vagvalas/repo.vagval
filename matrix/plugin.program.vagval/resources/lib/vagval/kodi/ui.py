@@ -3,7 +3,8 @@ load them, the checklist's labels, the install environment and the progress dial
 setup run in, and how an install outcome and a setup's result are told to the user.
 
 An install or a restore that goes through closes Kodi at once, with no dialog after it: Kodi must not run on (and
-write its settings over the new files) while the user reads one. The question before it says so (closing_note).
+write its settings over the new files) while the user reads one. The question before it says so (closing_note), and
+that the user opens Kodi again, except on LibreELEC and CoreELEC, where Kodi starts again by itself.
 
 Every text the user reads comes from resources/language/resource.language.en_gb/strings.po; S holds the ids. The
 fields in a string ({name}, {version}, ...) are filled with str.format.
@@ -55,7 +56,7 @@ BUNDLED_DNS_HELP = os.path.join(_RESOURCES, "dns-help.json")
 CR = "[CR]"  # a line break in a Kodi dialog
 DETAIL_LINES = 10  # the lines of a cause shown under a message; the rest are counted
 MB = 1024 * 1024
-_REOPEN_PLATFORMS = ("tvos", "ios")  # Kodi cannot restart itself there: the user opens it again
+_USER_DEFAULTS_PLATFORMS = ("tvos", "ios")  # Kodi keeps some of its files in NSUserDefaults there
 
 
 class S:
@@ -171,6 +172,8 @@ class S:
     REPLACE_FAILED = 30272
     INSTALLED_LIST = 30273
     CONFIRM_ON_TOP_REPLACES = 30274
+    FINISH_SETUP_FIRST = 30275
+    CONFIRM_ON_TOP_SETTINGS = 30276
     SETUP_WAITS_OFFLINE = 30277
     CONFIRM_FULL_RESET = 30280
     CONFIRM_FULL_RESET_AGAIN = 30281
@@ -250,18 +253,19 @@ def with_detail(message: str, detail: Union[str, List[str]]) -> str:
 
 
 def close_kodi(message: str, detail: str = "") -> None:
-    """Tell the user Kodi closes now (on tvOS and iOS: and that they must open it again), then close it."""
-    if kodi.detect_platform() in _REOPEN_PLATFORMS:
+    """Tell the user Kodi closes now, and that they open it again (S.REOPEN; not on LibreELEC and CoreELEC, which
+    start it again by themselves: kodi.kodi_restarts_itself), then close it."""
+    if not kodi.kodi_restarts_itself():
         message += " " + text(S.REOPEN)
     ok(with_detail(message, detail))
     kodi.force_close()
 
 
 def closing_note() -> str:
-    """What an install or restore question adds: Kodi closes by itself at the end (on tvOS and iOS: and the user
-    opens it again)."""
+    """What an install or restore question adds: Kodi closes by itself at the end, and the user opens it again
+    (S.REOPEN; not on LibreELEC and CoreELEC, which start it again by themselves)."""
     note = text(S.CLOSES_ITSELF)
-    if kodi.detect_platform() in _REOPEN_PLATFORMS:
+    if not kodi.kodi_restarts_itself():
         note += " " + text(S.REOPEN)
     return note
 
@@ -273,7 +277,7 @@ def with_closing_note(question: str) -> str:
 def close_kodi_now() -> None:
     """Close Kodi at once, with no dialog: the question before the install said it would. On tvOS and iOS it waits a
     second first, so what Kodi keeps in NSUserDefaults is written out."""
-    if kodi.detect_platform() in _REOPEN_PLATFORMS:
+    if kodi.detect_platform() in _USER_DEFAULTS_PLATFORMS:
         xbmc.Monitor().waitForAbort(1)
     kodi.force_close()
 

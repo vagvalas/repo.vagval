@@ -456,6 +456,14 @@ msgctxt "#30274"
 msgid "Installs {count} addons and applies the ticked settings. These old addons are replaced by their new versions: {names}. Continue?"
 msgstr "Εγκαθιστά {count} πρόσθετα και εφαρμόζει τις τσεκαρισμένες ρυθμίσεις. Αυτά τα παλιά πρόσθετα αντικαθίστανται από τις νέες εκδόσεις τους: {names}. Συνέχεια;"
 
+msgctxt "#30275"
+msgid "The setup of {name} hasn't finished yet. Use Finish setup first, then install another preset."
+msgstr "Η ρύθμιση του {name} δεν έχει ολοκληρωθεί ακόμη. Πάτα πρώτα Ολοκλήρωση ρύθμισης και μετά εγκατέστησε άλλη προρύθμιση."
+
+msgctxt "#30276"
+msgid "Applies the ticked settings. Nothing is removed. Continue?"
+msgstr "Εφαρμόζει τις τσεκαρισμένες ρυθμίσεις. Δεν αφαιρείται τίποτα. Συνέχεια;"
+
 msgctxt "#30277"
 msgid "You're offline. Setup continues the next time Kodi starts."
 msgstr "Είσαι εκτός σύνδεσης. Η ρύθμιση συνεχίζει την επόμενη φορά που θα ανοίξει το Kodi."

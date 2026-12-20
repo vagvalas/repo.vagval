@@ -11,6 +11,7 @@ from vagval.core.presets import (
     dump_presets,
     find_update,
     install_order,
+    installs,
     majors_with_presets,
     parse_presets,
     part_keys,
@@ -124,6 +125,15 @@ def test_install_order_language_then_skin_then_addons_by_category_appearance():
                                              {"id": "z.a", "category": "movies"}]))
     assert category_order(p) == ["movies", "live"]
     assert install_order(p) == ["resource.language.el_gr", "skin.confluence", "x.a", "z.a", "y.a"]
+
+
+@pytest.mark.parametrize("language", ["resource.language.en_gb", "resource.language.en_GB"])
+def test_installs_leave_out_the_english_that_comes_with_kodi(language):  # M8
+    p = preset_from_dict(preset_dict(language={"locale.language": language}))
+    assert install_order(p)[0] == language
+    assert installs(p) == ["skin.confluence", "plugin.video.alivegr", "plugin.video.umbrella",
+                           "service.subtitles.greeksubs"]  # fmt: skip
+    assert installs(preset_from_dict(preset_dict())) == install_order(preset_from_dict(preset_dict()))
 
 
 def test_checklist_rows_group_addons_under_category_rows():

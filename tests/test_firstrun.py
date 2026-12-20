@@ -754,6 +754,16 @@ def test_setup_unfinished(paths, state, unfinished):
     assert setup_unfinished(fs, paths) is unfinished
 
 
+@pytest.mark.parametrize("complete, failed_binaries, unfinished", [
+    (False, [], False), (True, [], False), (True, ["inputstream.adaptive"], True),
+])  # fmt: skip
+def test_a_presets_record_alone_is_no_unfinished_setup(paths, complete, failed_binaries, unfinished):  # M5
+    """A preset's record (it has parts) has nothing for Finish setup to run unless a marker waits; only the binary
+    addons a restore's first start could not install (failed_binaries) are still worth a retry."""
+    write_record(fs, paths, record(complete=complete, failed_binaries=failed_binaries, parts=["subtitles"]))
+    assert setup_unfinished(fs, paths) is unfinished
+
+
 def test_retry_setup_without_record(paths):
     with pytest.raises(ValueError):
         retry_setup(fs, paths, FakeOps(), KM)
@@ -1003,7 +1013,7 @@ def test_interrupted_full_reset_is_named_full_reset(paths):
     write_applying(fs, paths, Applying("full-reset", "20261219-100000", backup_zip(paths), S))
     ops = FakeOps()
     run_first_start(fs, paths, ops, KM, no_restore)
-    assert ops.asked_restore == ["FULL reset"]
+    assert ops.asked_restore == ["FULL reset"] == [firstrun.FULL_RESET_NAME]
 
 
 def test_finished_full_reset_is_a_leftover_and_first_start_removes_its_token(paths):

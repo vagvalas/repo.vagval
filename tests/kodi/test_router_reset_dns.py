@@ -156,7 +156,8 @@ def test_full_reset_asks_twice_and_names_what_goes(fakes, preset_env):
     fakes.yesno_answers([True, False])
     route([BASE, "-1", "?action=full_reset"])
     q = messages("yesno")
-    assert q[0].startswith("FULL reset removes every addon and its data") and q[0].endswith("when it finishes.")
+    assert q[0].startswith("FULL reset removes every addon and its data")
+    assert q[0].endswith("Kodi will close by itself when it finishes. Open Kodi again to finish.")
     assert q[1] == FULL_RESET_AGAIN and len(q) == 2
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
     assert not fakes.force_closed and fakes.progress == [] and not os.path.isdir(paths().backups)
@@ -448,6 +449,15 @@ def test_service_offers_the_backup_when_the_reset_was_interrupted(fakes, preset_
     assert dialogs("ok") == [] and not fakes.force_closed
 
 
+def test_service_names_an_interrupted_full_reset_as_such(fakes, preset_env):  # M11
+    backup = os.path.join(paths().backups, "full-20261219-100000.zip")
+    put(backup, b"PK backup")
+    write_applying(LocalFS(), paths(), Applying("full-reset", "20261219-100000", backup, S))
+    fakes.yesno_answer = False
+    service_main()
+    assert messages("yesno")[0].startswith("The FULL reset didn't finish.[CR]Restore the backup made before it?")
+
+
 def test_service_runs_no_phase_b_after_an_interrupted_reset_it_restored(fakes, preset_env, monkeypatch):
     backup = os.path.join(paths().backups, "auto-20261219-100000.zip")
     put(backup, b"PK backup")
@@ -667,6 +677,31 @@ def test_finish_setup_refuses_a_preset_over_an_unfinished_reset(fakes, preset_en
     route([BASE, "-1", "?action=maint&op=finish_setup"])
     assert messages() == [UNFINISHED] and set_ids() == []
     assert read_preset_marker(LocalFS(), paths()) is not None  # first start offers the backup at the next start
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_finish_setup_has_nothing_to_finish_for_a_presets_record_alone(fakes, preset_env, monkeypatch, complete):  # M5
+    """A preset's install record (it has parts) with no marker waiting is no build of v2's to set up again."""
+    write_record(LocalFS(), paths(), InstallRecord(
+        build_id="confluence-gr", name="Confluence GR", version="1.0.0", kodi_min="21.0.0", kodi_max="21.89.99",
+        addons=["service.subtitles.greeksubs"], installed_at=S, complete=complete, parts=["subtitles"],
+    ))  # fmt: skip
+    monkeypatch.setattr(router, "retry_setup", lambda *args: pytest.fail("v2's build setup for a preset"))
+    route([BASE, "-1", "?action=maint&op=finish_setup"])
+    assert messages() == [NOTHING_TO_FINISH] and messages("notification") == []
+    route([BASE, "1", ""])
+    assert "Finish setup" not in fakes.items
+
+
+def test_finish_setup_still_retries_the_binary_addons_a_restored_presets_record_lists(fakes, preset_env, monkeypatch):
+    write_record(LocalFS(), paths(), InstallRecord(
+        build_id="confluence-gr", name="Confluence GR", version="1.0.0", kodi_min="21.0.0", kodi_max="21.89.99",
+        addons=[], installed_at=S, complete=True, parts=["subtitles"], failed_binaries=["inputstream.adaptive"],
+    ))  # fmt: skip
+    ran = []
+    monkeypatch.setattr(router, "retry_setup", lambda *args: ran.append("retry_setup"))
+    route([BASE, "-1", "?action=maint&op=finish_setup"])
+    assert ran == ["retry_setup"]
 
 
 def test_finish_setup_removes_a_damaged_preset_marker(fakes, monkeypatch):  # T9 ruling (b)

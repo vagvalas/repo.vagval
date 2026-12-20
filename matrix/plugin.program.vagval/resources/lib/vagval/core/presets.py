@@ -28,6 +28,7 @@ _CATEGORY = re.compile(r"[a-z0-9_-]{1,32}")
 _SUBTITLE_LANGUAGE = "locale.subtitlelanguage"
 _LANGUAGE_KEY = "locale.language"
 _LANGUAGE_RESOURCE = "resource.language."
+BUNDLED_LANGUAGE = "resource.language.en_gb"  # comes with every Kodi: setting English installs nothing
 
 SettingValue = Union[str, bool]
 
@@ -324,6 +325,11 @@ def install_order(preset: Preset) -> List[str]:
         order.append(preset.skin.id)
     order.extend(a.id for a in _addons_grouped(preset))
     return order
+
+
+def installs(preset: Preset) -> List[str]:
+    """install_order without BUNDLED_LANGUAGE (any case): the ids that have to come from a repository."""
+    return [addon_id for addon_id in install_order(preset) if addon_id.lower() != BUNDLED_LANGUAGE]
 
 
 def checklist_rows(preset: Preset) -> List[ChecklistRow]:

@@ -257,6 +257,19 @@ def test_settings_only_needs_no_repository(tmp_path):
                                             "subtitles.tv", "locale.subtitlelanguage"]  # fmt: skip
 
 
+def test_the_bundled_english_needs_no_repository(tmp_path):  # M8
+    """resource.language.en_gb comes with Kodi: setting English installs nothing, so no repository step runs."""
+    fs, paths = at(tmp_path)
+    english = preset_from_dict(preset_dict(language={"locale.language": "resource.language.en_gb"}))
+    write_preset_marker(fs, paths, PresetMarker(english.id, english.name, english.version, "on_top", ["language"],
+                                                preset_to_dict(select_parts(english, ["language"]))))  # fmt: skip
+    ops = FakePresetOps(present={"resource.language.en_gb"})  # no repository.vagval
+    ui = RecordingUI()
+    r = run_preset_setup(fs, paths, ops, KM, ui, Clock())
+    assert ui.steps == [("install", "resource.language.en_gb"), ("settings", "language")]
+    assert (r.status, r.failures, ops.refreshed, ops.install_calls) == ("ready", [], 0, [])
+
+
 def test_each_step_is_saved_before_the_next_and_shutdown_keeps_the_marker(tmp_path):
     fs, paths = at(tmp_path)
     ops = FakePresetOps(present={"repository.vagval"}, installable=INSTALLABLE, abort_after_installs=2)

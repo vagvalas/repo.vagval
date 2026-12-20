@@ -40,8 +40,9 @@ BASE = "plugin://plugin.program.vagval/"
 ADDON_XML = os.path.join(ADDON_DIR, "addon.xml")
 GENERIC = "Something went wrong. The details are in the Kodi log."
 CLOSES = "[CR]Kodi will close by itself when it finishes."  # what every install or restore question adds
-REOPEN = " Open Kodi again to finish."
+REOPEN = " Open Kodi again to finish."  # ...and, anywhere but on LibreELEC and CoreELEC, this
 RESTORE_QUESTION = "Restore this backup? Your current setup is replaced." + CLOSES
+LIBREELEC = 'NAME="LibreELEC"\nID=libreelec\nVERSION_ID="12.0"\n'
 UNFINISHED = "The last reset didn't finish. Restart Kodi \u2014 it will offer to restore your backup."
 
 
@@ -401,7 +402,7 @@ def test_success_without_warnings_only_closes(fakes, monkeypatch):
 def test_a_failed_apply_closes_kodi(fakes, monkeypatch, outcome, sentence):
     capture_restore(monkeypatch, outcome)
     run_restore()
-    assert messages() == [sentence + "[CR]OSError: locked"] and fakes.force_closed
+    assert messages() == [sentence + REOPEN + "[CR]OSError: locked"] and fakes.force_closed
 
 
 def test_a_failed_apply_on_ios_adds_the_reopen_hint_before_the_detail(fakes, monkeypatch, fake_conditions):
@@ -488,7 +489,7 @@ def test_restore_asks_first(fakes, monkeypatch):
     monkeypatch.setattr(router, "restore_backup", lambda *args: pytest.fail("restored without asking"))
     fakes.yesno_answers([False])
     run("restore", path=path)
-    assert messages("yesno") == [RESTORE_QUESTION]
+    assert messages("yesno") == [RESTORE_QUESTION + REOPEN]
     assert not fakes.force_closed
 
 
@@ -503,7 +504,32 @@ def test_restore_closes_kodi(fakes, monkeypatch):
     monkeypatch.setattr(router, "restore_backup", fake_restore)
     run("restore", path=path)
     assert seen == [(wizard_paths(), path)]
-    assert messages("yesno") == [RESTORE_QUESTION] and messages() == [] and fakes.force_closed
+    assert messages("yesno") == [RESTORE_QUESTION + REOPEN] and messages() == [] and fakes.force_closed
+
+
+@pytest.mark.parametrize("conditions, os_release, reopen", [
+    ({"System.Platform.Windows"}, "", True),
+    ({"System.Platform.Android", "System.Platform.Linux"}, "", True),
+    ({"System.Platform.Linux"}, 'ID="ubuntu"\n', True),
+    ({"System.Platform.Linux"}, LIBREELEC, False),
+    ({"System.Platform.Linux"}, "ID=coreelec\n", False),
+])  # fmt: skip
+def test_restore_says_to_open_kodi_again_except_where_systemd_restarts_it(fakes, fake_conditions, monkeypatch,
+                                                                       conditions, os_release, reopen):  # M9
+    fake_conditions(conditions)
+    monkeypatch.setattr(env, "read_os_release", lambda: os_release)
+    path = make_backup_zip()
+    monkeypatch.setattr(router, "restore_backup", lambda install_env, zip_path: InstallOutcome(True, backup=zip_path))
+    run("restore", path=path)
+    assert messages("yesno") == [RESTORE_QUESTION + (REOPEN if reopen else "")]
+
+
+def test_a_failed_apply_on_libreelec_says_kodi_closes_but_not_to_open_it(fakes, monkeypatch, fake_conditions):
+    fake_conditions({"System.Platform.Linux"})
+    monkeypatch.setattr(env, "read_os_release", lambda: LIBREELEC)
+    capture_restore(monkeypatch, InstallOutcome(False, "apply_failed_restored", "OSError: locked", backup="/b.zip"))
+    run_restore()
+    assert messages()[0].endswith("restoring it.[CR]OSError: locked") and fakes.force_closed
 
 
 def test_restore_on_ios_says_to_reopen_kodi_and_waits_before_closing(fakes, fake_conditions, monkeypatch):
@@ -526,7 +552,8 @@ def test_a_failed_restore(fakes, monkeypatch, outcome, closes, sentence):
     path = make_backup_zip()
     monkeypatch.setattr(router, "restore_backup", lambda *args: outcome)
     run("restore", path=path)
-    assert messages() == [sentence + "[CR]" + outcome.detail] and fakes.force_closed is closes
+    assert messages() == [sentence + (REOPEN if closes else "") + "[CR]" + outcome.detail]
+    assert fakes.force_closed is closes
 
 
 @pytest.mark.parametrize("where", ["outside", "missing", "not_a_backup_name"])
@@ -584,7 +611,8 @@ def test_clear_packages(fakes):
 def test_clear_thumbnails_closes_kodi(fakes):
     put(os.path.join(fakes.home, "userdata", "Thumbnails", "0", "a.jpg"), b"x" * MB)
     run("maint", op="thumbnails")
-    assert messages() == ["Freed 1.0 MB.[CR]Kodi will now close so thumbnails can rebuild."] and fakes.force_closed
+    assert messages() == ["Freed 1.0 MB.[CR]Kodi will now close so thumbnails can rebuild." + REOPEN]
+    assert fakes.force_closed
 
 
 def test_view_log_shows_the_last_300_lines(fakes):

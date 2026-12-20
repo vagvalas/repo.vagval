@@ -23,8 +23,15 @@ from vagval.core.fs import LocalFS
 from vagval.core.installer import InstallOutcome
 from vagval.core.record import read_json
 from vagval.core.presetrun import SetupResult
-from vagval.core.presets import parse_presets
-from vagval.core.record import InstallRecord, read_preset_marker, read_record, write_record
+from vagval.core.presets import parse_presets, preset_from_dict, preset_to_dict, select_parts
+from vagval.core.record import (
+    InstallRecord,
+    PresetMarker,
+    read_preset_marker,
+    read_record,
+    write_preset_marker,
+    write_record,
+)
 from vagval.kodi import router, ui
 from vagval.kodi.router import route
 
@@ -32,11 +39,13 @@ pytestmark = pytest.mark.usefixtures("wizard", "preset_env")
 
 BASE = "plugin://plugin.program.vagval/"
 LOCK = (10000, "vagval.firstrun")
-CLOSES = "Kodi will close by itself when it finishes."
+CLOSES = "Kodi will close by itself when it finishes. Open Kodi again to finish."  # anywhere but LibreELEC/CoreELEC
 CR = "[CR]"
 UNREACHABLE = "Can't reach the preset list \u2014 check your connection"
 NO_REPOSITORY = "The VagVal repository isn't installed. Install repository.vagval, then open the wizard again."
 OFFLINE = "You're offline, so addons can't be installed now."
+SETTINGS_ONLY = "Applies the ticked settings. Nothing is removed. Continue?"
+FINISH_FIRST = "The setup of {name} hasn't finished yet. Use Finish setup first, then install another preset."
 BUSY = "The wizard is busy \u2014 wait for it to finish."
 RETRY_NOW = "Retry the parts that failed now?"
 ROWS = [
@@ -274,7 +283,7 @@ def test_on_top_subtitles_only_applies_only_subtitle_settings(fakes):
     fakes.select_answers = [0]
     fakes.yesno_answers([True])
     install_preset()
-    assert messages("yesno") == ["Installs 0 addons and applies the ticked settings. Nothing is removed. Continue?"]
+    assert messages("yesno") == [SETTINGS_ONLY]
     assert set_ids() == SUBTITLE_SETTINGS
     assert fakes.opener_timeouts == [None]  # the preset flow keeps the normal opener
     assert not installs() and not fakes.force_closed
@@ -333,7 +342,49 @@ def test_on_top_names_no_replacement_for_an_unticked_addon(fakes):
     fakes.select_answers = [0]
     fakes.yesno_answers([False])
     install_preset()
-    assert messages("yesno") == ["Installs 0 addons and applies the ticked settings. Nothing is removed. Continue?"]
+    assert messages("yesno") == [SETTINGS_ONLY]
+
+
+def test_on_top_that_installs_nothing_says_it_applies_the_ticked_settings(fakes):  # M8
+    fakes.multiselect_answer = [8, 9]  # Subtitles and Kodi settings
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert messages("yesno") == [SETTINGS_ONLY] and installs() == []
+    assert fakes.dialogs[-1]["heading"] == "Preset Confluence GR v1.0.0 is ready"
+
+
+def english_preset_offline(fakes):
+    """The catalog's preset sets English, which comes with Kodi (resource.language.en_gb, installed); the network is
+    down (the catalog fetched last time is cached) and repository.vagval is not installed."""
+    english = preset_dict(language={"locale.language": "resource.language.en_gb", "locale.country": "Greece"})
+    fakes.opener.fail(PRESETS_URL)
+    cache = os.path.join(paths().cache, "presets.json")
+    os.makedirs(os.path.dirname(cache))
+    with open(cache, "wb") as fh:
+        fh.write(doc(english))
+    fakes.installed["resource.language.en_gb"] = True
+    del fakes.installed["repository.vagval"]
+
+
+def test_the_bundled_english_is_no_install_and_needs_neither_network_nor_repository(fakes):  # M8
+    english_preset_offline(fakes)
+    fakes.multiselect_answer = [7]  # Language: en_gb
+    fakes.select_answers = [0]
+    fakes.yesno_answers([True])
+    install_preset()
+    assert messages("yesno") == [SETTINGS_ONLY]  # neither OFFLINE nor NO_REPOSITORY
+    assert installs() == [] and set_ids() == ["locale.language", "locale.country"]
+    result = fakes.dialogs[-1]
+    assert (result["kind"], result["heading"]) == ("ok", "Preset Confluence GR v1.0.0 is ready")
+
+
+def test_the_bundled_english_beside_an_addon_still_needs_the_network(fakes):  # M8
+    english_preset_offline(fakes)
+    fakes.multiselect_answer = [2, 3, 7]  # Umbrella and Language
+    fakes.select_answers = [0]
+    install_preset()
+    assert messages() == [OFFLINE] and messages("yesno") == []
 
 
 def test_on_top_lists_what_installed_first_and_shows_each_step(fakes):
@@ -409,7 +460,7 @@ def test_smart_reset_question_names_what_goes_and_what_stays(fakes):
     assert "Then 7 addons are removed:" in msg and "plugin.video.umbrella" in msg
     kept = "plugin.video.alivegr, resource.images.alivegr.artwork, script.module.six, script.module.tulip"
     assert "these addons: " + kept in msg
-    assert msg.endswith("Kodi will close by itself when it finishes.")
+    assert msg.endswith(CLOSES)
     assert os.path.isdir(os.path.join(fakes.home, "addons", "plugin.video.umbrella"))
     assert not os.path.exists(paths().preset_marker) and not fakes.force_closed
 
@@ -745,3 +796,45 @@ def test_category_labels(fakes):
         "Live TV", "Series", "Movies", "Sports", "Kids", "Subtitles", "Tools",
     ]  # fmt: skip
     assert ui.category_label("documentaries") == "Documentaries"
+
+
+# ---- a setup that still waits ------------------------------------------------------------------------
+
+
+def waiting_setup(name="Confluence GR"):
+    """A preset's setup waits: its marker, as a smart reset leaves it before the next start."""
+    preset = preset_from_dict(preset_dict())
+    write_preset_marker(LocalFS(), paths(), PresetMarker(
+        "confluence-gr", name, "1.0.0", "smart", ["subtitles"], preset_to_dict(select_parts(preset, ["subtitles"])),
+        applied_at="2026-12-19 10:00:00",
+    ))  # fmt: skip
+    with open(paths().preset_marker, "rb") as fh:
+        return fh.read()
+
+
+@pytest.mark.parametrize("name, shown", [("Confluence GR", "Confluence GR"), ("", "confluence-gr")])
+def test_a_preset_is_refused_before_the_checklist_while_a_setup_waits(fakes, name, shown):  # M6
+    before = waiting_setup(name)
+    install_preset()
+    assert messages() == [FINISH_FIRST.format(name=shown)] and dialogs("multiselect") == []
+    with open(paths().preset_marker, "rb") as fh:
+        assert fh.read() == before  # the waiting setup is left as it was
+    assert LOCK not in fakes.window_props
+
+
+def test_a_damaged_marker_does_not_stop_a_preset(fakes):  # M6
+    with open(paths().preset_marker, "wb") as fh:
+        fh.write(b"{not json")
+    fakes.multiselect_answer = None  # the checklist comes up; cancelled
+    install_preset()
+    assert len(dialogs("multiselect")) == 1 and messages() == []
+
+
+def test_a_retry_is_refused_while_a_setup_waits(fakes, monkeypatch):  # M6
+    write_rec(failed_parts=["subtitles"])
+    before = waiting_setup()
+    monkeypatch.setattr(router, "start_preset", lambda *args: pytest.fail("a retry over a waiting setup"))
+    route([BASE, "-1", "?action=retry&id=confluence-gr"])
+    assert messages() == [FINISH_FIRST.format(name="Confluence GR")]
+    with open(paths().preset_marker, "rb") as fh:
+        assert fh.read() == before

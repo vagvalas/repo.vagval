@@ -48,7 +48,7 @@ def fake_conditions(fakes):
 @pytest.fixture
 def wizard(monkeypatch):
     """The router's seams: the opener is the fake network (the timeout each opener was asked for is recorded in
-    STATE.opener_timeouts), and closing Kodi is only recorded. Not autouse: the router test files ask for it
+    STATE.opener_timeouts), closing Kodi is only recorded, and /etc/os-release reads as missing. Not autouse: the router test files ask for it
     (pytestmark), and test_env.py tests the real make_kodi_opener and force_close."""
     from vagval.kodi import env
 
@@ -58,6 +58,7 @@ def wizard(monkeypatch):
 
     monkeypatch.setattr(env, "make_kodi_opener", make_kodi_opener)
     monkeypatch.setattr(env, "force_close", lambda: setattr(STATE, "force_closed", True))
+    monkeypatch.setattr(env, "read_os_release", lambda: "")  # never this machine's own: a test sets LibreELEC's
 
 
 # Every Kodi setting helpers.preset_dict() sets, typed as Kodi types it (a list, an integer, the rest text), with the

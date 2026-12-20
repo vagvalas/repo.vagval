@@ -9,7 +9,7 @@ import types
 import pytest
 import xbmc
 
-from vagval.core.firstrun import WIZARD_TITLE, KodiOps
+from vagval.core.firstrun import FULL_RESET_NAME, WIZARD_TITLE, KodiOps
 from vagval.core.fs import FS
 from vagval.core.presetrun import PresetOps
 from vagval.kodi import env
@@ -760,23 +760,51 @@ def test_aborting_is_kodi_shutting_down(fakes):
     assert ops.aborting() is True
 
 
-def test_ask_restore(fakes):
+def test_ask_restore(fakes, fake_conditions):
+    fake_conditions({"System.Platform.Windows"})
     ops = KodiPlatformOps()
     assert ops.ask_restore("Seren Lite") is True
     fakes.yesno_answer = False
     assert ops.ask_restore("Seren Lite") is False
     ask = fakes.dialogs[0]
     assert ask["kind"] == "yesno" and ask["heading"] == WIZARD_TITLE
-    assert "Seren Lite" in ask["message"]
-    assert ask["message"].endswith("[CR]Kodi will close by itself when it finishes.")
+    assert ask["message"] == ("The install of Seren Lite didn't finish.[CR]Restore the backup made before it?[CR]"
+                              "Kodi will close by itself when it finishes. Open Kodi again to finish.")  # fmt: skip
 
 
-def test_ask_restore_on_tvos_also_says_to_reopen_kodi(fakes, fake_conditions):
-    fake_conditions({"System.Platform.TVOS"})
+def test_ask_restore_names_an_unfinished_full_reset_as_such(fakes, fake_conditions):  # M11
+    fake_conditions({"System.Platform.Windows"})
+    KodiPlatformOps().ask_restore(FULL_RESET_NAME)
+    assert fakes.dialogs[0]["message"].startswith("The FULL reset didn't finish.[CR]Restore the backup made before it?")
+
+
+@pytest.mark.parametrize("conditions, os_release, reopen", [
+    ({"System.Platform.TVOS"}, "", True),
+    ({"System.Platform.Windows"}, "", True),
+    ({"System.Platform.Linux"}, "ID=ubuntu\n", True),
+    ({"System.Platform.Linux"}, 'NAME="LibreELEC"\nID=libreelec\n', False),
+    ({"System.Platform.Linux"}, "ID=coreelec\n", False),
+])  # fmt: skip
+def test_ask_restore_says_to_open_kodi_again_except_where_systemd_restarts_it(fakes, fake_conditions, monkeypatch,
+                                                                           conditions, os_release, reopen):  # M9
+    fake_conditions(conditions)
+    monkeypatch.setattr(env, "read_os_release", lambda: os_release)
     KodiPlatformOps().ask_restore("Main")
-    assert fakes.dialogs[0]["message"].endswith(
-        "[CR]Kodi will close by itself when it finishes. Open Kodi again to finish."
-    )
+    closing = "[CR]Kodi will close by itself when it finishes."
+    assert fakes.dialogs[0]["message"].endswith(closing + (" Open Kodi again to finish." if reopen else ""))
+
+
+@pytest.mark.parametrize("conditions, os_release, restarts", [
+    ({"System.Platform.Linux"}, "ID=libreelec\n", True),
+    ({"System.Platform.Linux"}, 'ID="CoreELEC"\n', True),
+    ({"System.Platform.Linux"}, "ID=debian\n", False),
+    ({"System.Platform.Android", "System.Platform.Linux"}, "ID=libreelec\n", False),  # only Linux reads it
+])  # fmt: skip
+def test_kodi_restarts_itself_only_on_libreelec_and_coreelec(fake_conditions, monkeypatch, conditions, os_release,
+                                                            restarts):
+    fake_conditions(conditions)
+    monkeypatch.setattr(env, "read_os_release", lambda: os_release)
+    assert env.kodi_restarts_itself() is restarts
 
 
 def test_show_summary_joins_lines_with_cr(fakes):

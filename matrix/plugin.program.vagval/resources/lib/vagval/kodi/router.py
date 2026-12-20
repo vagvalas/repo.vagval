@@ -6,11 +6,12 @@ with handle -1) and shows dialogs. service_main() runs once at Kodi start: it fi
 of a waiting preset (after a smart reset, or an On top setup Kodi stopped; offline or while Kodi shuts down it waits
 for the next start), checks for a preset update once a day, and returns.
 
-Installing a preset (the "preset" action, spec §6.3-6.4): the checklist (everything ticked), the mode question (On
-top or Smart reset), the question that says what will happen, then Phase A in a progress dialog. A smart reset closes
-Kodi and Phase B runs at the next start; On top runs Phase B at once and shows its result, whose retry question runs
-the parts that failed again (the "retry" action does the same from Home). Maintenance -> Finish setup runs a waiting
-preset's Phase B in front, like On top.
+Installing a preset (the "preset" action, spec §6.3-6.4): refused while another preset's setup waits (Finish setup
+goes first), then the checklist (everything ticked), the mode question (On top or Smart reset), the question that says
+what will happen, then Phase A in a progress dialog. A smart reset closes Kodi and Phase B runs at the next start; On
+top runs Phase B at once and shows its result, whose retry question runs the parts that failed again (the "retry"
+action does the same from Home, refused too while a setup waits). Maintenance -> Finish setup runs a waiting preset's
+Phase B in front, like On top.
 
 FULL reset asks twice (the first question says what goes and that Kodi closes), then runs behind its automatic backup
 and closes Kodi. The DNS check asks bash.ws which resolvers answer: all public says OK; otherwise (the provider's, or
@@ -54,13 +55,11 @@ from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnail
 from vagval.core.package import PackageError
 from vagval.core.presetrun import REPOSITORY_ID, SetupResult, replaced_addons, run_preset_setup
 from vagval.core.presets import (
-    ADDON_PREFIX,
-    PART_LANGUAGE,
-    PART_SKIN,
     Preset,
     checklist_rows,
     find_preset,
     find_update,
+    installs,
     majors_with_presets,
     part_keys,
     presets_for_kodi,
@@ -408,15 +407,16 @@ def _preset(params: Params) -> None:
     _while_holding(HOLDER_INSTALL, lambda: _install_preset(params.get("id", "")))
 
 
-def _installs_anything(parts: List[str]) -> bool:
-    """True when the parts install addons through Kodi (an addon, the skin or the language resource)."""
-    return any(key.startswith(ADDON_PREFIX) or key in (PART_SKIN, PART_LANGUAGE) for key in parts)
+def _installs(preset: Preset, parts: List[str]) -> List[str]:
+    """The addons the parts install through Kodi (the language resource, the skin, the addons), never the English
+    that comes with Kodi (presets.installs)."""
+    return installs(select_parts(preset, parts))
 
 
-def _install_refusal(parts: List[str], fetch_error: str, ops: KodiPlatformOps) -> Optional[int]:
+def _install_refusal(preset: Preset, parts: List[str], fetch_error: str, ops: KodiPlatformOps) -> Optional[int]:
     """Why parts cannot be installed now (the S id to show), or None: installs need the network and the VagVal
-    repository. Parts that only set settings are never refused."""
-    if not _installs_anything(parts):
+    repository. Parts that install nothing (settings, the bundled English) are never refused."""
+    if not _installs(preset, parts):
         return None
     if fetch_error == "network":
         return S.OFFLINE
@@ -426,16 +426,18 @@ def _install_refusal(parts: List[str], fetch_error: str, ops: KodiPlatformOps) -
 
 
 def _confirm_question(preset: Preset, parts: List[str], mode: str, ops: KodiPlatformOps) -> str:
-    """What the mode will do. On top: how many addons it installs, and the old addons its replace steps remove
-    (presetrun.replaced_addons). Smart reset: the addons it removes and the ones it keeps because the user left them
-    unticked (each list cut to ui.capped), and that Kodi closes at the end."""
+    """What the mode will do. On top: how many addons it installs (_installs) and the old addons its replace steps
+    remove (presetrun.replaced_addons), or, when it installs nothing, that it applies the ticked settings. Smart reset:
+    the addons it removes and the ones it keeps because the user left them unticked (each list cut to ui.capped), and
+    that Kodi closes at the end."""
     home = ui.wizard_paths().home
     if mode == "on_top":
-        addons = sum(1 for key in parts if key.startswith(ADDON_PREFIX))
-        count = addons + (PART_SKIN in parts) + (PART_LANGUAGE in parts)
+        count = len(_installs(preset, parts))
         replaced = replaced_addons(KodiFS(), home, select_parts(preset, parts))
         if replaced:
             return text(S.CONFIRM_ON_TOP_REPLACES, count=count, names=", ".join(replaced))
+        if not count:
+            return text(S.CONFIRM_ON_TOP_SETTINGS)
         return text(S.CONFIRM_ON_TOP, count=count)
     installed = installed_addons(KodiFS(), home)
     removed, kept = smart_preview(installed, smart_keep(installed, keep_choice_for(preset, parts, ops.current_skin())))
@@ -444,8 +446,21 @@ def _confirm_question(preset: Preset, parts: List[str], mode: str, ops: KodiPlat
     return ui.with_closing_note(question)
 
 
+def _setup_waits(fs: FS, paths: WizardPaths) -> bool:
+    """True, once the user is told (S.FINISH_SETUP_FIRST, naming the waiting preset, by its id when it has no name),
+    when a preset's setup still waits: a usable marker (a damaged one never runs, so it does not count). A new preset
+    or a retry would write its own marker over it."""
+    marker = read_preset_marker(fs, paths)
+    if marker is None:
+        return False
+    ui.ok(text(S.FINISH_SETUP_FIRST, name=marker.name or marker.preset_id))
+    return True
+
+
 def _install_preset(preset_id: str) -> None:
     """The preset flow (see the module docstring); runs holding the busy lock."""
+    if _setup_waits(KodiFS(), ui.wizard_paths()):
+        return
     opener = kodi.make_kodi_opener()
     presets, message, fetch_error = ui.load_presets(opener)
     if message:
@@ -473,7 +488,7 @@ def _install_preset(preset_id: str) -> None:
     mode = _MODES[choice][0]
     parts = [key for key in part_keys(preset) if key in ticked]
     ops = KodiPlatformOps()
-    refusal = _install_refusal(parts, fetch_error, ops)
+    refusal = _install_refusal(preset, parts, fetch_error, ops)
     if refusal is not None:
         ui.ok(text(refusal))
         return
@@ -527,7 +542,12 @@ def _drop_damaged_marker(fs: FS, paths: WizardPaths) -> None:
 
 
 def _retry(params: Params) -> None:
-    _while_holding(HOLDER_INSTALL, lambda: _retry_now(params.get("id", "")))
+    """Home's retry: refused while a preset's setup waits (_setup_waits), like a new preset."""
+    def work() -> None:
+        if not _setup_waits(KodiFS(), ui.wizard_paths()):
+            _retry_now(params.get("id", ""))
+
+    _while_holding(HOLDER_INSTALL, work)
 
 
 def _retry_now(preset_id: str) -> None:
@@ -555,7 +575,7 @@ def _retry_now(preset_id: str) -> None:
             ui.log("retry of %s: nothing to retry" % preset_id)
             xbmc.executebuiltin("Container.Refresh")
             return
-        refusal = _install_refusal(parts, fetch_error, ops)
+        refusal = _install_refusal(preset, parts, fetch_error, ops)
         if refusal is not None:
             ui.ok(text(refusal))
             return
@@ -624,10 +644,15 @@ def _copy_log() -> None:
 
 
 def _nothing_to_finish(fs: FS, paths: WizardPaths) -> bool:
-    """True when retry_setup would have nothing to run: no usable pending or given-up marker and no usable install
-    record (the files read as retry_setup reads them). Raises OSError when one cannot be read."""
+    """True when retry_setup would have nothing to run: no usable pending or given-up marker, and no usable install
+    record of a build (the files read as retry_setup reads them). A preset's record (it has parts) is not one: a
+    preset's setup lives in its marker, so v2's build setup has nothing to do for it, unless the record lists binary
+    addons that failed (a restore's first start could not install them). Raises OSError when one cannot be read."""
     gave_up = dataclasses.replace(paths, pending=os.path.join(paths.data, GAVE_UP_FILE))
-    return read_pending(fs, paths) is None and read_pending(fs, gave_up) is None and read_record(fs, paths) is None
+    if read_pending(fs, paths) is not None or read_pending(fs, gave_up) is not None:
+        return False
+    record = read_record(fs, paths)
+    return record is None or (bool(record.parts) and not record.failed_binaries)
 
 
 def _finish_setup() -> None:

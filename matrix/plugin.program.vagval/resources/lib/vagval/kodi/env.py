@@ -20,8 +20,9 @@ import xbmcgui
 import xbmcvfs
 
 from vagval import ADDON_ID
+from vagval.core.dns import help_platform
 from vagval.core.download import Opener, make_opener
-from vagval.core.firstrun import WIZARD_TITLE, KodiOps
+from vagval.core.firstrun import FULL_RESET_NAME, WIZARD_TITLE, KodiOps
 from vagval.core.fs import CHUNK, FS
 from vagval.core.presetrun import PresetOps, coerce_setting_value
 
@@ -206,6 +207,16 @@ def detect_platform() -> str:
     return "linux"
 
 
+_RESTARTED_BY_SYSTEMD = ("libreelec", "coreelec")  # systems that start Kodi again once it closes
+
+
+def kodi_restarts_itself(platform: Optional[str] = None) -> bool:
+    """True on LibreELEC and CoreELEC, where systemd starts Kodi again once it closes, so the user need not open it
+    again; told from other Linux by /etc/os-release (read only on Linux). platform: detect_platform()'s, when known."""
+    platform = detect_platform() if platform is None else platform
+    return platform == "linux" and help_platform(platform, read_os_release()) in _RESTARTED_BY_SYSTEMD
+
+
 def kodi_version() -> str:
     """Kodi's internal xbmc.addon version, e.g. "21.0.0" (Kodi 21 "Omega")."""
     return xbmcaddon.Addon("xbmc.addon").getAddonInfo("version")
@@ -258,10 +269,10 @@ _DIALOG_CLOSE_S = 5.0  # how long a confirmed question gets to go away
 _DIALOG = "Window.IsActive(yesnodialog)"
 _CONFIRM = "SendClick(yesnodialog,11)"  # button 11 of the yes/no dialog is "Yes"
 _SKIN_SETTING = "lookandfeel.skin"
-# What ask_restore adds, as the wizard's own restore question says it (strings.po 30061 and 30053).
+# What ask_restore adds, as the wizard's own restore question says it (strings.po 30061, and 30053 wherever Kodi does
+# not start again by itself: kodi_restarts_itself).
 _CLOSES_ITSELF = "Kodi will close by itself when it finishes."
 _REOPEN = "Open Kodi again to finish."
-_REOPEN_PLATFORMS = ("tvos", "ios")
 # How Addons.GetAddons is asked which addons Kodi can install: "all" (installed and offered), else, for a Kodi that
 # does not take "all", only those not installed.
 _GETADDONS_ASKS = ({"installed": "all", "properties": ["installed"]}, {"installed": False})
@@ -378,10 +389,12 @@ class KodiPlatformOps(PresetOps):
         return self.current_skin() == skin
 
     def ask_restore(self, build_name: str) -> bool:
-        message = "The install of %s didn't finish.[CR]Restore the backup made before it?[CR]%s" % (
-            build_name, _CLOSES_ITSELF,
-        )  # fmt: skip
-        if self.platform in _REOPEN_PLATFORMS:
+        if build_name == FULL_RESET_NAME:
+            what = "The FULL reset didn't finish."
+        else:
+            what = "The install of %s didn't finish." % build_name
+        message = "%s[CR]Restore the backup made before it?[CR]%s" % (what, _CLOSES_ITSELF)
+        if not kodi_restarts_itself(self.platform):
             message += " " + _REOPEN
         return bool(xbmcgui.Dialog().yesno(WIZARD_TITLE, message))
 

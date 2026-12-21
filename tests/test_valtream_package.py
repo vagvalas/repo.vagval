@@ -91,3 +91,15 @@ def test_ships_no_provider_or_credentials():
                 text = f.read()
             for url in re.findall(r"https?://[^\s\"'<>)]+", text):
                 assert any(a in url for a in allowed), (name, url)
+
+
+def test_old_settings_stay_defined_for_the_upgrade():
+    """Kodi drops values of settings no longer defined: the 1.1 login could not be migrated."""
+    import sys
+    sys.path.insert(0, os.path.join(ADDON, "resources", "lib"))
+    root = ElementTree.parse(os.path.join(ADDON, "resources", "settings.xml")).getroot()
+    ids = dict((s.get("id"), s) for s in root.iter("setting"))
+    for key in ("server", "username", "password", "stream_format", "category_filter",
+                "hide_adult"):
+        assert key in ids, key
+        assert ids[key].find("level").text == "4", key  # hidden from the settings dialog

@@ -73,6 +73,11 @@ class ProfileStore(object):
             raw.get("profiles"), list) else []
         profiles = [p for p in profiles if p is not None]
         used = [int(p["id"]) for p in profiles if p["id"].isdigit()]
+        try:  # never hand out the id of a leftover profiles/<id> folder (lists, views)
+            folder = os.path.join(os.path.dirname(self.path), "profiles")
+            used += [int(n) for n in os.listdir(folder) if n.isdigit()]
+        except OSError:
+            pass
         try:
             nxt = int(raw.get("next") or 1)
         except (TypeError, ValueError):
@@ -137,15 +142,17 @@ class ProfileStore(object):
 
     # -- changes
 
-    def create(self, name, server, username, password, fmt="ts", filter="", hide_adult=True):
+    def create(self, name, server, username, password, fmt="ts", filter="", hide_adult=True,
+               pid=None):
         name = (name or "").strip()
         if not name:
             raise ValueError("empty profile name")
         data = self._begin()
         if len(data["profiles"]) >= MAX_PROFILES:
             raise TooMany()
-        pid = str(data["next"])
-        data["next"] += 1
+        if pid is None or self._find(pid, data) is not None:
+            pid = str(data["next"])
+        data["next"] = max(data["next"], int(pid) + 1 if pid.isdigit() else 0)
         data["profiles"].append(_clean({
             "id": pid, "name": name, "server": server, "username": username,
             "password": password, "fmt": fmt, "filter": filter, "hide_adult": hide_adult}))
@@ -188,13 +195,16 @@ class ProfileStore(object):
         self._save()
 
     def set_last(self, pid):
-        data = self._begin()
+        data = self._load(fresh=True)
+        if self.read_only:
+            return  # best effort: a newer file is left alone
         if self._find(pid, data) is not None and data["last"] != pid:
             data["last"] = pid
             self._save()
 
-    def migrate(self, settings, default_name):
-        """Turn a 1.1.x login (from the old settings) into the first profile, once."""
+    def migrate(self, settings, default_name, pid=None):
+        """Turn a 1.1.x login (from the old settings) into the first profile, once. ``pid`` is
+        the id whose folder already holds the moved lists and views."""
         data = self._load(fresh=True)
         if data["profiles"] or self.read_only or os.path.exists(self.path):
             return None
@@ -205,8 +215,8 @@ class ProfileStore(object):
             return None
         if not creds.complete():
             return None
-        return self.create(creds.username or default_name, settings.get("server", ""),
+        return self.create(creds.username or default_name, creds.base,
                            creds.username, creds.password,
                            fmt="m3u8" if settings.get("stream_format") == "1" else "ts",
                            filter=settings.get("category_filter", "") or "",
-                           hide_adult=settings.get("hide_adult") != "false")
+                           hide_adult=settings.get("hide_adult") != "false", pid=pid)

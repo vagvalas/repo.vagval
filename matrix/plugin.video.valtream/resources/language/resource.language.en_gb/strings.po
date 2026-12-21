@@ -712,3 +712,15 @@ msgstr ""
 msgctxt "#32334"
 msgid "Profile deleted"
 msgstr ""
+
+msgctxt "#32335"
+msgid "The TV guide shows the channels of %s. Switch it to %s?"
+msgstr ""
+
+msgctxt "#32336"
+msgid "Kodi's TV guide is open to everyone on this Kodi, without the PIN. Turn it on with this profile?"
+msgstr ""
+
+msgctxt "#32337"
+msgid "The profile has no PIN. You can set one in Manage profiles."
+msgstr ""

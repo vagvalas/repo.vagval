@@ -712,3 +712,15 @@ msgstr "Πρόσθεσε προφίλ"
 msgctxt "#32334"
 msgid "Profile deleted"
 msgstr "Το προφίλ διαγράφηκε"
+
+msgctxt "#32335"
+msgid "The TV guide shows the channels of %s. Switch it to %s?"
+msgstr "Ο οδηγός TV δείχνει τα κανάλια του προφίλ %s. Να γίνει του προφίλ %s;"
+
+msgctxt "#32336"
+msgid "Kodi's TV guide is open to everyone on this Kodi, without the PIN. Turn it on with this profile?"
+msgstr "Ο οδηγός TV του Kodi είναι ανοιχτός σε όλους σε αυτό το Kodi, χωρίς PIN. Να ενεργοποιηθεί με αυτό το προφίλ;"
+
+msgctxt "#32337"
+msgid "The profile has no PIN. You can set one in Manage profiles."
+msgstr "Το προφίλ δεν έχει PIN. Μπορείς να βάλεις από τη Διαχείριση προφίλ."

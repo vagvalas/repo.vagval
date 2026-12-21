@@ -107,3 +107,17 @@ def test_damaged_or_newer_file(store):
     with pytest.raises(ValueError):
         ProfileStore(store.path).create("x", SERVER, USER, PASSWORD)
     assert os.path.exists(store.path)
+
+
+def test_ids_skip_leftover_profile_folders(store, tmp_path):
+    os.makedirs(str(tmp_path / "profiles" / "1"))
+    assert store.create("New", SERVER, USER, PASSWORD) == "2"  # does not inherit profiles/1
+
+
+def test_newer_file_set_last_is_skipped(store):
+    with open(store.path, "w") as f:
+        json.dump({"version": 7, "profiles": [{"id": "1", "name": "A"}]}, f)
+    s = ProfileStore(store.path)
+    s.set_last("1")  # no error, file untouched
+    with open(store.path) as f:
+        assert json.load(f)["version"] == 7

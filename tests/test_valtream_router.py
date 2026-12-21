@@ -778,9 +778,13 @@ def test_whos_watching_when_two_profiles(kodi_env):
     run("m=prof_use&p=2", handle=-1)
     assert kodi.active_member_id() == "2"
     assert state.builtins[-1] == "Container.Update(%s,replace)" % BASE_URL
+    state.infolabels["Container.FolderPath"] = BASE_URL  # Kodi reloads the picker's folder
     assert labels(run())[-2] == "Profile: Μαμά"  # main menu now, PIN not asked again
     run("m=prof_use&p=1", handle=-1)
     assert kodi.active_member_id() == "1"
+    assert not kodi.is_unlocked("2")  # leaving Μαμά locks her profile again
+    state.infolabels["Container.FolderPath"] = "addons://sources/video/"
+    assert [params(u)["m"] for u, _l, _f in run()][0] == "prof_use"  # opened again: picker
 
 
 def test_single_profile_with_pin_asks_once(kodi_env):
@@ -790,9 +794,14 @@ def test_single_profile_with_pin_asks_once(kodi_env):
     assert [params(u)["m"] for u, _l, _f in items][0] == "prof_use"  # wrong: the picker
     state.numeric_answers = ["4321"]
     assert "[B]My channels[/B]" in labels(run())
-    assert "[B]My channels[/B]" in labels(run())  # no second PIN in this Kodi session
+    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=live&m=cats"  # back inside
+    assert "[B]My channels[/B]" in labels(run())  # navigating inside: no second PIN
     assert [d for d in state.dialogs if d[0] == "numeric"] == [
         ("numeric", "PIN for tester"), ("numeric", "PIN for tester")]
+    state.infolabels["Container.FolderPath"] = "addons://sources/video/"  # opened again
+    state.numeric_answers = ["4321"]
+    assert "[B]My channels[/B]" in labels(run())
+    assert len([d for d in state.dialogs if d[0] == "numeric"]) == 3
 
 
 def test_deep_link_uses_last_profile_and_its_pin(kodi_env):
@@ -803,7 +812,15 @@ def test_deep_link_uses_last_profile_and_its_pin(kodi_env):
     run("c=1&m=live")
     assert state.ended == [False]
     state.numeric_answers = ["1234"]
-    assert len(run("c=1&m=live")) == 3 and kodi.active_member_id() == pid
+    assert len(run("c=1&m=live")) == 3
+    assert kodi.active_member_id() is None  # for that run only: the picker still comes next
+    state.conditions["Window.IsMedia"] = False  # a Home-screen widget, profile locked again
+    state.window_id = 10000
+    kodi.forget_unlocked()
+    numeric_before = len([d for d in state.dialogs if d[0] == "numeric"])
+    run("c=1&m=live")
+    assert state.ended == [False]
+    assert len([d for d in state.dialogs if d[0] == "numeric"]) == numeric_before  # no popup
 
 
 def test_add_first_profile_with_pin(tmp_path, server):
@@ -819,6 +836,7 @@ def test_add_first_profile_with_pin(tmp_path, server):
     assert store().check_pin("1", "2468") and kodi.active_member_id() == "1"
     hidden = [d for d in state.dialogs if d[0] == "keyboard" and d[2]]
     assert len(hidden) == 1  # only the password is typed hidden
+    state.infolabels["Container.FolderPath"] = BASE_URL
     assert "[B]My channels[/B]" in labels(run())
 
 
@@ -897,6 +915,10 @@ def test_pin_change_and_remove_and_locked_editing(kodi_env):
     state.numeric_answers = ["1111"]
     assert len(run("m=prof_edit&p=1")) == 10
     state.select_answers = [1]  # remove PIN
+    run("f=pin&m=prof_set&p=1", handle=-1)  # changing the lock asks for the PIN again
+    assert store().has_pin("1")
+    state.numeric_answers = ["1111"]
+    state.select_answers = [1]
     run("f=pin&m=prof_set&p=1", handle=-1)
     assert not store().has_pin("1")
     state.numeric_answers = ["12", ""]
@@ -971,3 +993,152 @@ def test_no_profile_yet_deep_link_says_what_to_do(tmp_path, server):
     state.reset(str(tmp_path))
     run("c=1&m=live")
     assert state.dialogs[-1] == ("ok", kodi.tr(32126)) and state.ended == [False]
+
+
+# ---- 1.2.0 review follow-ups ------------------------------------------------------------------
+
+def test_copying_a_locked_profiles_login_needs_its_pin(kodi_env):
+    store().set_pin("1", "1357")
+    kodi.mark_unlocked("1")  # even when unlocked in this visit, the PIN is asked again
+    state.keyboard_queue = ["Γιώργος"]
+    state.select_answers = [0]  # "Same provider as: tester"
+    state.numeric_answers = ["0000"]
+    run("m=prof_add", handle=-1)
+    assert store().get("2") is None
+    state.keyboard_queue = ["Γιώργος"]
+    state.select_answers = [0]
+    state.numeric_answers = ["1357"]
+    state.yesno_answer = False
+    run("m=prof_add", handle=-1)
+    assert store().get("2")["password"] == PASSWORD
+
+
+def test_failed_pin_setup_is_said_plainly(kodi_env):
+    state.keyboard_queue = ["Γιώργος"]
+    state.select_answers = [0]
+    state.yesno_answer = True
+    state.numeric_answers = ["1234", "9999"]
+    run("m=prof_add", handle=-1)
+    assert not store().has_pin("2")
+    assert state.dialogs[-2] == ("ok", kodi.tr(32337))
+
+
+def test_upgrade_with_a_pasted_link_keeps_only_the_base_address(tmp_path, server):
+    from urllib.parse import quote
+    fake, base = server
+    state.reset(str(tmp_path))
+    state.settings.update({"server": "%s/get.php?username=%s&password=%s" % (
+        base, USER, quote(PASSWORD, safe="")), "username": "", "password": ""})
+    run()
+    p = store().get("1")
+    assert p["server"] == base and p["password"] == PASSWORD
+    assert PASSWORD not in state.settings["server"] and state.settings["server"] == ""
+
+
+def test_upgrade_is_done_once_even_when_two_runs_start_together(tmp_path, server):
+    fake, base = server
+    state.reset(str(tmp_path))
+    state.settings.update({"server": base, "username": USER, "password": PASSWORD})
+    os.makedirs(data_path(""), exist_ok=True)
+    lock = data_path("migrate.lock")
+    open(lock, "w").close()  # another process is migrating right now
+    kodi.Context()
+    assert store().profiles() == []  # this run waited, then left it to the other one
+    os.remove(lock)
+    kodi.Context()
+    kodi.Context()
+    assert [p["id"] for p in store().profiles()] == ["1"]
+
+
+def test_upgrade_finishes_after_a_crash_between_steps(tmp_path, server):
+    import json
+    from valtream.xtream import Credentials
+    fake, base = server
+    state.reset(str(tmp_path))
+    state.settings.update({"server": base, "username": USER, "password": PASSWORD})
+    # the files were already moved into profiles/1, then Kodi stopped before profiles.json
+    os.makedirs(data_path("profiles/1"))
+    with open(data_path("profiles/1/lists.json"), "w") as f:
+        json.dump({"version": 1, "live": [{"id": "1", "name": "Moved", "items": []}]}, f)
+    key = Credentials(base, USER, PASSWORD).account_key()
+    os.makedirs(data_path("lists"))
+    with open(data_path("lists/%s.json" % key), "w") as f:
+        f.write("{}")  # a stray copy must not overwrite the moved file
+    run()
+    assert [p["id"] for p in store().profiles()] == ["1"]
+    assert labels(run("k=live&m=my"))[0].startswith("Moved")
+
+
+def test_a_1_1_guide_is_adopted_by_the_last_profile(kodi_env):
+    import json
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    with open(data_path("guide/state.json")) as f:
+        st = json.load(f)
+    st.pop("profile")
+    with open(data_path("guide/state.json"), "w") as f:
+        json.dump(st, f)
+    assert guidectl.refresh(kodi.Context(), force=True) is True
+    with open(data_path("guide/state.json")) as f:
+        assert json.load(f)["profile"] == "1"
+
+
+def test_server_edit_shows_only_the_address_and_keeps_the_new_password(kodi_env):
+    from urllib.parse import quote
+    fake, base = kodi_env
+    edit_profile(server="%s/get.php?username=%s&password=%s" % (base, USER, quote(PASSWORD, safe="")))
+    state.keyboard_queue = [base + "/"]
+    run("f=server&m=prof_set&p=1", handle=-1)
+    assert PASSWORD not in state.keyboard_defaults[-1] and "%2B" not in state.keyboard_defaults[-1]
+    assert store().get("1")["server"] == base
+    edit_profile(password="changed")
+    state.keyboard_queue = [base]
+    run("f=server&m=prof_set&p=1", handle=-1)
+    assert store().get("1")["password"] == "changed"
+
+
+def test_update_guide_from_another_profile_asks_before_taking_it_over(kodi_env):
+    import json
+    fake, base = kodi_env
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)  # tester owns it
+    pid = store().create("Γιώργος", base, USER, PASSWORD, filter="UK")
+    run("m=prof_use&p=%s" % pid, handle=-1)
+    state.yesno_answer = False  # "Switch it to Γιώργος?" no
+    run("m=guide_on", handle=-1)
+    with open(data_path("guide/state.json")) as f:
+        assert json.load(f)["profile"] == "1"
+    assert any("Switch it to Γιώργος" in d[1] for d in state.dialogs if d[0] == "yesno")
+    state.yesno_answer = True
+    run("m=guide_on", handle=-1)
+    with open(data_path("guide/state.json")) as f:
+        assert json.load(f)["profile"] == pid
+
+
+def test_turning_the_guide_on_from_a_pin_profile_warns(kodi_env):
+    store().set_pin("1", "1111")
+    kodi.set_active_member("1")
+    kodi.mark_unlocked("1")
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    assert instance_files() == []
+    assert any("without the PIN" in d[1] for d in state.dialogs if d[0] == "yesno")
+
+
+def test_profiles_file_from_a_newer_version_still_opens(kodi_env):
+    import json
+    with open(data_path("profiles.json")) as f:
+        data = json.load(f)
+    data["version"] = 7
+    with open(data_path("profiles.json"), "w") as f:
+        json.dump(data, f)
+    assert "[B]My channels[/B]" in labels(run())
+
+
+def test_session_properties_are_per_data_folder(kodi_env):
+    run("m=prof_use&p=1", handle=-1)
+    keys = [k for (_w, k) in state.props]
+    assert keys and all(k.startswith("valtream.") and len(k.split(".")[1]) == 8 for k in keys)

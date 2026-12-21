@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -94,8 +95,13 @@ def error_text(err):
 # ---- context: settings + data -----------------------------------------------------------------
 
 HOME = 10000
-PROP_ACTIVE = "valtream.profile"
-PROP_UNLOCKED = "valtream.unlocked"
+
+
+def _prop(name):
+    """Home-window properties live as long as Kodi runs; the data-folder hash keeps two Kodi
+    user profiles (two addon_data folders) apart."""
+    folder = translate(addon().getAddonInfo("profile"))
+    return "valtream.%s.%s" % (hashlib.sha1(folder.encode("utf-8")).hexdigest()[:8], name)
 OLD_SETTINGS = ("server", "username", "password", "stream_format", "category_filter",
                 "hide_adult")
 
@@ -105,29 +111,38 @@ def _home():
 
 
 def active_member_id():
-    return _home().getProperty(PROP_ACTIVE) or None
+    return _home().getProperty(_prop("profile")) or None
 
 
 def set_active_member(pid):
     if pid:
-        _home().setProperty(PROP_ACTIVE, pid)
+        _home().setProperty(_prop("profile"), pid)
     else:
-        _home().clearProperty(PROP_ACTIVE)
+        _home().clearProperty(_prop("profile"))
 
 
 def is_unlocked(pid):
-    return ("," + pid + ",") in (_home().getProperty(PROP_UNLOCKED) or ",")
+    return ("," + pid + ",") in (_home().getProperty(_prop("unlocked")) or ",")
 
 
 def mark_unlocked(pid):
     if not is_unlocked(pid):
-        current = _home().getProperty(PROP_UNLOCKED) or ","
-        _home().setProperty(PROP_UNLOCKED, current + pid + ",")
+        current = _home().getProperty(_prop("unlocked")) or ","
+        _home().setProperty(_prop("unlocked"), current + pid + ",")
 
 
-def forget_unlocked(pid):
-    current = _home().getProperty(PROP_UNLOCKED) or ","
-    _home().setProperty(PROP_UNLOCKED, current.replace("," + pid + ",", ","))
+def forget_unlocked(pid=None):
+    """Lock one profile again, or all of them."""
+    if pid is None:
+        _home().clearProperty(_prop("unlocked"))
+        return
+    current = _home().getProperty(_prop("unlocked")) or ","
+    _home().setProperty(_prop("unlocked"), current.replace("," + pid + ",", ","))
+
+
+def coming_from_outside():
+    """True when Val TV is being opened (from Home, Add-ons...), not navigated inside."""
+    return not xbmc.getInfoLabel("Container.FolderPath").startswith("plugin://%s/" % ADDON_ID)
 
 
 def ask_pin(heading):
@@ -186,35 +201,73 @@ class Context(object):
         return os.path.join(self.member_dir(), "views.json")
 
     def _migrate(self, a):
-        """1.1.x kept one login in the settings: it becomes profile 1, with its lists and
-        views, and the old settings are cleared so the password is stored only once."""
+        """1.1.x kept one login in the settings: it becomes the first profile, with its lists,
+        views and TV guide. Safe to repeat after a crash, and only one Kodi process does it
+        (widgets and the service may start together)."""
         old = dict((k, a.getSetting(k)) for k in OLD_SETTINGS)
         if not (old["server"] or old["username"] or old["password"]):
             return
-        pid = self.profiles.migrate(old, tr(32301))
-        if pid:
+        lock = os.path.join(self.profile, "migrate.lock")
+        monitor = xbmc.Monitor()
+        for _ in range(30):
             try:
-                key = xtream.Credentials(old["server"], old["username"],
-                                         old["password"]).account_key()
-                moves = [(os.path.join(self.profile, "lists", key + ".json"), "lists.json"),
-                         (os.path.join(self.profile, "views.json"), "views.json")]
-                os.makedirs(self.member_dir(pid), exist_ok=True)
-                for src, name in moves:
-                    if os.path.exists(src):
-                        os.replace(src, os.path.join(self.member_dir(pid), name))
-                state_path = os.path.join(self.profile, "guide", "state.json")
-                if os.path.exists(state_path):
-                    with open(state_path, "r", encoding="utf-8") as f:
-                        state = json.load(f)
-                    if isinstance(state, dict) and not state.get("profile"):
-                        state["profile"] = pid
-                        with open(state_path, "w", encoding="utf-8") as f:
-                            json.dump(state, f)
-            except (OSError, ValueError, xtream.XtreamError) as err:
-                log("moving the 1.1 lists to profile %s failed: %s" % (pid, type(err).__name__))
-            log("the old login is now profile %s" % pid)
-        if pid or self.profiles.profiles():
-            for k in ("server", "username", "password", "category_filter"):
+                os.makedirs(self.profile, exist_ok=True)
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except OSError:
+                try:
+                    if time.time() - os.path.getmtime(lock) > 60:
+                        os.remove(lock)
+                        continue
+                except OSError:
+                    continue
+                if monitor.waitForAbort(0.1):
+                    return
+        else:
+            return  # another process is migrating; it clears the settings when done
+        try:
+            if os.path.exists(self.profiles.path):  # done before (or by the other process)
+                self._clear_old(a)
+                return
+            try:
+                creds = xtream.Credentials(old["server"], old["username"], old["password"])
+            except xtream.XtreamError:
+                return
+            if not creds.complete():
+                return
+            pid = "1"  # no profiles.json yet: a profiles/1 folder can only be ours from a crash
+            folder = self.member_dir(pid)
+            os.makedirs(folder, exist_ok=True)
+            moves = [(os.path.join(self.profile, "lists", creds.account_key() + ".json"),
+                      "lists.json"), (os.path.join(self.profile, "views.json"), "views.json")]
+            for src, name in moves:  # files first: a crash before the profile exists repeats
+                dst = os.path.join(folder, name)
+                if os.path.exists(src) and not os.path.exists(dst):
+                    os.replace(src, dst)
+            state_path = os.path.join(self.profile, "guide", "state.json")
+            if os.path.exists(state_path):
+                with open(state_path, "r", encoding="utf-8") as f:
+                    state = json.load(f)
+                if isinstance(state, dict) and not state.get("profile"):
+                    state["profile"] = pid
+                    with open(state_path, "w", encoding="utf-8") as f:
+                        json.dump(state, f)
+            made = self.profiles.migrate(old, tr(32301), pid=pid)
+            if made:
+                log("the old login is now profile %s" % made)
+                self._clear_old(a)
+        except (OSError, ValueError) as err:
+            log("moving the 1.1 login to a profile failed: %s" % type(err).__name__)
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _clear_old(a):
+        for k in ("server", "username", "password", "category_filter"):
+            if a.getSetting(k):
                 a.setSetting(k, "")
 
     def has_creds(self):
@@ -426,7 +479,7 @@ def saved_view(kind):
 MEDIA_WINDOWS = (10001, 10002, 10025, 10502)  # programs, pictures, videos, music
 
 
-def _in_media_window():
+def in_media_window():
     """Our listing is in a media window (Videos), not in a Home-screen widget."""
     return (xbmc.getCondVisibility("Window.IsMedia")
             or xbmcgui.getCurrentWindowId() in MEDIA_WINDOWS)
@@ -525,7 +578,7 @@ class Plugin(object):
             view_id = saved_view(kind)
             if not view_id:
                 return
-            if not _in_media_window():
+            if not in_media_window():
                 log("kept view %d for %s not applied: not in a media window (widget?)" % (
                     view_id, kind), xbmc.LOGDEBUG)
                 return

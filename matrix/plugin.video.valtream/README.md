@@ -20,10 +20,12 @@ providers or credentials: you bring your own.
   - stream format, category filter (e.g. `GR, Greek`) and "hide adult categories" (on by
     default);
   - lists and views.
-- **PIN:** asked when the profile is chosen and before it is changed or deleted, once per Kodi
-  session. It is stored as a salted hash. A forgotten PIN can only be cleared by deleting
-  `userdata/addon_data/plugin.video.valtream/profiles.json`; all profiles then have to be added
-  again.
+- **PIN:** asked when the profile is chosen and before it is changed or deleted, once each
+  time Val TV is opened. It is stored as a salted hash. A forgotten PIN can only be cleared by
+  deleting the folder `userdata/addon_data/plugin.video.valtream`: all profiles, lists and
+  views then start again from scratch.
+- **The TV guide** is Kodi's own and has no PIN: anyone on this Kodi sees the channels of the
+  profile that turned it on.
 - **Managing:** from the picker, or Settings → Profiles → **Manage profiles**.
 - **Upgrading from 1.1:** your login, lists and views become the first profile.
 

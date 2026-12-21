@@ -22,6 +22,14 @@ RECENT_MAX = 200
 # ---- screens (directory listings) ------------------------------------------------------------
 
 def main(p, ctx):
+    if (ctx.member is not None and not getattr(p, "just_chosen", False)
+            and kodi.coming_from_outside() and _needs_picker(ctx)):
+        # Val TV is being opened, not navigated: ask "Who's watching?" (and PINs) again.
+        kodi.set_active_member(None)
+        kodi.forget_unlocked()
+        ctx.use(None)
+        if not _resolve_member(p, ctx, ""):
+            return
     on = guidectl.is_on(ctx) if ctx.has_creds() else False
     name = ctx.member["name"] if ctx.member else None
     p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on, member_name=name), cache=False)
@@ -305,6 +313,15 @@ def view_save(p, ctx):
 
 
 def guide_on(p, ctx):
+    owner_id = guidectl.guide_owner(ctx)
+    if guidectl.is_on(ctx) and owner_id and owner_id != ctx.member_id:
+        owner = ctx.profiles.get(owner_id)
+        if owner and not kodi.yesno(tr(32335) % (owner["name"], ctx.member["name"])):
+            guidectl.refresh(kodi.Context(ctx._fetch, member_id=owner_id), force=True)
+            kodi.notify(tr(32072))
+            return
+    if ctx.member and ctx.member.get("pin") and not kodi.yesno(tr(32336)):
+        return
     guidectl.enable(ctx, interactive=True)
 
 
@@ -325,22 +342,28 @@ def noop(p, ctx):
 PROFILE_FIELDS_FOR_GUIDE = ("server", "username", "password", "fmt", "filter", "hide_adult")
 
 
-def _unlock(ctx, pid):
-    """True when the profile has no PIN, was unlocked in this Kodi session, or the right PIN
-    is typed now."""
+def _unlock(ctx, pid, fresh=False):
+    """True when the profile has no PIN, was unlocked in this visit (unless ``fresh``), or the
+    right PIN is typed now."""
     member = ctx.profiles.get(pid)
     if member is None:
         return False
-    if not member.get("pin") or kodi.is_unlocked(pid):
+    if not member.get("pin") or (kodi.is_unlocked(pid) and not fresh):
         return True
     pin = kodi.ask_pin(tr(32310) % member["name"])
     if pin is None:
         return False
     if not ctx.profiles.check_pin(pid, pin):
         kodi.notify(tr(32311), error=True)
+        xbmc.Monitor().waitForAbort(1)  # slows down guessing
         return False
     kodi.mark_unlocked(pid)
     return True
+
+
+def _needs_picker(ctx):
+    members = ctx.profiles.profiles()
+    return len(members) > 1 or any(m.get("pin") for m in members)
 
 
 def _activate(ctx, pid):
@@ -351,7 +374,7 @@ def _activate(ctx, pid):
 
 
 def _resolve_member(p, ctx, mode):
-    """No profile chosen in this Kodi session yet. Returns True to go on with ``mode``."""
+    """No profile chosen in this visit. Returns True to go on with ``mode``."""
     members = ctx.profiles.profiles()
     if not members:
         if mode == "":
@@ -359,18 +382,28 @@ def _resolve_member(p, ctx, mode):
         kodi.ok(tr(32126))
         _fail(p, mode)
         return False
-    if mode == "" and len(members) > 1:
-        who(p, ctx)  # "Who's watching?"
-        return False
-    pid = members[0]["id"] if len(members) == 1 else ctx.profiles.last()
-    if _unlock(ctx, pid):
-        _activate(ctx, pid)
-        return True
     if mode == "":
+        if len(members) > 1:
+            who(p, ctx)  # "Who's watching?"
+            return False
+        if _unlock(ctx, members[0]["id"]):
+            _activate(ctx, members[0]["id"])
+            return True
         who(p, ctx)
-    else:
+        return False
+    # A favourite, widget or TV-guide link: the last profile, for this one run only, so the
+    # next person who opens Val TV still gets "Who's watching?".
+    pid = ctx.profiles.last()
+    member = ctx.profiles.get(pid)
+    needs_pin = bool(member.get("pin")) and not kodi.is_unlocked(pid)
+    if needs_pin and mode != "play" and not kodi.in_media_window():
+        _fail(p, mode)  # a Home-screen widget: no PIN dialogs popping up at start
+        return False
+    if not _unlock(ctx, pid):
         _fail(p, mode)
-    return False
+        return False
+    ctx.use(pid)
+    return True
 
 
 def who(p, ctx):
@@ -399,6 +432,9 @@ def profile_edit(p, ctx):
 def profile_use(p, ctx):
     pid = p.params.get("p", "")
     if _unlock(ctx, pid):
+        leaving = kodi.active_member_id()
+        if leaving and leaving != pid:
+            kodi.forget_unlocked(leaving)  # the next person needs the PIN again
         _activate(ctx, pid)
         xbmc.executebuiltin("Container.Update(%s,replace)" % p.base)
 
@@ -434,7 +470,7 @@ def _ask_login():
     password = link_pass or kodi.keyboard(tr(30003), hidden=True)
     if not password:
         return None
-    return server, username, password
+    return _base, username, password  # never keep a pasted link with the password in it
 
 
 def _login_ok(ctx, server, username, password):
@@ -465,14 +501,16 @@ def profile_add(p, ctx):
             return
         if choice < len(members):
             src = members[choice]
+            if src.get("pin") and not _unlock(ctx, src["id"], fresh=True):
+                return  # a locked profile's login is not handed out without its PIN
             login, fmt = (src["server"], src["username"], src["password"]), src["fmt"]
     if login is None:
         login = _ask_login()
         if login is None or not _login_ok(ctx, *login):
             return
     pid = ctx.profiles.create(name, login[0], login[1], login[2], fmt=fmt)
-    if kodi.yesno(tr(32307)):
-        _new_pin(ctx, pid)
+    if kodi.yesno(tr(32307)) and not _new_pin(ctx, pid):
+        kodi.ok(tr(32337))
     kodi.mark_unlocked(pid)  # whoever made it knows its PIN
     if ctx.member is None:
         _activate(ctx, pid)
@@ -483,7 +521,7 @@ def profile_add(p, ctx):
 def profile_set(p, ctx):
     pid, field = p.params.get("p", ""), p.params.get("f", "")
     member = ctx.profiles.get(pid)
-    if member is None or not _unlock(ctx, pid):
+    if member is None or not _unlock(ctx, pid, fresh=field in ("pin", "delete")):
         return
     store = ctx.profiles
     if field == "name":
@@ -491,15 +529,19 @@ def profile_set(p, ctx):
         if value:
             store.update(pid, name=value)
     elif field == "server":
-        value = kodi.keyboard(tr(30001), member["server"])
+        try:
+            shown = xtream.normalize_server(member["server"])[0]
+        except xtream.XtreamError:
+            shown = ""
+        value = kodi.keyboard(tr(30001), shown or "http://")
         if not value:
             return
         try:
-            _base, link_user, link_pass = xtream.normalize_server(value)
+            base, link_user, link_pass = xtream.normalize_server(value)
         except xtream.XtreamError:
             kodi.ok(tr(32104))
             return
-        changes = {"server": value}
+        changes = {"server": base}
         if link_user and link_pass:
             changes.update(username=link_user, password=link_pass)
         store.update(pid, **changes)
@@ -589,6 +631,7 @@ def run(argv, fetch=None):
         if ctx.member is None and mode not in NO_PROFILE_NEEDED:
             if not _resolve_member(p, ctx, mode):
                 return
+            p.just_chosen = True  # chosen in this very run: no second "Who's watching?"
         kodi.use_views_file(ctx.views_path())
         if mode == "play":
             play(p, ctx)

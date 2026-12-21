@@ -59,3 +59,33 @@ One Kodi box serves a family (dad, mom, son). Each person gets a profile, like N
 
 ## Not in scope
 Per-profile watched state (Kodi keeps one per plugin URL), profile avatars, an admin role.
+
+## Review follow-ups (2026-12-21)
+- **Visits (Netflix-like):**
+  - Opening Val TV from outside (Container.FolderPath not ours) starts a new visit. When there
+    are 2+ profiles or any PIN, the active profile and unlocks are cleared and "Who's watching?"
+    or the PIN is asked again.
+  - Leaving a profile locks it again.
+  - Deep links (favourites, widgets, guide) use the last profile for that run only. A widget
+    never pops up a PIN dialog; playback may ask for it.
+- **PIN:**
+  - Changing or removing a PIN, deleting a profile, and copying a locked profile's login into
+    a new profile always ask for the PIN.
+  - A wrong PIN costs a 1 s pause.
+  - A failed PIN setup says so in a dialog.
+  - Session properties are namespaced with a hash of the data folder.
+- **Migration:**
+  - The files move into `profiles/1/` before profiles.json is written. A crashed upgrade
+    resumes, and a stray copy never overwrites a moved file.
+  - A `migrate.lock` file stops two processes from creating two profiles.
+  - Settings are cleared only after success.
+- **Server field:** a pasted `get.php` link is stored as the base address only. The edit
+  keyboard shows only that address.
+- **TV guide:**
+  - A 1.1 guide without an owner is adopted by the last profile.
+  - "Update TV guide now" from another profile asks before taking the guide over.
+  - Turning the guide on from a PIN profile warns that the guide has no PIN.
+- **Robustness:**
+  - New profile ids skip leftover `profiles/<id>` folders.
+  - `set_last` leaves a newer file alone.
+  - A forgotten PIN means deleting the whole data folder (the README says so).

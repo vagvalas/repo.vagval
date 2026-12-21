@@ -176,13 +176,16 @@ def _ensure_pvr(interactive, monitor):
 # ---- public ----------------------------------------------------------------------------------
 
 def guide_owner(ctx):
-    """The profile whose channels are in the TV guide (None before 1.2 or when off)."""
-    return load_state(ctx).get("profile")
+    """The profile whose channels are in the TV guide. A guide turned on before 1.2 belongs
+    to the last used profile."""
+    state = load_state(ctx)
+    if not state.get("instance"):
+        return None
+    return state.get("profile") or ctx.profiles.last()
 
 
 def owns_guide(ctx):
-    owner = guide_owner(ctx)
-    return owner is None or owner == ctx.member_id
+    return guide_owner(ctx) == ctx.member_id
 
 
 def is_on(ctx):
@@ -322,8 +325,9 @@ def refresh(ctx, settings_changed=False, now=None, force=False):
     """
     now = time.time() if now is None else now
     state = load_state(ctx)
-    if state.get("profile") and state["profile"] != ctx.member_id:
-        ctx.use(state["profile"])  # the guide shows its own profile's channels
+    owner = guide_owner(ctx)
+    if owner and owner != ctx.member_id:
+        ctx.use(owner)  # the guide shows its own profile's channels
     if not state.get("instance") or not ctx.creds.complete():
         return False
     age = now - float(state.get("refreshed") or 0)
@@ -353,7 +357,7 @@ def refresh(ctx, settings_changed=False, now=None, force=False):
         elif m3u_changed:
             _write(_m3u_path(ctx), m3u)  # iptvsimple re-reads it within the hour
         state.update({"fingerprint": ctx.fingerprint(), "refreshed": now,
-                      "channels": guide.channel_count(m3u)})
+                      "channels": guide.channel_count(m3u), "profile": ctx.member_id})
         _save_state(ctx, state)
     finally:
         lock.release()

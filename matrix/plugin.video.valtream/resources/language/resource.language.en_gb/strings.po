@@ -1,0 +1,394 @@
+# Kodi Media Center language file
+# Addon Name: Val TV
+# Addon id: plugin.video.valtream
+msgid ""
+msgstr ""
+"Project-Id-Version: plugin.video.valtream\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_GB\n"
+
+msgctxt "#30000"
+msgid "Account"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Server address"
+msgstr ""
+
+msgctxt "#30002"
+msgid "Username"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Password"
+msgstr ""
+
+msgctxt "#30004"
+msgid "Stream format"
+msgstr ""
+
+msgctxt "#30005"
+msgid "MPEG-TS (recommended)"
+msgstr ""
+
+msgctxt "#30006"
+msgid "HLS"
+msgstr ""
+
+msgctxt "#30007"
+msgid "Test connection"
+msgstr ""
+
+msgctxt "#30010"
+msgid "Display"
+msgstr ""
+
+msgctxt "#30011"
+msgid "Category filter"
+msgstr ""
+
+msgctxt "#30012"
+msgid "Hide adult categories"
+msgstr ""
+
+msgctxt "#30013"
+msgid "Show what's on now in channel lists"
+msgstr ""
+
+msgctxt "#30020"
+msgid "TV guide"
+msgstr ""
+
+msgctxt "#30021"
+msgid "Turn on / update TV guide"
+msgstr ""
+
+msgctxt "#30022"
+msgid "Turn off TV guide"
+msgstr ""
+
+msgctxt "#30030"
+msgid "Advanced"
+msgstr ""
+
+msgctxt "#30031"
+msgid "User-Agent"
+msgstr ""
+
+msgctxt "#30032"
+msgid "Timeout (seconds)"
+msgstr ""
+
+msgctxt "#30033"
+msgid "Clear cache"
+msgstr ""
+
+msgctxt "#30101"
+msgid "Your provider's address, e.g. http://example.com:8080. You can also paste your whole M3U link here: the username and password are taken from it."
+msgstr ""
+
+msgctxt "#30102"
+msgid "The username your provider gave you."
+msgstr ""
+
+msgctxt "#30103"
+msgid "The password your provider gave you. It is stored only on this device."
+msgstr ""
+
+msgctxt "#30104"
+msgid "Leave MPEG-TS unless your provider asks for HLS."
+msgstr ""
+
+msgctxt "#30107"
+msgid "Checks your login with the provider."
+msgstr ""
+
+msgctxt "#30111"
+msgid "Show only categories that start with these words, separated by commas, e.g. GR, Greek. Leave empty to see all."
+msgstr ""
+
+msgctxt "#30112"
+msgid "Hides categories whose names look like adult content."
+msgstr ""
+
+msgctxt "#30113"
+msgid "Looks up the current programme of each channel (only in categories with up to 150 channels)."
+msgstr ""
+
+msgctxt "#30121"
+msgid "Puts your channels in Kodi's TV section and guide, using PVR IPTV Simple Client. Needs Kodi 20 or newer."
+msgstr ""
+
+msgctxt "#30122"
+msgid "Removes the Val TV channels from Kodi's TV guide."
+msgstr ""
+
+msgctxt "#30131"
+msgid "Some providers accept only certain players. Leave empty unless your provider says so."
+msgstr ""
+
+msgctxt "#30132"
+msgid "How long to wait for the provider to answer."
+msgstr ""
+
+msgctxt "#30133"
+msgid "Deletes the stored channel and movie lists so they load fresh."
+msgstr ""
+
+msgctxt "#32001"
+msgid "Enter your login details"
+msgstr ""
+
+msgctxt "#32010"
+msgid "Live TV"
+msgstr ""
+
+msgctxt "#32011"
+msgid "Movies"
+msgstr ""
+
+msgctxt "#32012"
+msgid "Series"
+msgstr ""
+
+msgctxt "#32013"
+msgid "Catch-up"
+msgstr ""
+
+msgctxt "#32014"
+msgid "Search"
+msgstr ""
+
+msgctxt "#32015"
+msgid "TV guide"
+msgstr ""
+
+msgctxt "#32016"
+msgid "Account"
+msgstr ""
+
+msgctxt "#32017"
+msgid "Settings"
+msgstr ""
+
+msgctxt "#32021"
+msgid "Recently added"
+msgstr ""
+
+msgctxt "#32030"
+msgid "Programme"
+msgstr ""
+
+msgctxt "#32031"
+msgid "Catch-up (past shows)"
+msgstr ""
+
+msgctxt "#32032"
+msgid "Details"
+msgstr ""
+
+msgctxt "#32033"
+msgid "Now"
+msgstr ""
+
+msgctxt "#32034"
+msgid "Next"
+msgstr ""
+
+msgctxt "#32035"
+msgid "No programme information"
+msgstr ""
+
+msgctxt "#32040"
+msgid "Season %d"
+msgstr ""
+
+msgctxt "#32041"
+msgid "Today"
+msgstr ""
+
+msgctxt "#32042"
+msgid "Yesterday"
+msgstr ""
+
+msgctxt "#32043"
+msgid "Episode %d"
+msgstr ""
+
+msgctxt "#32050"
+msgid "Monday"
+msgstr ""
+
+msgctxt "#32051"
+msgid "Tuesday"
+msgstr ""
+
+msgctxt "#32052"
+msgid "Wednesday"
+msgstr ""
+
+msgctxt "#32053"
+msgid "Thursday"
+msgstr ""
+
+msgctxt "#32054"
+msgid "Friday"
+msgstr ""
+
+msgctxt "#32055"
+msgid "Saturday"
+msgstr ""
+
+msgctxt "#32056"
+msgid "Sunday"
+msgstr ""
+
+msgctxt "#32060"
+msgid "Status"
+msgstr ""
+
+msgctxt "#32061"
+msgid "Expires"
+msgstr ""
+
+msgctxt "#32062"
+msgid "Never"
+msgstr ""
+
+msgctxt "#32063"
+msgid "Connections in use"
+msgstr ""
+
+msgctxt "#32064"
+msgid "Trial"
+msgstr ""
+
+msgctxt "#32065"
+msgid "Server time zone"
+msgstr ""
+
+msgctxt "#32066"
+msgid "Yes"
+msgstr ""
+
+msgctxt "#32067"
+msgid "No"
+msgstr ""
+
+msgctxt "#32070"
+msgid "Turn on TV guide"
+msgstr ""
+
+msgctxt "#32071"
+msgid "Turn off TV guide"
+msgstr ""
+
+msgctxt "#32072"
+msgid "Update TV guide now"
+msgstr ""
+
+msgctxt "#32073"
+msgid "Open TV guide"
+msgstr ""
+
+msgctxt "#32074"
+msgid "TV guide: on"
+msgstr ""
+
+msgctxt "#32075"
+msgid "TV guide: off"
+msgstr ""
+
+msgctxt "#32080"
+msgid "Genre"
+msgstr ""
+
+msgctxt "#32081"
+msgid "Director"
+msgstr ""
+
+msgctxt "#32082"
+msgid "Cast"
+msgstr ""
+
+msgctxt "#32083"
+msgid "Year"
+msgstr ""
+
+msgctxt "#32100"
+msgid "Wrong username or password. Check your details in the settings."
+msgstr ""
+
+msgctxt "#32101"
+msgid "Your account is not active (%s). Contact your provider."
+msgstr ""
+
+msgctxt "#32102"
+msgid "Cannot reach the server. Check the address and your internet connection."
+msgstr ""
+
+msgctxt "#32103"
+msgid "This server did not answer like an Xtream Codes server. Check the address."
+msgstr ""
+
+msgctxt "#32104"
+msgid "The server address is not valid. Use e.g. http://example.com:8080"
+msgstr ""
+
+msgctxt "#32105"
+msgid "Something went wrong. The details are in the Kodi log."
+msgstr ""
+
+msgctxt "#32110"
+msgid "Connected. Your account is active until %s."
+msgstr ""
+
+msgctxt "#32111"
+msgid "Connected. Your account has no expiry date."
+msgstr ""
+
+msgctxt "#32113"
+msgid "Nothing found"
+msgstr ""
+
+msgctxt "#32114"
+msgid "Cache cleared"
+msgstr ""
+
+msgctxt "#32120"
+msgid "The TV guide needs Kodi 20 or newer."
+msgstr ""
+
+msgctxt "#32121"
+msgid "To show your channels in Kodi's TV guide, Kodi will install \"PVR IPTV Simple Client\". Continue?"
+msgstr ""
+
+msgctxt "#32122"
+msgid "PVR IPTV Simple Client could not be installed. On Linux, install your distribution's kodi-pvr-iptvsimple package, then try again."
+msgstr ""
+
+msgctxt "#32123"
+msgid "Loading your channels..."
+msgstr ""
+
+msgctxt "#32124"
+msgid "TV guide ready: %d channels. The programme info takes a minute or two to appear. Open the guide now?"
+msgstr ""
+
+msgctxt "#32125"
+msgid "TV guide turned off"
+msgstr ""
+
+msgctxt "#32126"
+msgid "Enter your server, username and password in the settings first."
+msgstr ""
+
+msgctxt "#32127"
+msgid "No channels to show. Check the category filter in the settings."
+msgstr ""
+
+msgctxt "#32128"
+msgid "Setting up Kodi's TV guide..."
+msgstr ""

@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<settings version="1">
+    <section id="plugin.video.valtream">
+        <category id="account" label="30000" help="">
+            <group id="1">
+                <setting id="server" type="string" label="30001" help="30101">
+                    <level>0</level>
+                    <default/>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="edit" format="string">
+                        <heading>30001</heading>
+                    </control>
+                </setting>
+                <setting id="username" type="string" label="30002" help="30102">
+                    <level>0</level>
+                    <default/>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="edit" format="string">
+                        <heading>30002</heading>
+                    </control>
+                </setting>
+                <setting id="password" type="string" label="30003" help="30103">
+                    <level>0</level>
+                    <default/>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="edit" format="string">
+                        <heading>30003</heading>
+                        <hidden>true</hidden>
+                    </control>
+                </setting>
+                <setting id="stream_format" type="integer" label="30004" help="30104">
+                    <level>0</level>
+                    <default>0</default>
+                    <constraints>
+                        <options>
+                            <option label="30005">0</option>
+                            <option label="30006">1</option>
+                        </options>
+                    </constraints>
+                    <control type="list" format="integer"/>
+                </setting>
+                <setting id="test_connection" type="action" label="30007" help="30107">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=test)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
+            </group>
+        </category>
+        <category id="display" label="30010" help="">
+            <group id="1">
+                <setting id="category_filter" type="string" label="30011" help="30111">
+                    <level>0</level>
+                    <default/>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="edit" format="string">
+                        <heading>30011</heading>
+                    </control>
+                </setting>
+                <setting id="hide_adult" type="boolean" label="30012" help="30112">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
+                <setting id="now_playing" type="boolean" label="30013" help="30113">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
+            </group>
+        </category>
+        <category id="guide" label="30020" help="">
+            <group id="1">
+                <setting id="guide_on" type="action" label="30021" help="30121">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=guide_on)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
+                <setting id="guide_off" type="action" label="30022" help="30122">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=guide_off)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
+            </group>
+        </category>
+        <category id="advanced" label="30030" help="">
+            <group id="1">
+                <setting id="user_agent" type="string" label="30031" help="30131">
+                    <level>0</level>
+                    <default/>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="edit" format="string">
+                        <heading>30031</heading>
+                    </control>
+                </setting>
+                <setting id="timeout" type="integer" label="30032" help="30132">
+                    <level>0</level>
+                    <default>20</default>
+                    <constraints>
+                        <minimum>5</minimum>
+                        <step>5</step>
+                        <maximum>60</maximum>
+                    </constraints>
+                    <control type="slider" format="integer">
+                        <popup>false</popup>
+                    </control>
+                </setting>
+                <setting id="clear_cache" type="action" label="30033" help="30133">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=clear_cache)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
+            </group>
+        </category>
+    </section>
+</settings>

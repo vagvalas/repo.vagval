@@ -270,3 +270,10 @@ def test_redact_hides_password_and_user_paths():
         assert "/%s/" % USER not in out, out
         assert "username=%s" % USER not in out, out
     assert xtream.redact("plain text", None) == "plain text"
+
+
+def test_list_call_with_wrong_login_is_auth_error():
+    cl, _ = client({"get_live_categories": (200, jbody({"user_info": {"auth": 0}}))})
+    with pytest.raises(XtreamError) as err:
+        cl.live_categories()
+    assert err.value.kind == "auth"

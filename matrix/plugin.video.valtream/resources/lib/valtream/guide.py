@@ -66,14 +66,10 @@ def instance_xml(m3u_path, epg_url, user_agent="", name=INSTANCE_NAME):
 
 
 def instance_name_of(xml_text):
-    try:
-        root = ElementTree.fromstring(xml_text)
-    except (ElementTree.ParseError, TypeError, ValueError):
+    values = _values(xml_text)
+    if values is None or "kodi_addon_instance_name" not in values:
         return None
-    for s in root.iter("setting"):
-        if s.get("id") == "kodi_addon_instance_name":
-            return (s.text or "").strip()
-    return None
+    return values["kodi_addon_instance_name"]
 
 
 def instance_numbers(filenames):
@@ -85,12 +81,31 @@ def instance_numbers(filenames):
     return sorted(out)
 
 
+def _values(xml_text):
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except (ElementTree.ParseError, TypeError, ValueError):
+        return None
+    return dict((s.get("id"), (s.text or "").strip()) for s in root.iter("setting"))
+
+
+def is_blank(xml_text):
+    """An instance Kodi made by itself and nobody configured (no playlist of any kind)."""
+    values = _values(xml_text)
+    if values is None:
+        return False
+    return not any(values.get(k) for k in ("m3uPath", "m3uUrl", "xtreamServer"))
+
+
 def pick_instance(existing, recorded=None, name=INSTANCE_NAME):
-    """existing: {number: xml_text}. Reuse our instance, else take the next free number."""
+    """existing: {number: xml_text}. Reuse ours, then a blank one Kodi made, else a new number."""
     if recorded in existing and instance_name_of(existing[recorded]) == name:
         return recorded
     for num in sorted(existing):
         if instance_name_of(existing[num]) == name:
+            return num
+    for num in sorted(existing):
+        if is_blank(existing[num]):
             return num
     return (max(existing) + 1) if existing else 1
 

@@ -1,0 +1,45 @@
+from kodistate import state
+
+LOGDEBUG, LOGINFO, LOGWARNING, LOGERROR, LOGFATAL = 0, 1, 2, 3, 4
+
+
+def log(msg, level=LOGDEBUG):
+    state.logs.append((level, msg))
+
+
+def getUserAgent():
+    return "Kodi/21.1 (Macintosh; Intel Mac OS X 14_6) App_Bitness/64 Version/21.1"
+
+
+def getInfoLabel(label):
+    return state.infolabels.get(label, "")
+
+
+def executebuiltin(cmd, wait=False):
+    state.builtin(cmd)
+
+
+def executeJSONRPC(raw):
+    return state.jsonrpc(raw)
+
+
+class Monitor(object):
+    def waitForAbort(self, timeout=None):
+        return False
+
+    def abortRequested(self):
+        return False
+
+
+class Keyboard(object):
+    def __init__(self, default="", heading=""):
+        self.heading = heading
+
+    def doModal(self):
+        state.dialogs.append(("keyboard", self.heading))
+
+    def isConfirmed(self):
+        return state.keyboard_text is not None
+
+    def getText(self):
+        return state.keyboard_text or ""

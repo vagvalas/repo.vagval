@@ -77,7 +77,7 @@ def test_instance_name_of():
 
 def _inst(name):
     return ('<settings version="2"><setting id="kodi_addon_instance_name">%s</setting>'
-            '</settings>' % name)
+            '<setting id="m3uUrl">http://list/%s.m3u</setting></settings>' % (name, name))
 
 
 def test_pick_instance_new_when_none():
@@ -99,3 +99,16 @@ def test_instance_numbers():
     names = ["settings.xml", "instance-settings-2.xml", "instance-settings-10.xml",
              "instance-settings-x.xml", "channelGroups"]
     assert guide.instance_numbers(names) == [2, 10]
+
+
+def test_pick_instance_takes_over_blank_default_instance():
+    blank = ('<settings version="2"><setting id="kodi_addon_instance_name">IPTV Simple Client'
+             '</setting><setting id="m3uPathType" default="true">1</setting>'
+             '<setting id="m3uUrl" default="true"></setting></settings>')
+    configured = ('<settings version="2"><setting id="m3uUrl">http://my/list.m3u</setting>'
+                  '</settings>')
+    assert guide.is_blank(blank) and not guide.is_blank(configured)
+    assert not guide.is_blank("broken <xml")
+    assert guide.pick_instance({1: blank}) == 1
+    assert guide.pick_instance({1: configured, 2: blank}) == 2
+    assert guide.pick_instance({1: configured}) == 2

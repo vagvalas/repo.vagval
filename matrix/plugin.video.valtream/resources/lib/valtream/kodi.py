@@ -1,0 +1,313 @@
+# -*- coding: utf-8 -*-
+"""Thin Kodi glue: settings, data access with cache, list rendering, dialogs, logging."""
+import hashlib
+import json
+import os
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qsl, quote, urlencode
+
+import xbmc
+import xbmcaddon
+import xbmcgui
+import xbmcplugin
+import xbmcvfs
+
+from . import catalog, xtream
+from .cache import FileCache
+
+ADDON_ID = "plugin.video.valtream"
+NAME = "Val TV"
+
+TTL_LISTS = 6 * 3600
+TTL_INFO = 24 * 3600
+TTL_EPG = 15 * 60
+NOW_PLAYING_MAX = 150
+NOW_PLAYING_WORKERS = 6
+
+ERRORS = {"auth": 32100, "expired": 32101, "network": 32102, "bad_response": 32103,
+          "bad_server": 32104}
+
+
+def addon():
+    return xbmcaddon.Addon(ADDON_ID)
+
+
+def tr(sid):
+    return addon().getLocalizedString(sid)
+
+
+def log(msg, level=None, creds=None):
+    xbmc.log("[%s] %s" % (ADDON_ID, xtream.redact(msg, creds)),
+             xbmc.LOGINFO if level is None else level)
+
+
+def translate(path):
+    return xbmcvfs.translatePath(path)
+
+
+# ---- dialogs --------------------------------------------------------------------------------
+
+def notify(msg, error=False, ms=4000):
+    icon = xbmcgui.NOTIFICATION_ERROR if error else xbmcgui.NOTIFICATION_INFO
+    xbmcgui.Dialog().notification(NAME, msg, icon, ms)
+
+
+def ok(msg):
+    xbmcgui.Dialog().ok(NAME, msg)
+
+
+def yesno(msg):
+    return bool(xbmcgui.Dialog().yesno(NAME, msg))
+
+
+def text(heading, body):
+    xbmcgui.Dialog().textviewer(heading, body)
+
+
+def keyboard(heading):
+    kb = xbmc.Keyboard("", heading)
+    kb.doModal()
+    if not kb.isConfirmed():
+        return None
+    return kb.getText().strip() or None
+
+
+def error_text(err):
+    sid = ERRORS.get(getattr(err, "kind", ""), 32102)
+    msg = tr(sid)
+    if "%s" in msg:
+        msg = msg % str(err).split(": ", 1)[-1]
+    return msg
+
+
+# ---- context: settings + data -----------------------------------------------------------------
+
+class Context(object):
+    def __init__(self, fetch=None):
+        a = addon()
+        get = a.getSetting
+        self.addon = a
+        self.bad_server = False
+        try:
+            self.creds = xtream.Credentials(get("server"), get("username"), get("password"))
+        except xtream.XtreamError:
+            self.bad_server = True
+            self.creds = xtream.Credentials("", get("username"), get("password"))
+        self.fmt = "m3u8" if get("stream_format") == "1" else "ts"
+        self.words = catalog.parse_filter(get("category_filter"))
+        self.hide_adult = get("hide_adult") != "false"
+        self.show_now = get("now_playing") != "false"
+        self.custom_ua = get("user_agent").strip()
+        try:
+            self.timeout = max(5, int(get("timeout") or 20))
+        except ValueError:
+            self.timeout = 20
+        self.profile = translate(a.getAddonInfo("profile"))
+        ua = self.custom_ua or xbmc.getUserAgent()
+        self.client = xtream.XtreamClient(self.creds, fetch, user_agent=ua, timeout=self.timeout)
+        self.cache = FileCache(os.path.join(self.profile, "cache", self.creds.account_key()))
+
+    def has_creds(self):
+        return self.creds.complete() or self.bad_server
+
+    def check_creds(self):
+        if self.bad_server:
+            raise xtream.XtreamError("Bad server address", "bad_server")
+
+    def log(self, msg, level=None):
+        log(msg, level, self.creds)
+
+    def cached(self, key, ttl, fn):
+        value = self.cache.get(key, ttl)
+        if value is None:
+            self.check_creds()
+            value = fn()
+            self.cache.put(key, value)
+        return value
+
+    def clear_cache(self):
+        shutil.rmtree(os.path.join(self.profile, "cache"), ignore_errors=True)
+
+    # lists
+    def live_categories(self):
+        return self.cached("live_cats", TTL_LISTS, self.client.live_categories)
+
+    def vod_categories(self):
+        return self.cached("vod_cats", TTL_LISTS, self.client.vod_categories)
+
+    def series_categories(self):
+        return self.cached("series_cats", TTL_LISTS, self.client.series_categories)
+
+    def categories(self, kind):
+        cats = {"live": self.live_categories, "vod": self.vod_categories,
+                "series": self.series_categories}[kind]()
+        return catalog.visible_categories(cats, self.words, self.hide_adult)
+
+    def live(self, cat=None):
+        return self.cached("live:%s" % (cat or "all"), TTL_LISTS,
+                           lambda: self.client.live_streams(cat))
+
+    def vod(self, cat=None):
+        return self.cached("vod:%s" % (cat or "all"), TTL_LISTS,
+                           lambda: self.client.vod_streams(cat))
+
+    def series(self, cat=None):
+        return self.cached("series:%s" % (cat or "all"), TTL_LISTS,
+                           lambda: self.client.series(cat))
+
+    def visible_all(self, kind):
+        items = {"live": self.live, "vod": self.vod, "series": self.series}[kind]()
+        return catalog.visible_items(items, self.categories(kind))
+
+    def vod_info(self, vod_id):
+        return self.cached("vodinfo:%s" % vod_id, TTL_INFO, lambda: self.client.vod_info(vod_id))
+
+    def series_info(self, series_id):
+        return self.cached("seriesinfo:%s" % series_id, TTL_INFO,
+                           lambda: self.client.series_info(series_id))
+
+    def epg_table(self, stream_id):
+        return self.cached("epgtable:%s" % stream_id, TTL_EPG,
+                           lambda: self.client.epg_table(stream_id))
+
+    def programme(self, stream_id):
+        return self.cached("epg12:%s" % stream_id, TTL_EPG,
+                           lambda: self.client.short_epg(stream_id, limit=12))
+
+    def now_playing(self, streams):
+        """{stream_id: listings} for small lists; failures only cost the extra line."""
+        if not self.show_now or len(streams) > NOW_PLAYING_MAX:
+            return {}
+        out, missing = {}, []
+        for s in streams:
+            if not s.get("epg_id"):
+                continue
+            hit = self.cache.get("epg4:%s" % s["id"], TTL_EPG)
+            if hit is None:
+                missing.append(s["id"])
+            else:
+                out[s["id"]] = hit
+
+        def one(stream_id):
+            try:
+                return stream_id, self.client.short_epg(stream_id, limit=4)
+            except xtream.XtreamError:
+                return stream_id, None
+
+        if missing:
+            with ThreadPoolExecutor(max_workers=NOW_PLAYING_WORKERS) as pool:
+                for stream_id, listings in pool.map(one, missing):
+                    if listings is not None:
+                        out[stream_id] = listings
+                        self.cache.put("epg4:%s" % stream_id, listings)
+        return out
+
+    def play_url(self, url):
+        if self.custom_ua:
+            url += "|User-Agent=" + quote(self.custom_ua)
+        return url
+
+    def fingerprint(self):
+        """Changes when anything iptvsimple's instance depends on changes (no secrets stored)."""
+        raw = "\n".join([self.creds.base, self.creds.username, self.creds.password,
+                         self.custom_ua])
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+# ---- plugin listing -----------------------------------------------------------------------
+
+def _set_info(li, info):
+    if not info:
+        return
+    if hasattr(li, "getVideoInfoTag"):
+        tag = li.getVideoInfoTag()
+        if info.get("mediatype"):
+            tag.setMediaType(info["mediatype"])
+        if info.get("title"):
+            tag.setTitle(info["title"])
+        if info.get("plot"):
+            tag.setPlot(info["plot"])
+        if info.get("year"):
+            tag.setYear(int(info["year"]))
+        if info.get("rating") is not None:
+            tag.setRating(float(info["rating"]))
+        if info.get("duration"):
+            tag.setDuration(int(info["duration"]))
+        if info.get("genre"):
+            tag.setGenres([g.strip() for g in info["genre"].split(",") if g.strip()])
+        if info.get("tvshowtitle"):
+            tag.setTvShowTitle(info["tvshowtitle"])
+        if info.get("season") is not None:
+            tag.setSeason(int(info["season"]))
+        if info.get("episode") is not None:
+            tag.setEpisode(int(info["episode"]))
+        if info.get("aired"):
+            tag.setFirstAired(info["aired"])
+        if info.get("dateadded"):
+            tag.setDateAdded(info["dateadded"])
+    else:  # Kodi 19
+        li.setInfo("video", dict((k, v) for k, v in info.items() if v not in (None, "")))
+
+
+MIME = {"ts": "video/mp2t", "m3u8": "application/vnd.apple.mpegurl", "mp4": "video/mp4",
+        "mkv": "video/x-matroska", "avi": "video/x-msvideo"}
+
+
+class Plugin(object):
+    def __init__(self, argv):
+        self.base = argv[0] if argv else "plugin://%s/" % ADDON_ID
+        self.handle = int(argv[1]) if len(argv) > 1 and argv[1].lstrip("-").isdigit() else -1
+        query = argv[2] if len(argv) > 2 else ""
+        self.params = dict(parse_qsl(query.lstrip("?")))
+
+    def url(self, route):
+        return "%s?%s" % (self.base, urlencode(sorted(route.items()))) if route else self.base
+
+    def render(self, items, content=None, sorts=(), cache=True):
+        rows = []
+        for it in items:
+            li = xbmcgui.ListItem(label=it["label"], offscreen=True)
+            if it["art"]:
+                li.setArt(it["art"])
+            _set_info(li, it["info"])
+            if it["playable"]:
+                li.setProperty("IsPlayable", "true")
+            if it["context"]:
+                menu = []
+                for label, action, route in it["context"]:
+                    cmd = "Container.Update(%s)" if action == "update" else "RunPlugin(%s)"
+                    menu.append((label, cmd % self.url(route)))
+                li.addContextMenuItems(menu)
+            rows.append((self.url(it["route"]), li, it["folder"]))
+        xbmcplugin.addDirectoryItems(self.handle, rows, len(rows))
+        if content:
+            xbmcplugin.setContent(self.handle, content)
+        for method in sorts or (xbmcplugin.SORT_METHOD_UNSORTED,):
+            xbmcplugin.addSortMethod(self.handle, method)
+        xbmcplugin.endOfDirectory(self.handle, succeeded=True, cacheToDisc=cache)
+
+    def fail(self):
+        if self.handle >= 0:
+            xbmcplugin.endOfDirectory(self.handle, succeeded=False)
+
+    def resolve(self, url, ext):
+        li = xbmcgui.ListItem(path=url, offscreen=True)
+        li.setContentLookup(False)  # no HEAD request: panels count those as connections
+        mime = MIME.get((ext or "").lower())
+        if mime:
+            li.setMimeType(mime)
+        xbmcplugin.setResolvedUrl(self.handle, True, li)
+
+    def resolve_failed(self):
+        if self.handle >= 0:
+            xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem(offscreen=True))
+
+
+def jsonrpc(method, params):
+    raw = xbmc.executeJSONRPC(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
+                                          "params": params}))
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {"error": {"message": "bad json-rpc answer"}}

@@ -248,10 +248,15 @@ class XtreamClient(object):
                 raise XtreamError("Wrong username or password (empty answer)", "auth")
             return None
         try:
-            return json.loads(text)
+            data = json.loads(text)
         except ValueError:
             raise XtreamError("The server did not answer like an Xtream Codes server",
                               "bad_response")
+        user = data.get("user_info") if isinstance(data, dict) else None
+        if action and isinstance(user, dict) and _int(user.get("auth")) != 1:
+            # Panels answer every action with the login block when the login is wrong.
+            raise XtreamError("Wrong username or password", "auth")
+        return data
 
     def _list(self, action, **params):
         data = self._api(action, **params)

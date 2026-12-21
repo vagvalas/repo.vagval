@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.valtream" name="Val TV" version="1.0.0" provider-name="vagvalas">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0"/>
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="default.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.service" library="service.py" start="login"/>
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en_GB">Watch your own Xtream Codes IPTV subscription</summary>
+        <summary lang="el_GR">Δες τη δική σου συνδρομή IPTV (Xtream Codes)</summary>
+        <description lang="en_GB">Val TV plays the IPTV subscription you already have with your provider. Enter your provider's server address, username and password in the settings, then browse live channels by category, movies, series and catch-up, and search them. Val TV can also put your channels in Kodi's own TV guide, through PVR IPTV Simple Client (Kodi 20 or newer).
+
+Val TV comes with no channels, playlists or providers. You need your own subscription.</description>
+        <description lang="el_GR">Το Val TV παίζει τη συνδρομή IPTV που έχεις ήδη από τον πάροχό σου. Βάζεις στις ρυθμίσεις τη διεύθυνση του server, το όνομα χρήστη και τον κωδικό σου, και βλέπεις κανάλια ανά κατηγορία, ταινίες, σειρές και catch-up, με αναζήτηση. Μπορεί επίσης να βάλει τα κανάλια σου στον οδηγό TV του Kodi, μέσω του PVR IPTV Simple Client (Kodi 20 ή νεότερο).
+
+Το Val TV δεν έχει μέσα κανάλια, λίστες ή παρόχους. Χρειάζεσαι δική σου συνδρομή.</description>
+        <disclaimer lang="en_GB">Val TV is only a player. It contains no content and is not affiliated with any IPTV provider. Use it only with services you are entitled to use.</disclaimer>
+        <disclaimer lang="el_GR">Το Val TV είναι μόνο πρόγραμμα αναπαραγωγής. Δεν περιέχει περιεχόμενο και δεν συνδέεται με κανέναν πάροχο IPTV. Χρησιμοποίησέ το μόνο με υπηρεσίες που έχεις δικαίωμα να χρησιμοποιείς.</disclaimer>
+        <platform>all</platform>
+        <language></language>
+        <license>GPL-3.0-or-later</license>
+        <source>https://github.com/vagvalas/repo.vagval/tree/main/matrix/plugin.video.valtream</source>
+        <news>1.0.0: first version. Live TV, movies, series, catch-up, search and Kodi TV guide set-up.</news>
+        <assets>
+            <icon>resources/icon.png</icon>
+            <fanart>resources/fanart.jpg</fanart>
+        </assets>
+    </extension>
+</addon>

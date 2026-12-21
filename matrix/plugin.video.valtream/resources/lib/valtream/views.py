@@ -72,7 +72,7 @@ def search_menu(tr):
 
 def guide_menu(tr, active):
     head = tr(S_GUIDE_STATE_ON if active else S_GUIDE_STATE_OFF)
-    items = [item(head, {"m": "guide"}, folder=False, art={"icon": "DefaultIconInfo.png"})]
+    items = [item(head, {"m": "noop"}, folder=False, art={"icon": "DefaultIconInfo.png"})]
     if active:
         items += [item(tr(S_GUIDE_OPEN), {"m": "guide_open"}, folder=False,
                        art={"icon": "DefaultAddonPVRClient.png"}),

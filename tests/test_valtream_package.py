@@ -82,9 +82,10 @@ def test_settings_xml_parses_and_password_is_hidden():
 
 def test_ships_no_provider_or_credentials():
     allowed = ("example.com", "github.com/vagvalas", "gnu.org", "fsf.org")
-    for root, _dirs, files in os.walk(ADDON):
+    for root, dirs, files in os.walk(ADDON):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]  # made by the test run, never shipped
         for name in files:
-            if name.endswith((".png", ".jpg")):
+            if name.endswith((".png", ".jpg", ".pyc", ".pyo")):
                 continue
             with open(os.path.join(root, name), encoding="utf-8", errors="replace") as f:
                 text = f.read()

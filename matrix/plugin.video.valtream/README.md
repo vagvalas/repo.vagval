@@ -38,8 +38,8 @@ providers or credentials: you bring your own.
 - **Views:** Settings → Display → **Set up views** lists each kind of screen with its view.
   Open one, pick a view in the skin's side menu (View options), then press the first item,
   "Pick a view… press here to keep it". For example, List for categories (countries, years)
-  and Thumbnail for the channels and movies inside them. Views are kept per skin; **Reset saved
-  views** forgets them.
+  and Thumbnail for the channels and movies inside them. Views are kept per skin and per profile;
+  **Reset saved views** forgets them.
 - **Live TV** by category, with what's on now. A channel's context menu has its **Programme**
   and, where the provider keeps an archive, **Catch-up**.
 - **Movies** and **Series** (seasons → episodes), including **Recently added**.

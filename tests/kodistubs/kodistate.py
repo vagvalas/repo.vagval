@@ -38,11 +38,18 @@ class State(object):
         self.missing_strings = []
         self.yesno_answer = True
         self.keyboard_text = None
-        self.infolabels = {"System.BuildVersion": "21.1 (21.1.0) Git:20240818-1d7c4e6b8c"}
+        self.infolabels = {"System.BuildVersion": "21.1 (21.1.0) Git:20240818-1d7c4e6b8c",
+                           "Container.Viewmode": "Poster"}
         self.pvr = None  # None = not installed, else {"enabled": bool, "version": "21.11.0"}
         self.install_works = True
         self.jsonrpc_calls = []
         self.opened_settings = 0
+        self.skin = "skin.estuary"
+        self.conditions = {}
+        self.window_id = 10025
+        self.focus_id = 51
+        self.select_answer = -1
+        self.keyboard_defaults = []
 
     # JSON-RPC as Kodi would answer it for pvr.iptvsimple
     def jsonrpc(self, raw):

@@ -57,7 +57,23 @@ class ListItem(object):
         return self.path
 
 
+def getCurrentWindowId():
+    return state.window_id
+
+
+class Window(object):
+    def __init__(self, window_id=-1):
+        self.window_id = window_id
+
+    def getFocusId(self):
+        return state.focus_id
+
+
 class Dialog(object):
+    def select(self, heading, options, autoclose=0, preselect=-1, useDetails=False):
+        state.dialogs.append(("select", list(options)))
+        return state.select_answer
+
     def notification(self, heading, message, icon=NOTIFICATION_INFO, time=5000, sound=True):
         state.dialogs.append(("notification", message))
 

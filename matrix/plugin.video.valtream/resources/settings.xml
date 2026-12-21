@@ -129,6 +129,16 @@
                         <popup>false</popup>
                     </control>
                 </setting>
+                <setting id="views_reset" type="action" label="30034" help="30134">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=views_reset)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
                 <setting id="clear_cache" type="action" label="30033" help="30133">
                     <level>0</level>
                     <data>RunPlugin(plugin://plugin.video.valtream/?m=clear_cache)</data>

@@ -29,6 +29,14 @@ S_YES, S_NO = 32066, 32067
 S_GUIDE_ON, S_GUIDE_OFF, S_GUIDE_REFRESH, S_GUIDE_OPEN = 32070, 32071, 32072, 32073
 S_GUIDE_STATE_ON, S_GUIDE_STATE_OFF = 32074, 32075
 S_GENRE, S_DIRECTOR, S_CAST, S_YEAR = 32080, 32081, 32082, 32083
+S_MY = {"live": 32200, "vod": 32201, "series": 32202}
+S_NEW_LIST, S_RENAME_LIST, S_DELETE_LIST = 32204, 32206, 32207
+S_ADD_TO_LIST, S_REMOVE_FROM_LIST, S_MOVE_UP, S_MOVE_DOWN = 32209, 32210, 32211, 32212
+S_KEEP_VIEW = 32230
+VIEW_KINDS = {"menu": 32240, "categories": 32241, "channels": 32242, "movies": 32243,
+              "tvshows": 32244, "seasons": 32245, "episodes": 32246, "programmes": 32247}
+MY_ICONS = {"live": "DefaultAddonPVRClient.png", "vod": "DefaultMovies.png",
+            "series": "DefaultTVShows.png"}
 
 
 def item(label, route, folder=True, playable=False, art=None, info=None, context=None):
@@ -53,6 +61,12 @@ def main_menu(tr, has_creds, guide_on=False):
         return [item(tr(S_ENTER_DETAILS), {"m": "settings"}, folder=False,
                      art={"icon": "DefaultUser.png"}), settings]
     return [
+        item("[B]%s[/B]" % tr(S_MY["live"]), {"m": "my", "k": "live"},
+             art={"icon": "DefaultFavourites.png"}),
+        item("[B]%s[/B]" % tr(S_MY["vod"]), {"m": "my", "k": "vod"},
+             art={"icon": "DefaultFavourites.png"}),
+        item("[B]%s[/B]" % tr(S_MY["series"]), {"m": "my", "k": "series"},
+             art={"icon": "DefaultFavourites.png"}),
         item(tr(S_LIVE), {"m": "cats", "k": "live"}, art={"icon": "DefaultAddonPVRClient.png"}),
         item(tr(S_MOVIES), {"m": "cats", "k": "vod"}, art={"icon": "DefaultMovies.png"}),
         item(tr(S_SERIES), {"m": "cats", "k": "series"}, art={"icon": "DefaultTVShows.png"}),
@@ -288,3 +302,41 @@ def account_text(tr, acc, to_local=time.localtime):
         "[B]%s:[/B] %s" % (tr(S_ACC_TRIAL), tr(S_YES if acc.get("is_trial") else S_NO)),
         "[B]%s:[/B] %s" % (tr(S_ACC_TZ), acc.get("timezone") or "-"),
     ])
+
+
+# ---- my lists ---------------------------------------------------------------------------------
+
+def my_lists(tr, kind, lists):
+    out = []
+    for l in lists:
+        label = "%s  [COLOR %s](%d)[/COLOR]" % (l["name"], GREY, l["count"])
+        out.append(item(label, {"m": "mylist", "k": kind, "l": l["id"]},
+                        art={"icon": MY_ICONS[kind]},
+                        context=[(tr(S_RENAME_LIST), "run", {"m": "list_ren", "k": kind,
+                                                             "l": l["id"]}),
+                                 (tr(S_DELETE_LIST), "run", {"m": "list_del", "k": kind,
+                                                             "l": l["id"]})]))
+    out.append(item("[B]+ %s[/B]" % tr(S_NEW_LIST), {"m": "list_new", "k": kind}, folder=False,
+                    art={"icon": "DefaultAddSource.png"}))
+    return out
+
+
+def add_list_context(tr, kind, items, sources, list_id=None):
+    """Add 'Add to list' (and, inside a list, remove/move) to rendered items, in place."""
+    for it, src in zip(items, sources):
+        ctx = [(tr(S_ADD_TO_LIST), "run", {"m": "list_add", "k": kind, "id": src["id"],
+                                           "c": src.get("category_id", "")})]
+        if list_id is not None:
+            base = {"k": kind, "l": list_id, "id": src["id"]}
+            ctx += [(tr(S_REMOVE_FROM_LIST), "run", dict(base, m="list_rm")),
+                    (tr(S_MOVE_UP), "run", dict(base, m="list_mv", d="-1")),
+                    (tr(S_MOVE_DOWN), "run", dict(base, m="list_mv", d="1"))]
+        it["context"] = ctx + it["context"]
+    return items
+
+
+def keep_view_context(tr, items, kind):
+    entry = (tr(S_KEEP_VIEW), "run", {"m": "setview", "v": kind})
+    for it in items:
+        it["context"] = it["context"] + [entry]
+    return items

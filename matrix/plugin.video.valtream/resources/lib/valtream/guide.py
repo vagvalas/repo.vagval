@@ -22,17 +22,33 @@ def _attr(value, group=False):
     return value
 
 
-def build_m3u(creds, fmt, cats, streams):
-    """cats: the visible categories, in display order. streams: live streams (any order)."""
+def build_m3u(creds, fmt, cats, streams, groups=None, extra=(), all_cats=()):
+    """The channel list iptvsimple reads.
+
+    cats: the visible categories, in display order. streams: live streams (any order).
+    groups: {stream_id: [list names]}, the user's lists, which become extra TV-guide groups.
+    extra: channels from the user's lists, kept even when the filter hides their category
+           (as long as the provider still lists them).
+    all_cats: every category, for the group name of those extra channels.
+    """
+    groups = groups or {}
     order = dict((c["id"], i) for i, c in enumerate(cats))
-    names = dict((c["id"], c["name"]) for c in cats)
+    names = dict((c["id"], c["name"]) for c in all_cats)
+    names.update((c["id"], c["name"]) for c in cats)
     keep = [s for s in streams if s.get("category_id") in order]
     keep.sort(key=lambda s: order[s["category_id"]])  # stable: keeps provider order inside
+    have = set(s["id"] for s in keep)
+    fresh = dict((s["id"], s) for s in streams)
+    for snap in extra:  # only channels the provider still has
+        if snap.get("id") in fresh and snap["id"] not in have:
+            keep.append(fresh[snap["id"]])
+            have.add(snap["id"])
     lines = ["#EXTM3U"]
     for s in keep:
+        group_names = [names.get(s.get("category_id"), "")] + list(groups.get(s["id"], []))
+        group = ";".join(g for g in (_attr(n, group=True) for n in group_names) if g)
         attrs = [("tvg-id", _attr(s.get("epg_id"))), ("tvg-name", _attr(s["name"])),
-                 ("tvg-logo", _attr(s.get("icon"))),
-                 ("group-title", _attr(names[s["category_id"]], group=True))]
+                 ("tvg-logo", _attr(s.get("icon"))), ("group-title", group)]
         if s.get("archive"):
             attrs += [("catchup", "xc"), ("catchup-days", str(s.get("archive_days") or 1))]
         attr_text = " ".join('%s="%s"' % (k, v) for k, v in attrs if v)

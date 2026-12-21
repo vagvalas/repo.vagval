@@ -13,6 +13,17 @@ providers or credentials: you bring your own.
    start with those words. Adult categories are hidden by default.
 
 ## What it does
+- **My channels, My movies, My series** at the top of the main menu:
+  - your own lists, starting with "Favourites"; **New list**, and Rename/Delete in a list's
+    menu;
+  - **Add to list…** in the menu of every channel, movie and series (long press OK or right
+    click);
+  - inside a list, Remove, Move up and Move down.
+  - Lists are kept on the device for each provider account.
+- **Keep this view here** (in every screen's item menu): switch the view in the skin's side menu
+  first. Every screen of that kind (menus, categories, channels, movies, series, seasons,
+  episodes, programmes) then opens in that view. Views are kept per skin; Settings → Advanced →
+  **Reset saved views** forgets them.
 - **Live TV** by category, with what's on now. A channel's context menu has its **Programme**
   and, where the provider keeps an archive, **Catch-up**.
 - **Movies** and **Series** (seasons → episodes), including **Recently added**.
@@ -24,6 +35,9 @@ providers or credentials: you bring your own.
     Simple Client if needed and adds an instance called "Val TV".
   - It leaves any other IPTV Simple instances alone.
   - The channel list follows your category filter and is refreshed every 12 hours.
+  - Your channel lists become channel groups in the guide, including channels whose category
+    the filter hides. A list change shows up within the hour, or at once with **Update TV
+    guide now**.
   - **Turn off TV guide** removes only the Val TV instance.
 - **Account:** status, expiry date and connections.
 

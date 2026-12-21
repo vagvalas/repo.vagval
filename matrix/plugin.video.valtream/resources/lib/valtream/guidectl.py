@@ -183,7 +183,32 @@ def is_on(ctx):
 
 
 def _build_m3u(ctx):
-    return guide.build_m3u(ctx.creds, ctx.fmt, ctx.categories("live"), ctx.live())
+    store = ctx.lists()
+    return guide.build_m3u(ctx.creds, ctx.fmt, ctx.categories("live"), ctx.live(),
+                           groups=store.channel_groups(), extra=store.list_channels(),
+                           all_cats=ctx.live_categories())
+
+
+def lists_changed(ctx):
+    """A channel list changed: rewrite the M3U only. iptvsimple re-reads it within the hour;
+    "Update TV guide now" applies it at once. Never fails the list action."""
+    try:
+        if not is_on(ctx):
+            return False
+        monitor = xbmc.Monitor()
+        lock = _Lock(ctx)
+        if not lock.acquire(monitor, wait_seconds=5):
+            return False
+        try:
+            m3u = _build_m3u(ctx)
+            if guide.channel_count(m3u) and _read(_m3u_path(ctx)) != m3u:
+                _write(_m3u_path(ctx), m3u)
+                return True
+        finally:
+            lock.release()
+    except Exception as err:  # noqa: BLE001
+        ctx.log("guide list update failed: %s: %s" % (type(err).__name__, err))
+    return False
 
 
 def _apply(ctx, monitor, num, write_instance, m3u):

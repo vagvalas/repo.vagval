@@ -396,3 +396,127 @@ msgstr "Ρυθμίζω τον οδηγό TV του Kodi..."
 msgctxt "#32129"
 msgid "Installing PVR IPTV Simple Client..."
 msgstr "Εγκαθιστώ το PVR IPTV Simple Client..."
+
+msgctxt "#30034"
+msgid "Reset saved views"
+msgstr "Επαναφορά αποθηκευμένων προβολών"
+
+msgctxt "#30134"
+msgid "Forgets the view you kept for each kind of screen."
+msgstr "Ξεχνάει την προβολή που κράτησες για κάθε είδος οθόνης."
+
+msgctxt "#32200"
+msgid "My channels"
+msgstr "Τα κανάλια μου"
+
+msgctxt "#32201"
+msgid "My movies"
+msgstr "Οι ταινίες μου"
+
+msgctxt "#32202"
+msgid "My series"
+msgstr "Οι σειρές μου"
+
+msgctxt "#32203"
+msgid "Favourites"
+msgstr "Αγαπημένα"
+
+msgctxt "#32204"
+msgid "New list"
+msgstr "Νέα λίστα"
+
+msgctxt "#32205"
+msgid "List name"
+msgstr "Όνομα λίστας"
+
+msgctxt "#32206"
+msgid "Rename list"
+msgstr "Μετονομασία λίστας"
+
+msgctxt "#32207"
+msgid "Delete list"
+msgstr "Διαγραφή λίστας"
+
+msgctxt "#32208"
+msgid "Delete the list \"%s\"?"
+msgstr "Να διαγραφεί η λίστα «%s»;"
+
+msgctxt "#32209"
+msgid "Add to list..."
+msgstr "Προσθήκη σε λίστα..."
+
+msgctxt "#32210"
+msgid "Remove from list"
+msgstr "Αφαίρεση από τη λίστα"
+
+msgctxt "#32211"
+msgid "Move up"
+msgstr "Μετακίνηση πάνω"
+
+msgctxt "#32212"
+msgid "Move down"
+msgstr "Μετακίνηση κάτω"
+
+msgctxt "#32213"
+msgid "Added to \"%s\""
+msgstr "Προστέθηκε στο «%s»"
+
+msgctxt "#32214"
+msgid "Already in \"%s\""
+msgstr "Υπάρχει ήδη στο «%s»"
+
+msgctxt "#32216"
+msgid "This list is empty. Add channels, movies or series from their menu (long press OK): Add to list."
+msgstr "Η λίστα είναι άδεια. Πρόσθεσε κανάλια, ταινίες ή σειρές από το μενού τους (παρατεταμένο OK): Προσθήκη σε λίστα."
+
+msgctxt "#32217"
+msgid "Choose a list"
+msgstr "Διάλεξε λίστα"
+
+msgctxt "#32230"
+msgid "Keep this view here"
+msgstr "Κράτα αυτή την προβολή"
+
+msgctxt "#32231"
+msgid "View \"%s\" kept for: %s"
+msgstr "Η προβολή «%s» κρατήθηκε για: %s"
+
+msgctxt "#32232"
+msgid "Saved views reset"
+msgstr "Οι προβολές επανήλθαν"
+
+msgctxt "#32233"
+msgid "Could not read the current view. Try again from the list."
+msgstr "Δεν βρέθηκε η τρέχουσα προβολή. Δοκίμασε ξανά μέσα από τη λίστα."
+
+msgctxt "#32240"
+msgid "menus"
+msgstr "μενού"
+
+msgctxt "#32241"
+msgid "categories"
+msgstr "κατηγορίες"
+
+msgctxt "#32242"
+msgid "channels"
+msgstr "κανάλια"
+
+msgctxt "#32243"
+msgid "movies"
+msgstr "ταινίες"
+
+msgctxt "#32244"
+msgid "series"
+msgstr "σειρές"
+
+msgctxt "#32245"
+msgid "seasons"
+msgstr "σεζόν"
+
+msgctxt "#32246"
+msgid "episodes"
+msgstr "επεισόδια"
+
+msgctxt "#32247"
+msgid "programmes"
+msgstr "εκπομπές"

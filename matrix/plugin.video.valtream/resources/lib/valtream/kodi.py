@@ -13,8 +13,9 @@ import xbmcgui
 import xbmcplugin
 import xbmcvfs
 
-from . import catalog, xtream
+from . import catalog, views, xtream
 from .cache import FileCache
+from .mylists import ListStore
 
 ADDON_ID = "plugin.video.valtream"
 NAME = "Val TV"
@@ -67,8 +68,12 @@ def text(heading, body):
     xbmcgui.Dialog().textviewer(heading, body)
 
 
-def keyboard(heading):
-    kb = xbmc.Keyboard("", heading)
+def select(heading, options):
+    return xbmcgui.Dialog().select(heading, options)
+
+
+def keyboard(heading, default=""):
+    kb = xbmc.Keyboard(default, heading)
     kb.doModal()
     if not kb.isConfirmed():
         return None
@@ -128,6 +133,20 @@ class Context(object):
             if value:  # never keep an empty answer: it may be a lapsed or mistyped login
                 self.cache.put(key, value)
         return value
+
+    def lists(self):
+        path = os.path.join(self.profile, "lists", self.creds.account_key() + ".json")
+        return ListStore(path, default_name=tr(32203))
+
+    def find_item(self, kind, item_id, category_id=None):
+        """A channel, movie or series as listed by the provider (for list snapshots)."""
+        fetch = {"live": self.live, "vod": self.vod, "series": self.series}[kind]
+        for source in ([fetch(category_id)] if category_id else []) + [None]:
+            items = fetch() if source is None else source
+            for i in items:
+                if i["id"] == item_id:
+                    return i
+        return None
 
     def clear_cache(self):
         shutil.rmtree(os.path.join(self.profile, "cache"), ignore_errors=True)
@@ -262,6 +281,60 @@ def _set_info(li, info):
         li.setInfo("video", dict((k, v) for k, v in info.items() if v not in (None, "")))
 
 
+# ---- saved skin views --------------------------------------------------------------------
+
+def _views_path():
+    return os.path.join(translate(addon().getAddonInfo("profile")), "views.json")
+
+
+def load_views():
+    try:
+        with open(_views_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def saved_view(kind):
+    value = (load_views().get(xbmc.getSkinDir()) or {}).get(kind)
+    try:
+        return int(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def save_view(kind):
+    """Keep the view the user is looking at for every screen of this kind (in this skin)."""
+    monitor = xbmc.Monitor()
+    for _ in range(30):  # the context menu that started us must close first
+        if not xbmc.getCondVisibility("Window.IsActive(contextmenu)"):
+            break
+        if monitor.waitForAbort(0.1):
+            return False
+    view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
+    if not 50 <= view_id < 10000:
+        notify(tr(32233), error=True)
+        return False
+    data = load_views()
+    data.setdefault(xbmc.getSkinDir(), {})[kind] = view_id
+    path = _views_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    name = xbmc.getInfoLabel("Container.Viewmode") or str(view_id)
+    notify(tr(32231) % (name, tr(views.VIEW_KINDS.get(kind, 32240))))
+    return True
+
+
+def reset_views():
+    try:
+        os.remove(_views_path())
+    except OSError:
+        pass
+    notify(tr(32232))
+
+
 MIME = {"ts": "video/mp2t", "m3u8": "application/vnd.apple.mpegurl", "mp4": "video/mp4",
         "mkv": "video/x-matroska", "avi": "video/x-msvideo"}
 
@@ -272,11 +345,14 @@ class Plugin(object):
         self.handle = int(argv[1]) if len(argv) > 1 and argv[1].lstrip("-").isdigit() else -1
         query = argv[2] if len(argv) > 2 else ""
         self.params = dict(parse_qsl(query.lstrip("?")))
+        self.invoked = self.base + query
 
     def url(self, route):
         return "%s?%s" % (self.base, urlencode(sorted(route.items()))) if route else self.base
 
-    def render(self, items, content=None, sorts=(), cache=True):
+    def render(self, items, content=None, sorts=(), cache=True, view=None):
+        if view:
+            views.keep_view_context(tr, items, view)
         rows = []
         for it in items:
             li = xbmcgui.ListItem(label=it["label"], offscreen=True)
@@ -298,6 +374,20 @@ class Plugin(object):
         for method in sorts or (xbmcplugin.SORT_METHOD_UNSORTED,):
             xbmcplugin.addSortMethod(self.handle, method)
         xbmcplugin.endOfDirectory(self.handle, succeeded=True, cacheToDisc=cache)
+        if view:
+            self.apply_view(view)
+
+    def apply_view(self, kind):
+        view_id = saved_view(kind)
+        if not view_id:
+            return
+        monitor = xbmc.Monitor()
+        for _ in range(40):  # wait until Kodi shows this listing, then switch its view
+            if xbmc.getInfoLabel("Container.FolderPath") == self.invoked:
+                break
+            if monitor.waitForAbort(0.05):
+                return
+        xbmc.executebuiltin("Container.SetViewMode(%d)" % view_id)
 
     def fail(self):
         if self.handle >= 0:

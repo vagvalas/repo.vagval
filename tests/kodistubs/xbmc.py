@@ -15,6 +15,14 @@ def getInfoLabel(label):
     return state.infolabels.get(label, "")
 
 
+def getSkinDir():
+    return state.skin
+
+
+def getCondVisibility(condition):
+    return bool(state.conditions.get(condition, False))
+
+
 def executebuiltin(cmd, wait=False):
     state.builtin(cmd)
 
@@ -34,6 +42,7 @@ class Monitor(object):
 class Keyboard(object):
     def __init__(self, default="", heading=""):
         self.heading = heading
+        state.keyboard_defaults.append(default)
 
     def doModal(self):
         state.dialogs.append(("keyboard", self.heading))

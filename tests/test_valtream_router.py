@@ -67,7 +67,8 @@ def test_main_menu_without_login(tmp_path):
 
 def test_main_menu(kodi_env):
     items = run()
-    assert labels(items)[:3] == ["Live TV", "Movies", "Series"]
+    assert labels(items)[:6] == ["[B]My channels[/B]", "[B]My movies[/B]", "[B]My series[/B]",
+                                 "Live TV", "Movies", "Series"]
     assert state.ended == [True]
     assert kodi_env[0].requests == []  # the main menu makes no network call
 
@@ -423,3 +424,158 @@ def test_main_menu_shows_guide_state(kodi_env):
     state.yesno_answer = False
     run("m=guide_on", handle=-1)
     assert "TV guide: on" in labels(run())
+
+
+# ---- 1.1.0: my lists and saved views ----------------------------------------------------------
+
+def ctx_route(li, label_start):
+    for label, cmd in li.context:
+        if label.startswith(label_start):
+            return cmd[cmd.index("?") + 1:-1]
+    raise AssertionError("no context entry %r in %r" % (label_start, li.context))
+
+
+def test_my_lists_start_with_favourites(kodi_env):
+    items = run("k=live&m=my")
+    assert labels(items)[0].startswith("Favourites") and "(0)" in labels(items)[0]
+    assert labels(items)[-1] == "[B]+ New list[/B]"
+    run("m=mylist&k=live&l=1")
+    assert state.dialogs[-1][0] == "notification"  # empty-list hint
+
+
+def test_add_channel_to_list_then_manage_it(kodi_env):
+    ch = run("c=1&m=live")
+    state.select_answer = 0  # Favourites
+    run(ctx_route(ch[0][1], "Add to list"), handle=-1)
+    assert state.dialogs[-2] == ("select", ["Favourites", "+ New list"])
+    assert state.dialogs[-1] == ("notification", 'Added to "Favourites"')
+    run(ctx_route(ch[0][1], "Add to list"), handle=-1)
+    assert state.dialogs[-1] == ("notification", 'Already in "Favourites"')
+    state.select_answer, state.keyboard_text = 1, "Ειδήσεις"  # "+ New list" on the spot
+    run(ctx_route(ch[1][1], "Add to list"), handle=-1)
+    assert state.dialogs[-1] == ("notification", 'Added to "Ειδήσεις"')
+    run(ctx_route(ch[2][1], "Add to list"), handle=-1)  # index 1 is now "Ειδήσεις"
+    assert labels(run("k=live&m=my")) == [
+        "Favourites  [COLOR FF9E9E9E](1)[/COLOR]", "Ειδήσεις  [COLOR FF9E9E9E](2)[/COLOR]",
+        "[B]+ New list[/B]"]
+    # rename shows the current name in the keyboard
+    state.keyboard_text = "News"
+    run(ctx_route(run("k=live&m=my")[1][1], "Rename list"), handle=-1)
+    assert state.keyboard_defaults[-1] == "Ειδήσεις"
+    assert labels(run("k=live&m=my"))[1].startswith("News")
+    # delete asks first
+    state.yesno_answer = False
+    run(ctx_route(run("k=live&m=my")[1][1], "Delete list"), handle=-1)
+    assert len(run("k=live&m=my")) == 3
+    state.yesno_answer = True
+    run(ctx_route(run("k=live&m=my")[1][1], "Delete list"), handle=-1)
+    assert labels(run("k=live&m=my")) == ["Favourites  [COLOR FF9E9E9E](1)[/COLOR]",
+                                          "[B]+ New list[/B]"]
+    # "+ New list" from the My channels screen
+    state.keyboard_text = "Sport"
+    run("k=live&m=list_new", handle=-1)
+    assert labels(run("k=live&m=my"))[1].startswith("Sport")
+
+
+def test_list_items_play_move_and_remove(kodi_env):
+    fake, base = kodi_env
+    ch = run("c=1&m=live")
+    state.select_answer = 0
+    for row in ch:
+        run(ctx_route(row[1], "Add to list"), handle=-1)
+    items = run("m=mylist&k=live&l=1")
+    assert [li.label.split(" [")[0] for _u, li, _f in items] == ["ΕΡΤ1 HD", "ΕΡΤ News", "Βουλή TV"]
+    run(ctx_route(items[2][1], "Move up"), handle=-1)
+    assert "Container.Refresh" in state.builtins
+    items = run("m=mylist&k=live&l=1")
+    assert [li.label.split(" [")[0] for _u, li, _f in items][1] == "Βουλή TV"
+    run(ctx_route(items[0][1], "Remove from list"), handle=-1)
+    items = run("m=mylist&k=live&l=1")
+    assert len(items) == 2
+    run(items[0][0].split("?", 1)[1])
+    assert state.resolved[0][1].path.endswith("/103.ts")
+
+
+def test_movies_and_series_lists(kodi_env):
+    state.select_answer = 0
+    movies = run("c=recent&m=vod")
+    run(ctx_route(movies[1][1], "Add to list"), handle=-1)
+    mine = run("m=mylist&k=vod&l=1")
+    assert labels(mine) == ["Demo Movie Two"] and state.content == "movies"
+    shows = run("c=20&m=series")
+    run(ctx_route(shows[0][1], "Add to list"), handle=-1)
+    mine = run("m=mylist&k=series&l=1")
+    assert labels(mine) == ["Η Δοκιμαστική Σειρά"]
+    assert labels(run(mine[0][0].split("?", 1)[1])) == ["Σεζόν 1", "Season 2"]
+
+
+def test_search_results_can_be_added_to_lists(kodi_env):
+    state.select_answer = 0
+    found = run("k=vod&m=search&q=ταινια")
+    run(ctx_route(found[0][1], "Add to list"), handle=-1)
+    assert labels(run("m=mylist&k=vod&l=1")) == ["Η Δοκιμαστική Ταινία"]
+
+
+def test_lists_are_per_account(kodi_env):
+    state.select_answer = 0
+    run(ctx_route(run("c=1&m=live")[0][1], "Add to list"), handle=-1)
+    state.settings["username"] = "someone-else"
+    assert "(0)" in labels(run("k=live&m=my"))[0]
+
+
+def test_channel_lists_become_guide_groups(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    state.settings["category_filter"] = "GR"  # UK | Sport is hidden...
+    run("m=guide_on", handle=-1)
+    m3u = state.translate("special://profile/addon_data/plugin.video.valtream/guide/valtv.m3u")
+    with open(m3u, encoding="utf-8") as f:
+        assert "Sport Demo UK" not in f.read()
+    state.settings["category_filter"] = ""
+    sport = run("c=3&m=live")
+    state.settings["category_filter"] = "GR"
+    state.select_answer = 0
+    state.jsonrpc_calls[:] = []
+    run(ctx_route(sport[0][1], "Add to list"), handle=-1)  # ...but a list keeps it
+    with open(m3u, encoding="utf-8") as f:
+        text = f.read()
+    line = [l for l in text.splitlines() if "Sport Demo UK" in l][0]
+    assert 'group-title="UK | Sport;Favourites"' in line
+    assert not [c for c in state.jsonrpc_calls if c[0] == "Addons.SetAddonEnabled"]  # no restart
+
+
+def test_keep_view_and_apply_it(kodi_env):
+    items = run("k=live&m=cats")
+    keep = ctx_route(items[0][1], "Keep this view here")
+    assert "v=categories" in keep
+    state.focus_id = 500
+    state.infolabels["Container.Viewmode"] = "Wall"
+    run(keep, handle=-1)
+    assert state.dialogs[-1] == ("notification", 'View "Wall" kept for: categories')
+    state.builtins[:] = []
+    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=vod&m=cats"
+    run("k=vod&m=cats")
+    assert state.builtins[-1] == "Container.SetViewMode(500)"
+    state.builtins[:] = []
+    run("c=1&m=live")  # channels have no saved view yet
+    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+    state.skin = "skin.arctic.zephyr"  # another skin: its own views
+    run("k=vod&m=cats")
+    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+    state.skin = "skin.estuary"
+    run("m=views_reset", handle=-1)
+    run("k=vod&m=cats")
+    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+
+
+def test_keep_view_refuses_a_non_view_control(kodi_env):
+    state.focus_id = 0
+    run("m=setview&v=movies", handle=-1)
+    assert state.dialogs[-1][0] == "notification" and "Could not read" in state.dialogs[-1][1]
+
+
+def test_every_listing_offers_keep_view(kodi_env):
+    for query in ("", "k=live&m=cats", "c=1&m=live", "c=recent&m=vod", "c=20&m=series",
+                  "s=77&m=seasons", "m=episodes&n=1&s=77", "m=cu", "k=live&m=my", "m=guide"):
+        for _u, li, _f in run(query):
+            assert any(label == "Keep this view here" for label, _c in li.context), query

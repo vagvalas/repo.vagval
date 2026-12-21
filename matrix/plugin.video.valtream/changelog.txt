@@ -1,0 +1,17 @@
+v1.1.0 (2026-12-21)
+- New: "My channels", "My movies" and "My series" at the top of the main menu.
+- Make your own lists (each kind starts with "Favourites"); rename and delete them.
+- "Add to list..." in the menu of every channel, movie and series; inside a list:
+  remove, move up, move down.
+- Channel lists appear as channel groups in Kodi's TV guide, even channels whose category
+  your filter hides.
+- "Keep this view here": every kind of screen (menus, categories, channels, movies, series,
+  seasons, episodes, programmes) opens in the view you kept, per skin.
+  Settings > Advanced > "Reset saved views" forgets them.
+- Νέο: «Τα κανάλια μου», «Οι ταινίες μου», «Οι σειρές μου» με δικές σου λίστες,
+  «Προσθήκη σε λίστα...» παντού, λίστες καναλιών ως ομάδες στον οδηγό TV,
+  και «Κράτα αυτή την προβολή» για κάθε είδος οθόνης.
+
+v1.0.0 (2026-12-21)
+- First version: live TV by category with what's on now, movies, series, catch-up, search,
+  account info and Kodi TV guide set-up through PVR IPTV Simple Client.

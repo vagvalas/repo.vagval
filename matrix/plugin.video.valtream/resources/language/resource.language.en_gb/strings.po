@@ -396,3 +396,127 @@ msgstr ""
 msgctxt "#32129"
 msgid "Installing PVR IPTV Simple Client..."
 msgstr ""
+
+msgctxt "#30034"
+msgid "Reset saved views"
+msgstr ""
+
+msgctxt "#30134"
+msgid "Forgets the view you kept for each kind of screen."
+msgstr ""
+
+msgctxt "#32200"
+msgid "My channels"
+msgstr ""
+
+msgctxt "#32201"
+msgid "My movies"
+msgstr ""
+
+msgctxt "#32202"
+msgid "My series"
+msgstr ""
+
+msgctxt "#32203"
+msgid "Favourites"
+msgstr ""
+
+msgctxt "#32204"
+msgid "New list"
+msgstr ""
+
+msgctxt "#32205"
+msgid "List name"
+msgstr ""
+
+msgctxt "#32206"
+msgid "Rename list"
+msgstr ""
+
+msgctxt "#32207"
+msgid "Delete list"
+msgstr ""
+
+msgctxt "#32208"
+msgid "Delete the list \"%s\"?"
+msgstr ""
+
+msgctxt "#32209"
+msgid "Add to list..."
+msgstr ""
+
+msgctxt "#32210"
+msgid "Remove from list"
+msgstr ""
+
+msgctxt "#32211"
+msgid "Move up"
+msgstr ""
+
+msgctxt "#32212"
+msgid "Move down"
+msgstr ""
+
+msgctxt "#32213"
+msgid "Added to \"%s\""
+msgstr ""
+
+msgctxt "#32214"
+msgid "Already in \"%s\""
+msgstr ""
+
+msgctxt "#32216"
+msgid "This list is empty. Add channels, movies or series from their menu (long press OK): Add to list."
+msgstr ""
+
+msgctxt "#32217"
+msgid "Choose a list"
+msgstr ""
+
+msgctxt "#32230"
+msgid "Keep this view here"
+msgstr ""
+
+msgctxt "#32231"
+msgid "View \"%s\" kept for: %s"
+msgstr ""
+
+msgctxt "#32232"
+msgid "Saved views reset"
+msgstr ""
+
+msgctxt "#32233"
+msgid "Could not read the current view. Try again from the list."
+msgstr ""
+
+msgctxt "#32240"
+msgid "menus"
+msgstr ""
+
+msgctxt "#32241"
+msgid "categories"
+msgstr ""
+
+msgctxt "#32242"
+msgid "channels"
+msgstr ""
+
+msgctxt "#32243"
+msgid "movies"
+msgstr ""
+
+msgctxt "#32244"
+msgid "series"
+msgstr ""
+
+msgctxt "#32245"
+msgid "seasons"
+msgstr ""
+
+msgctxt "#32246"
+msgid "episodes"
+msgstr ""
+
+msgctxt "#32247"
+msgid "programmes"
+msgstr ""

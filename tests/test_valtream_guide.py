@@ -137,3 +137,18 @@ def test_named_instance_finds_ours_without_state():
     existing = {1: _inst("My IPTV"), 3: guide.instance_xml("a", "b")}
     assert guide.named_instance(existing, None) == 3
     assert guide.named_instance({1: _inst("My IPTV")}, None) is None
+
+
+def test_m3u_adds_user_lists_as_groups_and_keeps_hidden_list_channels():
+    all_cats = CATS + [{"id": "9", "name": "XXX"}]
+    groups = {"101": ["Αγαπημένα", "Sport; HD"], "301": ["Αγαπημένα"]}
+    extra = [{"id": "301", "name": "Old snapshot", "category_id": "9", "epg_id": ""},
+             {"id": "999", "name": "Gone from provider", "category_id": "9", "epg_id": ""}]
+    text = guide.build_m3u(CREDS, "ts", CATS, STREAMS, groups=groups, extra=extra,
+                           all_cats=all_cats)
+    ert1 = [l for l in text.splitlines() if "ΕΡΤ1" in l][0]
+    assert 'group-title="GR | News;Αγαπημένα;Sport, HD"' in ert1
+    hidden = [l for l in text.splitlines() if "Hidden" in l][0]  # fresh data wins over snapshot
+    assert 'group-title="XXX;Αγαπημένα"' in hidden
+    assert "Gone from provider" not in text  # no dead entries in the guide
+    assert guide.channel_count(text) == 4

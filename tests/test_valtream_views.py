@@ -33,7 +33,9 @@ def all_routes(items):
 def test_main_menu_without_and_with_credentials():
     assert [i["route"] for i in views.main_menu(tr, False)] == [{"m": "settings"}, {"m": "settings"}]
     routes = [i["route"].get("m") for i in views.main_menu(tr, True)]
-    assert routes == ["cats", "cats", "cats", "cu", "search", "guide", "account", "settings"]
+    assert routes == ["my", "my", "my", "cats", "cats", "cats", "cu", "search", "guide",
+                      "account", "settings"]
+    assert [i["route"].get("k") for i in views.main_menu(tr, True)][:3] == ["live", "vod", "series"]
 
 
 def test_channels_now_playing_and_context():

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.valtream" name="Val TV" version="1.0.0" provider-name="vagvalas">
+<addon id="plugin.video.valtream" name="Val TV" version="1.1.0" provider-name="vagvalas">
     <requires>
         <import addon="xbmc.python" version="3.0.0"/>
     </requires>
@@ -22,7 +22,11 @@ Val TV comes with no channels, playlists or providers. You need your own subscri
         <language></language>
         <license>GPL-3.0-or-later</license>
         <source>https://github.com/vagvalas/repo.vagval/tree/main/matrix/plugin.video.valtream</source>
-        <news>1.0.0: first version. Live TV, movies, series, catch-up, search and Kodi TV guide set-up.</news>
+        <news>1.1.0
+- My channels, My movies and My series: your own lists, "Add to list..." on every item, channel lists as groups in the TV guide.
+- "Keep this view here": each kind of screen opens in the view you kept.
+- Τα κανάλια μου, Οι ταινίες μου, Οι σειρές μου: δικές σου λίστες, «Προσθήκη σε λίστα...» παντού, λίστες καναλιών ως ομάδες στον οδηγό TV.
+- «Κράτα αυτή την προβολή»: κάθε οθόνη ανοίγει με την προβολή που κράτησες.</news>
         <assets>
             <icon>resources/icon.png</icon>
             <fanart>resources/fanart.jpg</fanart>

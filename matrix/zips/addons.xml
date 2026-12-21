@@ -718,7 +718,7 @@
             Debrid account status now visible from Seren settings
         </news>
     </extension>
-</addon><addon id="plugin.video.valtream" name="Val TV" version="1.1.0" provider-name="vagvalas">
+</addon><addon id="plugin.video.valtream" name="Val TV" version="1.2.0" provider-name="vagvalas">
     <requires>
         <import addon="xbmc.python" version="3.0.0" />
     </requires>
@@ -741,11 +741,10 @@ Val TV comes with no channels, playlists or providers. You need your own subscri
         <language />
         <license>GPL-3.0-or-later</license>
         <source>https://github.com/vagvalas/repo.vagval/tree/main/matrix/plugin.video.valtream</source>
-        <news>1.1.0
-- My channels, My movies and My series: your own lists, "Add to list..." on every item, channel lists as groups in the TV guide.
-- Settings &gt; Display &gt; Set up views: a view for each kind of screen (e.g. List for categories, Thumbnail for movies).
-- Τα κανάλια μου, Οι ταινίες μου, Οι σειρές μου: δικές σου λίστες, «Προσθήκη σε λίστα...» παντού, λίστες καναλιών ως ομάδες στον οδηγό TV.
-- Ρυθμίσεις &gt; Εμφάνιση &gt; Ρύθμιση προβολών: προβολή για κάθε είδος οθόνης (π.χ. Λίστα για κατηγορίες, Thumbnail για ταινίες).</news>
+        <news>1.2.0
+- Family profiles (up to 9): "Who's watching?", each with its own login, lists, views and filters, and an optional PIN.
+- Your 1.1 login, lists and views become the first profile.
+- Προφίλ για όλη την οικογένεια (έως 9): «Ποιος βλέπει;», δικά του στοιχεία, λίστες, προβολές και φίλτρα, και προαιρετικό PIN.</news>
         <assets>
             <icon>resources/icon.png</icon>
             <fanart>resources/fanart.jpg</fanart>

@@ -1,0 +1,102 @@
+# -*- coding: utf-8 -*-
+"""Files for Kodi's TV guide through pvr.iptvsimple. Pure Python.
+
+- build_m3u(): the channel list iptvsimple reads (after our category filter).
+- instance_xml(): an iptvsimple instance-settings-N.xml (Kodi 20+ PVR instances).
+- pick_instance(): which instance number is ours.
+"""
+import re
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape
+
+from . import xtream
+
+INSTANCE_NAME = "Val TV"
+INSTANCE_FILE = re.compile(r"^instance-settings-(\d+)\.xml$")
+
+
+def _attr(value, group=False):
+    value = re.sub(r"[\r\n\t]+", " ", str(value or "")).replace('"', "'").strip()
+    if group:
+        value = value.replace(";", ",")  # iptvsimple splits group-title on ';'
+    return value
+
+
+def build_m3u(creds, fmt, cats, streams):
+    """cats: the visible categories, in display order. streams: live streams (any order)."""
+    order = dict((c["id"], i) for i, c in enumerate(cats))
+    names = dict((c["id"], c["name"]) for c in cats)
+    keep = [s for s in streams if s.get("category_id") in order]
+    keep.sort(key=lambda s: order[s["category_id"]])  # stable: keeps provider order inside
+    lines = ["#EXTM3U"]
+    for s in keep:
+        attrs = [("tvg-id", _attr(s.get("epg_id"))), ("tvg-name", _attr(s["name"])),
+                 ("tvg-logo", _attr(s.get("icon"))),
+                 ("group-title", _attr(names[s["category_id"]], group=True))]
+        if s.get("archive"):
+            attrs += [("catchup", "xc"), ("catchup-days", str(s.get("archive_days") or 1))]
+        attr_text = " ".join('%s="%s"' % (k, v) for k, v in attrs if v)
+        lines.append("#EXTINF:-1 %s,%s" % (attr_text, _attr(s["name"])))
+        lines.append(xtream.live_url(creds, s["id"], fmt))
+    return "\n".join(lines) + "\n"
+
+
+def channel_count(m3u_text):
+    return sum(1 for line in m3u_text.splitlines() if line.startswith("#EXTINF"))
+
+
+def instance_xml(m3u_path, epg_url, user_agent="", name=INSTANCE_NAME):
+    values = [
+        ("kodi_addon_instance_name", name),
+        ("kodi_addon_instance_enabled", "true"),
+        ("m3uPathType", "0"),
+        ("m3uPath", m3u_path),
+        ("m3uCache", "false"),
+        ("m3uRefreshMode", "1"),
+        ("m3uRefreshIntervalMins", "60"),
+        ("epgPathType", "1"),
+        ("epgUrl", epg_url),
+        ("epgCache", "true"),
+        ("catchupEnabled", "true"),
+    ]
+    if user_agent:
+        values.append(("defaultUserAgent", user_agent))
+    rows = ['    <setting id="%s">%s</setting>' % (k, escape(v)) for k, v in values]
+    return '<settings version="2">\n%s\n</settings>\n' % "\n".join(rows)
+
+
+def instance_name_of(xml_text):
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except (ElementTree.ParseError, TypeError, ValueError):
+        return None
+    for s in root.iter("setting"):
+        if s.get("id") == "kodi_addon_instance_name":
+            return (s.text or "").strip()
+    return None
+
+
+def instance_numbers(filenames):
+    out = []
+    for name in filenames:
+        m = INSTANCE_FILE.match(name)
+        if m:
+            out.append(int(m.group(1)))
+    return sorted(out)
+
+
+def pick_instance(existing, recorded=None, name=INSTANCE_NAME):
+    """existing: {number: xml_text}. Reuse our instance, else take the next free number."""
+    if recorded in existing and instance_name_of(existing[recorded]) == name:
+        return recorded
+    for num in sorted(existing):
+        if instance_name_of(existing[num]) == name:
+            return num
+    return (max(existing) + 1) if existing else 1
+
+
+def owned_instance(existing, recorded=None, name=INSTANCE_NAME):
+    """Our instance number if its file is still ours, else None."""
+    if recorded in existing and instance_name_of(existing[recorded]) == name:
+        return recorded
+    return None

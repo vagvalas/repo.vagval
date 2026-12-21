@@ -286,6 +286,7 @@ class XtreamClient(object):
             "formats": [str(f) for f in (user.get("allowed_output_formats") or [])],
             "timezone": _str(server.get("timezone")),
             "server_now": _int(server.get("timestamp_now")) or None,
+            "server_time": _str(server.get("time_now")),
         }
 
     # -- categories
@@ -382,6 +383,7 @@ class XtreamClient(object):
                 "year": _year(s.get("releaseDate"), s.get("release_date"), s.get("year")),
                 "backdrop": _first(s.get("backdrop_path")),
                 "category_id": _str(s.get("category_id")),
+                "added": _int(s.get("last_modified")),
             })
         return [s for s in out if s["id"]]
 

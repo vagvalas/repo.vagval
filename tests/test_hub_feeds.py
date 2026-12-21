@@ -89,25 +89,33 @@ class _Resp:
     def __exit__(self, *exc):
         return False
 
+    def read(self):
+        return b""
+
 
 def _scripted_net(*outcomes):
-    """A Net whose _open answers in turn: an int status, or an exception to raise."""
+    """A Net whose requests (index fetches and zip checks) answer in turn: an int
+    status, or an exception to raise. agents records each request's User-Agent."""
     import urllib.error
     from hublib.feeds import Net
 
     class Scripted(Net):
         def __init__(self):
             self.calls = []
+            self.agents = []
             self.todo = list(outcomes)
 
         def _open(self, req):
             self.calls.append((req.get_method(), req.get_header("Range")))
+            self.agents.append(req.get_header("User-agent"))
             out = self.todo.pop(0)
             if isinstance(out, BaseException):
                 raise out
             if 200 <= out < 300:
                 return _Resp(out)
             raise urllib.error.HTTPError(req.full_url, out, "status %d" % out, {}, None)
+
+        _check = _open
 
     return Scripted()
 
@@ -134,3 +142,156 @@ def test_url_status(outcomes, expected):
     assert net.calls[0] == ("HEAD", None)
     if len(outcomes) == 2:
         assert net.calls[1] == ("GET", "bytes=0-0")
+
+
+def test_requests_send_the_default_user_agent():
+    from hublib.feeds import USER_AGENT
+    net = _scripted_net(200, 405, 206)
+    net.fetch("https://dev.example/addons.xml")
+    assert net.url_status("https://dev.example/zips/a/a-1.zip") == "ok"
+    assert USER_AGENT == "repo.vagval-hub"
+    assert net.agents == [USER_AGENT] * 3
+
+
+def test_requests_send_a_configured_user_agent():
+    net = _scripted_net(200, 405, 206)
+    net.fetch("https://dev.example/addons.xml", user_agent=KODI_UA)
+    assert net.url_status("https://dev.example/zips/a/a-1.zip", user_agent=KODI_UA) == "ok"
+    assert net.agents == [KODI_UA] * 3  # index, HEAD, GET fallback
+
+
+@pytest.fixture
+def server():
+    """An HTTP server on 127.0.0.1 only. Set routes[path] = (status, headers, body);
+    other paths answer 404. log gets (path, User-Agent) for every request.
+
+    ip is http://127.0.0.1:<port>. named is the same server as http://localhost:<port>,
+    a different host name: the cross-host tests start there and redirect to ip, which
+    always reaches this server, so a redirect that is wrongly followed shows in log."""
+    import http.server
+    import threading
+    from types import SimpleNamespace
+
+    routes = {}
+    log = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _answer(self, with_body):
+            log.append((self.path, self.headers.get("User-Agent")))
+            status, headers, body = routes.get(self.path, (404, {}, b""))
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if with_body:
+                self.wfile.write(body)
+
+        def do_HEAD(self):
+            self._answer(False)
+
+        def do_GET(self):
+            self._answer(True)
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    port = srv.server_address[1]
+    try:
+        yield SimpleNamespace(ip="http://127.0.0.1:%d" % port,
+                              named="http://localhost:%d" % port,
+                              routes=routes, log=log)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join()
+
+
+def test_zip_check_follows_a_redirect_on_the_same_host(server):
+    from hublib.feeds import Net
+    server.routes["/old/a-1.zip"] = (302, {"Location": "/zips/a-1.zip"}, b"")
+    server.routes["/zips/a-1.zip"] = (200, {}, b"PK")
+    assert Net().url_status(server.ip + "/old/a-1.zip", user_agent=KODI_UA) == "ok"
+    assert server.log == [("/old/a-1.zip", KODI_UA), ("/zips/a-1.zip", KODI_UA)]
+
+
+def test_zip_check_never_follows_a_redirect_to_another_host(server):
+    # repo.redwizard.xyz answers a non-Kodi User-Agent with a 302 to google.com.
+    from hublib.feeds import Net
+    server.routes["/zips/a-1.zip"] = (302, {"Location": server.ip + "/page"}, b"")
+    server.routes["/page"] = (200, {}, b"<html></html>")
+    assert Net().url_status(server.named + "/zips/a-1.zip") == "unknown"
+    assert [path for path, _ in server.log] == ["/zips/a-1.zip"]
+
+
+def test_zip_check_redirect_to_another_host_is_never_missing(server):
+    from hublib.feeds import Net
+    server.routes["/zips/a-1.zip"] = (302, {"Location": server.ip + "/gone"}, b"")
+    assert Net().url_status(server.named + "/zips/a-1.zip") == "unknown"
+    assert [path for path, _ in server.log] == ["/zips/a-1.zip"]
+
+
+def test_index_fetch_still_follows_a_redirect_to_another_host(server):
+    # mirrors.kodi.tv answers the official index with a 302 to a mirror's host.
+    from hublib.feeds import Net
+    server.routes["/addons.xml.gz"] = (302, {"Location": server.ip + "/m.gz"}, b"")
+    server.routes["/m.gz"] = (200, {}, b"<addons/>")
+    assert Net().fetch(server.named + "/addons.xml.gz") == b"<addons/>"
+    assert [path for path, _ in server.log] == ["/addons.xml.gz", "/m.gz"]
+
+
+def _redirect(req, newurl, code=302):
+    """One hop through the zip checks' redirect handler."""
+    from hublib.feeds import _OnHostRedirects
+    return _OnHostRedirects().redirect_request(req, None, code, "Found", {}, newurl)
+
+
+def test_redirect_handler_refuses_a_location_on_another_host():
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request("https://repo.redwizard.xyz/redwizardrepo/main/a.zip",
+                                 method="HEAD")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        _redirect(req, "https://www.google.com/")
+    assert exc.value.code == 302
+    assert "redirect to another host not followed: https://www.google.com/" in str(exc.value)
+
+
+def test_redirect_handler_checks_every_hop_against_the_first_host():
+    import urllib.error
+    import urllib.request
+    # a4kSubtitles: github.com -> github.com (renamed repo) -> codeload.github.com
+    first = urllib.request.Request("https://github.com/newt-sc/a/archive/x.zip", method="HEAD")
+    hop1 = _redirect(first, "https://github.com/a4k-openproject/a/archive/x.zip", 301)
+    hop2 = _redirect(hop1, "https://codeload.github.com/a4k-openproject/a/zip/x")
+    assert hop2.full_url == "https://codeload.github.com/a4k-openproject/a/zip/x"
+    assert hop2.origin_req_host == "github.com"
+    # Each hop is checked against the first host, not the previous hop: from
+    # codeload.github.com, github.com is fine and another github host is not.
+    assert _redirect(hop2, "https://github.com/b.zip").full_url == "https://github.com/b.zip"
+    with pytest.raises(urllib.error.HTTPError):
+        _redirect(hop2, "https://objects.githubusercontent.com/x.zip")
+    # Starting on the subdomain, its parent domain is another host.
+    with pytest.raises(urllib.error.HTTPError):
+        _redirect(urllib.request.Request("https://codeload.github.com/x", method="HEAD"),
+                  "https://github.com/x.zip")
+
+
+@pytest.mark.parametrize("host, url, expected", [
+    ("repo.redwizard.xyz", "https://repo.redwizard.xyz/redwizardrepo/main/a.zip", True),
+    ("github.com", "https://GitHub.com/a/b/archive/x.zip", True),
+    # a4kSubtitles' zips: github.com/.../archive/... -> codeload.github.com
+    ("github.com", "https://codeload.github.com/a/b/zip/refs/tags/x", True),
+    ("repo.redwizard.xyz", "https://www.google.com/", False),
+    ("github.com", "https://evilgithub.com/x.zip", False),
+    ("github.com", "https://github.com.evil.example/x", False),
+    ("kodifitzwell.github.io", "https://someone.github.io/x.zip", False),
+    ("codeload.github.com", "https://github.com/x.zip", False),
+    ("github.com", "file:///etc/passwd", False),
+])
+def test_on_host(host, url, expected):
+    from hublib.feeds import on_host
+    assert on_host(host, url) is expected

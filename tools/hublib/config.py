@@ -40,6 +40,9 @@ class Source:
     exclude: Tuple[str, ...]
     github: Optional[str]
     folder: Optional[str]
+    # Sent instead of the hub's own User-Agent for this source's index fetch and zip
+    # checks, for hosts that answer only Kodi (repo.redwizard.xyz redirects the rest).
+    user_agent: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,9 @@ class Config:
     # left to Kodi, like xbmc.* / kodi.*: these ids are never resolved or listed,
     # whether or not the official index also has them.
     builtin: FrozenSet[str] = frozenset()
+    # Ids the hub never lists, as a pick or a dependency, whoever offers them (repos
+    # that carry piracy addons, piracy addons). Picking one is a config error.
+    never: FrozenSet[str] = frozenset()
 
 
 def _name(value: Any, what: str) -> str:
@@ -120,7 +126,14 @@ def _parse_source(raw: Any) -> Source:
             raise ConfigError("source %s: folder source needs exactly one pick" % name)
         if len(dirs) != 1 or dirs[0].name != "main":
             raise ConfigError("source %s: folder source needs a single dir named main" % name)
-    return Source(name, kind, dirs, pick, exclude, github, folder)
+    user_agent = None  # type: Optional[str]
+    if "user_agent" in raw:
+        user_agent = raw["user_agent"]
+        if (not isinstance(user_agent, str) or not user_agent.strip()
+                or not all(" " <= c <= "~" for c in user_agent)):
+            raise ConfigError("source %s: user_agent must be a non-empty string of "
+                              "printable ASCII" % name)
+    return Source(name, kind, dirs, pick, exclude, github, folder, user_agent)
 
 
 def _parse_tier(raw: Any) -> Tier:
@@ -168,7 +181,15 @@ def load_config(path: str) -> Config:
     builtin = _str_list(raw.get("builtin", []), "builtin")
     if not all(x.strip() for x in builtin):
         raise ConfigError("builtin ids must be non-empty strings")
-    return Config(base_url, tiers, dict(owners), overrides, sources, frozenset(builtin))
+    never = _str_list(raw.get("never", []), "never")
+    if not all(x.strip() for x in never):
+        raise ConfigError("never ids must be non-empty strings")
+    for addon in never:
+        if addon in picked:
+            raise ConfigError("%s is picked by %s but is on the never list"
+                              % (addon, picked[addon]))
+    return Config(base_url, tiers, dict(owners), overrides, sources, frozenset(builtin),
+                  frozenset(never))
 
 
 def hub_dirs(config: Config) -> List[HubDir]:

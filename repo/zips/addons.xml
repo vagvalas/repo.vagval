@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<addons><addon id="repository.vagval" name="VagVal Hub" version="1.5" provider-name="vagvalas">
+<addons><addon id="repository.vagval" name="VagVal Hub" version="1.6" provider-name="vagvalas">
     <extension point="xbmc.addon.repository" name="VagVal Hub">
         <dir>
             <info compressed="false">https://vagval.com/repo.vagval/repo/zips/addons.xml</info>
@@ -275,6 +275,36 @@
             <info>https://vagval.com/repo.vagval/hub/tikipeter-main-piers/addons.xml</info>
             <checksum>https://vagval.com/repo.vagval/hub/tikipeter-main-piers/addons.xml.md5</checksum>
             <datadir>https://tikipeter.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/thejason40-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/thejason40-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://thejason40.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/thejason40-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/thejason40-main-omega/addons.xml.md5</checksum>
+            <datadir>https://thejason40.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/thejason40-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/thejason40-main-piers/addons.xml.md5</checksum>
+            <datadir>https://thejason40.github.io/packages/</datadir>
+        </dir>
+        <dir minversion="19.90.0" maxversion="20.89.99">
+            <info>https://vagval.com/repo.vagval/hub/redwizard-main-nexus/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/redwizard-main-nexus/addons.xml.md5</checksum>
+            <datadir>https://repo.redwizard.xyz/redwizardrepo/main/</datadir>
+        </dir>
+        <dir minversion="20.90.0" maxversion="21.89.99">
+            <info>https://vagval.com/repo.vagval/hub/redwizard-main-omega/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/redwizard-main-omega/addons.xml.md5</checksum>
+            <datadir>https://repo.redwizard.xyz/redwizardrepo/main/</datadir>
+        </dir>
+        <dir minversion="21.90.0">
+            <info>https://vagval.com/repo.vagval/hub/redwizard-main-piers/addons.xml</info>
+            <checksum>https://vagval.com/repo.vagval/hub/redwizard-main-piers/addons.xml.md5</checksum>
+            <datadir>https://repo.redwizard.xyz/redwizardrepo/main/</datadir>
         </dir>
     </extension>
     <extension point="xbmc.addon.metadata">

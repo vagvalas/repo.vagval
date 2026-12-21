@@ -21,9 +21,12 @@ def hdir(src, sdir="omega"):
     return HubDir("%s-%s-omega" % (src, sdir), src, sdir, "omega", "20.0.0", None, "d/")
 
 
-def cfg(*sources, owners=None, overrides=(), builtin=()):
+def cfg(*sources, owners=None, overrides=(), builtin=(), never=None):
+    kw = {"builtin": frozenset(builtin)}
+    if never is not None:
+        kw["never"] = frozenset(never)
     return Config("http://b/", (TIER,), dict(owners or {}), frozenset(overrides), tuple(sources),
-                  builtin=frozenset(builtin))
+                  **kw)
 
 
 def ids(result, name):
@@ -313,3 +316,80 @@ def test_resolve_picked_dep_still_guarded():
     assert r.placed == {}
     assert r.problems == ["omega: x refused: served by repository.vagval",
                           "omega: dropped pa (needs x, which is served by repository.vagval)"]
+
+
+# ---------------------------------------------------------------- never-listed / repository deps
+
+def test_resolve_repository_dependency_nobody_picks_is_refused():
+    # Red Light importing repository.redwizard must never list that repository.
+    s = source("redwizard", ["plugin.video.redlight"])
+    d = hdir("redwizard")
+    feeds = {d.name: feed(addon_xml("plugin.video.redlight", "3.3.9",
+                                    [("repository.redwizard", None, False)]),
+                          addon_xml("repository.redwizard", "1.2.2"))}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
+    assert r.placed == {}
+    assert r.problems == [
+        "omega: repository.redwizard refused: a repository addon is listed only as an "
+        "explicit pick",
+        "omega: dropped plugin.video.redlight (needs repository.redwizard, a repository "
+        "addon nobody picks)"]
+
+
+def test_resolve_repository_dependency_named_in_owners_is_still_refused():
+    s = source("bug", ["plugin.b"])
+    d = hdir("bug")
+    feeds = {d.name: feed(addon_xml("plugin.b", "1", [("repository.bug", None, False)]),
+                          addon_xml("repository.bug", "2.8"))}
+    r = resolve_tier(TIER, cfg(s, owners={"repository.bug": "bug"}), [d], feeds, {}, set())
+    assert r.placed == {}
+    assert "omega: dropped plugin.b (needs repository.bug, a repository addon nobody picks)" \
+        in r.problems
+
+
+def test_resolve_repository_dependency_by_extension_point_is_refused():
+    repo = (b'<addon id="repo.dev" version="1" name="r" provider-name="t">'
+            b'<extension point="xbmc.addon.repository"><dir><info>i</info>'
+            b'<datadir>d</datadir></dir></extension></addon>')
+    s = source("dev", ["plugin.d"])
+    d = hdir("dev")
+    feeds = {d.name: feed(addon_xml("plugin.d", "1", [("repo.dev", None, False)]), repo)}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
+    assert r.placed == {}
+    assert "omega: dropped plugin.d (needs repo.dev, a repository addon nobody picks)" \
+        in r.problems
+
+
+def test_resolve_repository_dependency_that_its_source_picks_is_placed():
+    s = source("twilight0", ["plugin.t", "repository.t"])
+    d = hdir("twilight0")
+    feeds = {d.name: feed(addon_xml("plugin.t", "1", [("repository.t", "2.0", False)]),
+                          addon_xml("repository.t", "2.0.2"))}
+    r = resolve_tier(TIER, cfg(s), [d], feeds, {}, set())
+    assert ids(r, d.name) == ["plugin.t", "repository.t"]
+    assert r.problems == []
+
+
+def test_resolve_never_listed_dependency_is_refused_even_if_official_has_it():
+    s = source("bug", ["plugin.b"])
+    d = hdir("bug")
+    feeds = {d.name: feed(addon_xml("plugin.b", "1", [("plugin.video.gratisred", None, False)]),
+                          addon_xml("plugin.video.gratisred", "2.2.1"))}
+    for official in ({}, {"plugin.video.gratisred": "2.2.1"}):
+        r = resolve_tier(TIER, cfg(s, never=["plugin.video.gratisred"]), [d], feeds,
+                         official, set())
+        assert r.placed == {}
+        assert r.problems == [
+            "omega: plugin.video.gratisred refused: on the never list",
+            "omega: dropped plugin.b (needs plugin.video.gratisred, which is on the never "
+            "list)"]
+
+
+def test_resolve_never_listed_pick_is_refused():
+    # load_config already refuses such a config; the resolver refuses it anyway.
+    s = source("red", ["plugin.video.gratisred"])
+    d = hdir("red")
+    feeds = {d.name: feed(addon_xml("plugin.video.gratisred", "2.2.1"))}
+    r = resolve_tier(TIER, cfg(s, never=["plugin.video.gratisred"]), [d], feeds, {}, set())
+    assert r.placed == {}
+    assert r.problems == ["omega: plugin.video.gratisred refused: on the never list"]

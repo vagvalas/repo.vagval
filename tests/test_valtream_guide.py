@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 from valtream_helpers import PASSWORD, SERVER, USER
@@ -44,7 +45,7 @@ def test_m3u_catchup_attrs():
     assert 'catchup="xc" catchup-days="3"' in ert1
     ert2 = [l for l in text.splitlines() if "ΕΡΤ2" in l][0]
     assert "catchup" not in ert2
-    assert SERVER + "/live/%s/%s/101.m3u8" % (USER, PASSWORD) in text
+    assert SERVER + "/live/%s/%s/101.m3u8" % (USER, quote(PASSWORD, safe="")) in text
 
 
 def test_instance_xml_values():
@@ -112,3 +113,27 @@ def test_pick_instance_takes_over_blank_default_instance():
     assert guide.pick_instance({1: blank}) == 1
     assert guide.pick_instance({1: configured, 2: blank}) == 2
     assert guide.pick_instance({1: configured}) == 2
+
+
+def test_instance_xml_keeps_users_own_tweaks():
+    first = guide.instance_xml("m.m3u", "http://h/x.php?a=1&b=2", user_agent="VLC/3")
+    tweaked = first.replace(
+        "</settings>",
+        '    <setting id="epgTimeShift">1.5</setting>\n'
+        '    <setting id="startNum" default="true">1</setting>\n</settings>')
+    again = guide.instance_xml("m.m3u", "http://h/new.php", existing=tweaked)
+    root = ElementTree.fromstring(again)
+    values = dict((s.get("id"), s.text) for s in root.iter("setting"))
+    assert values["epgTimeShift"] == "1.5" and values["startNum"] == "1"
+    assert values["epgUrl"] == "http://h/new.php"
+    assert "defaultUserAgent" not in values  # the UA was cleared in our settings
+    ids = [s.get("id") for s in root.iter("setting")]
+    assert len(ids) == len(set(ids))
+    assert [s for s in root.iter("setting") if s.get("id") == "startNum"][0].get("default") == "true"
+    assert guide.instance_xml("a", "b", existing="not xml") == guide.instance_xml("a", "b")
+
+
+def test_named_instance_finds_ours_without_state():
+    existing = {1: _inst("My IPTV"), 3: guide.instance_xml("a", "b")}
+    assert guide.named_instance(existing, None) == 3
+    assert guide.named_instance({1: _inst("My IPTV")}, None) is None

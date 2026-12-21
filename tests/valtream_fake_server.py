@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 LIVE_CATS = [("1", "GR | Ειδήσεις"), ("2", "GR | Ταινίες"), ("3", "UK | Sport"), ("4", "XXX Adult")]
 LIVE = [  # id, name, category, epg id, archive days
@@ -66,7 +66,7 @@ def _epg(stream_id, archive_days, now=None, past_hours=None, future_hours=12):
 
 
 class FakeXtream(object):
-    def __init__(self, user="tester", password="s3cr3t-Pass", media_dir=None, base=""):
+    def __init__(self, user="tester", password="s3cr3t+P@ss/&w", media_dir=None, base=""):
         self.user, self.password = user, password
         self.media_dir = media_dir
         self.base = base  # http://host:port, for logo URLs
@@ -229,7 +229,7 @@ def make_handler(fake, logo_path=None):
                     return self._send(200, f.read(), "image/png")
             m = re.match(r"^/(live|movie|series|timeshift)/([^/]+)/([^/]+)/", parts.path)
             if m:
-                if m.group(3) != fake.password:
+                if unquote(m.group(3)) != fake.password:
                     return self._send(403, b"")
                 path = fake.clip(m.group(1))
                 if not path or not os.path.exists(path):
@@ -279,7 +279,7 @@ def make_handler(fake, logo_path=None):
     return Handler
 
 
-def start(port=0, user="tester", password="s3cr3t-Pass", media_dir=None, logo_path=None,
+def start(port=0, user="tester", password="s3cr3t+P@ss/&w", media_dir=None, logo_path=None,
           host="127.0.0.1"):
     """Start in a background thread. Returns (server, fake, base_url)."""
     fake = FakeXtream(user, password, media_dir)

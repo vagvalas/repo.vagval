@@ -13,7 +13,7 @@ if LIB not in sys.path:
 
 SERVER = "http://fake.example:8080"
 USER = "tester"
-PASSWORD = "s3cr3t-Pass"
+PASSWORD = "s3cr3t+P@ss/&w"
 
 __all__ = ["REPO", "ADDON", "LIB", "SERVER", "USER", "PASSWORD", "FakeFetch", "jbody"]
 

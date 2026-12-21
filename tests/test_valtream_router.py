@@ -6,7 +6,11 @@ from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
+from urllib.parse import quote
+
 from valtream_helpers import PASSWORD, REPO, USER
+
+QPW = quote(PASSWORD, safe="")
 
 sys.path.insert(0, os.path.join(REPO, "tests", "kodistubs"))
 
@@ -32,8 +36,10 @@ def kodi_env(tmp_path, server):
     fake.requests[:] = []
     yield fake, base
     # nothing may ever be logged with the password in it
+    from urllib.parse import quote, quote_plus
     for _level, line in state.logs:
-        assert PASSWORD not in line, line
+        for form in (PASSWORD, quote(PASSWORD, safe=""), quote_plus(PASSWORD)):
+            assert form not in line, line
     assert not state.missing_strings, state.missing_strings
 
 
@@ -86,7 +92,7 @@ def test_live_channels_now_playing_and_play(kodi_env):
     assert items[2][1].label == "Βουλή TV"  # no EPG id: plain name
     run(url.split("?", 1)[1])
     ok, resolved = state.resolved[0]
-    assert ok and resolved.path == "%s/live/%s/%s/101.ts" % (base, USER, PASSWORD)
+    assert ok and resolved.path == "%s/live/%s/%s/101.ts" % (base, USER, QPW)
     assert resolved.content_lookup is False and resolved.mime == "video/mp2t"
     assert not [r for r in fake.requests if r.startswith("/live/")]  # no probing request
 
@@ -107,7 +113,7 @@ def test_movies_recent_details_and_play(kodi_env):
     run("id=501&m=vodinfo", handle=-1)
     assert "Υπόθεση" in state.dialogs[-1][1]
     run(items[0][0].split("?", 1)[1])
-    assert state.resolved[0][1].path == "%s/movie/%s/%s/501.mp4" % (base, USER, PASSWORD)
+    assert state.resolved[0][1].path == "%s/movie/%s/%s/501.mp4" % (base, USER, QPW)
 
 
 def test_series_seasons_episodes_play(kodi_env):
@@ -119,7 +125,7 @@ def test_series_seasons_episodes_play(kodi_env):
     eps = run(seasons[1][0].split("?", 1)[1])
     assert labels(eps) == ["01. Επεισόδιο 1", "02. Επεισόδιο 2", "03. Επεισόδιο 3"]
     run(eps[0][0].split("?", 1)[1])
-    assert state.resolved[0][1].path == "%s/series/%s/%s/77201.mp4" % (base, USER, PASSWORD)
+    assert state.resolved[0][1].path == "%s/series/%s/%s/77201.mp4" % (base, USER, QPW)
 
 
 def test_catchup_flow(kodi_env):
@@ -127,15 +133,18 @@ def test_catchup_flow(kodi_env):
     channels = run("m=cu")
     assert labels(channels) == ["ΕΡΤ1 HD", "Cine Demo 1"]
     days = run(channels[0][0].split("?", 1)[1])
-    assert len(days) >= 3 and days[0][1].label.startswith("Today")
+    assert len(days) >= 3 and days[0][1].label.split()[0] in ("Today", "Yesterday")
     progs = run(days[0][0].split("?", 1)[1])
-    assert progs, "no past programmes today"
+    assert progs, "no past programmes on the newest day"
     q = params(progs[0][0])
     assert q["k"] == "ts" and q["d"] == "60"
     run(progs[0][0].split("?", 1)[1])
     path = state.resolved[0][1].path
-    assert path.startswith("%s/timeshift/%s/%s/60/" % (base, USER, PASSWORD))
-    assert path.endswith("/101.ts")
+    date, clock = q["st"].split(" ")
+    expected = "%s/timeshift/%s/%s/60/%s:%s/101.ts" % (
+        base, USER, QPW, date, clock[:5].replace(":", "-"))
+    assert path == expected
+    assert progs[0][1].label.startswith(clock[:5])  # label time = the server's start time here
 
 
 def test_search_asks_then_lists(kodi_env):
@@ -216,7 +225,7 @@ def test_guide_on_installs_pvr_and_writes_instance(kodi_env):
         xml = f.read()
     assert "<setting id=\"kodi_addon_instance_name\">Val TV</setting>" in xml
     assert "special://profile/addon_data/plugin.video.valtream/guide/valtv.m3u" in xml
-    assert "%s/xmltv.php?username=%s&amp;password=%s" % (base, USER, PASSWORD) in xml
+    assert "%s/xmltv.php?username=%s&amp;password=%s" % (base, USER, QPW) in xml
     m3u = state.translate("special://profile/addon_data/plugin.video.valtream/guide/valtv.m3u")
     with open(m3u, encoding="utf-8") as f:
         text = f.read()
@@ -302,3 +311,115 @@ def test_refresh_does_nothing_when_guide_off(kodi_env):
     fake, _ = kodi_env
     assert guidectl.refresh(kodi.Context(), settings_changed=True) is False
     assert fake.requests == []
+
+
+# ---- review follow-ups ------------------------------------------------------------------------
+
+def test_malformed_server_address_shows_message(kodi_env):
+    state.settings["server"] = "http://[::1"
+    run("k=live&m=cats")
+    assert state.ended == [False]
+    assert state.dialogs[-1] == ("ok", kodi.tr(32104))
+
+
+def test_empty_lists_are_not_cached(kodi_env):
+    fake, base = kodi_env
+    ctx = kodi.Context()
+    calls = []
+    assert ctx.cached("x", 3600, lambda: calls.append(1) or []) == []
+    assert ctx.cached("x", 3600, lambda: calls.append(1) or []) == []
+    assert len(calls) == 2
+
+
+def test_now_playing_survives_a_broken_worker(kodi_env):
+    from valtream import xtream
+
+    def fetch(url, headers, timeout):
+        if "get_short_epg" in url and "stream_id=101" in url:
+            raise RuntimeError("boom")
+        return xtream.urllib_fetch(url, headers, timeout)
+
+    state.items, state.ended = [], []
+    router.run([BASE_URL, "1", "?c=1&m=live"], fetch=fetch)
+    assert state.ended == [True]
+    names = [li.label for _u, li, _f in state.items]
+    assert names[0] == "ΕΡΤ1 HD"  # no now-playing for the broken one
+    assert "|" in names[1]          # the others still have it
+
+
+def test_guide_off_without_state_file_still_removes_our_instance(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    os.remove(state.translate(
+        "special://profile/addon_data/plugin.video.valtream/guide/state.json"))
+    run("m=guide_off", handle=-1)
+    assert instance_files() == []
+
+
+def test_guide_off_does_not_enable_a_disabled_pvr(kodi_env):
+    os.makedirs(pvr_dir())
+    with open(os.path.join(pvr_dir(), "instance-settings-1.xml"), "w") as f:
+        f.write('<settings version="2"><setting id="m3uUrl">http://my/list.m3u</setting>'
+                '</settings>')
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    state.pvr["enabled"] = False  # the user disabled IPTV Simple meanwhile
+    run("m=guide_off", handle=-1)
+    assert state.pvr["enabled"] is False
+
+
+def test_reapply_keeps_tweaks_made_in_iptvsimple(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    path = os.path.join(pvr_dir(), "instance-settings-1.xml")
+    with open(path, encoding="utf-8") as f:
+        xml = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(xml.replace("</settings>",
+                            '    <setting id="catchupCorrection">1</setting>\n</settings>'))
+    state.settings["user_agent"] = "VLC/3.0"
+    run("m=guide_on", handle=-1)
+    with open(path, encoding="utf-8") as f:
+        xml = f.read()
+    assert '<setting id="catchupCorrection">1</setting>' in xml
+    assert '<setting id="defaultUserAgent">VLC/3.0</setting>' in xml
+
+
+def test_service_applies_a_login_change_even_after_a_failed_try(kodi_env):
+    fake, base = kodi_env
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    sys.path.insert(0, os.path.join(REPO, "matrix", "plugin.video.valtream"))
+    import service
+    state.settings["user_agent"] = "VLC/3.0"
+    good_server = state.settings["server"]
+    state.settings["server"] = "http://127.0.0.1:9"  # provider unreachable for a moment
+    assert service.tick(pending=True, force=False) is None  # caller keeps it pending
+    state.settings["server"] = good_server
+    # even without the pending flag, the changed login is noticed and applied
+    assert service.tick(pending=False, force=False) is True
+    with open(os.path.join(pvr_dir(), "instance-settings-1.xml"), encoding="utf-8") as f:
+        assert '<setting id="defaultUserAgent">VLC/3.0</setting>' in f.read()
+
+
+def test_refresh_waits_when_guide_files_are_busy(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    lock = state.translate("special://profile/addon_data/plugin.video.valtream/guide/lock")
+    open(lock, "w").close()
+    assert guidectl.refresh(kodi.Context(), force=True) is None
+    os.remove(lock)
+    assert guidectl.refresh(kodi.Context(), force=True) is True
+
+
+def test_main_menu_shows_guide_state(kodi_env):
+    assert "TV guide" in labels(run())
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    assert "TV guide: on" in labels(run())

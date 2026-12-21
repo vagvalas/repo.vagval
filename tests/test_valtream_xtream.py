@@ -277,3 +277,26 @@ def test_list_call_with_wrong_login_is_auth_error():
     with pytest.raises(XtreamError) as err:
         cl.live_categories()
     assert err.value.kind == "auth"
+
+
+def test_damaged_or_mislabelled_gzip():
+    bad = bytearray(jbody(LOGIN_OK, gz=True))
+    for i in range(12, 30):
+        bad[i] ^= 0xFF
+    cl, _ = client({None: (200, bytes(bad))})
+    with pytest.raises(XtreamError) as err:
+        cl.login()
+    assert err.value.kind == "bad_response"
+    cl, _ = client({None: (200, jbody(LOGIN_OK), {"Content-Encoding": "gzip"})})
+    assert cl.login()["status"] == "Active"
+
+
+def test_malformed_server_address_is_bad_server():
+    with pytest.raises(XtreamError) as err:
+        normalize_server("http://[::1")
+    assert err.value.kind == "bad_server"
+
+
+def test_login_block_as_category_answer_gives_no_blank_rows():
+    cl, _ = client({"get_vod_categories": (200, jbody(LOGIN_OK))})
+    assert cl.vod_categories() == []

@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import socket
+import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -82,7 +83,10 @@ def normalize_server(text):
         return "", None, None
     if "://" not in text:
         text = "http://" + text
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        raise XtreamError("Unsupported server address", "bad_server")
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
         raise XtreamError("Unsupported server address", "bad_server")
@@ -200,16 +204,12 @@ def _reason(reason):
 
 
 def _gunzip(body, headers):
-    enc = ""
-    for k, v in (headers or {}).items():
-        if k.lower() == "content-encoding":
-            enc = (v or "").lower()
-    if "gzip" in enc or body[:2] == b"\x1f\x8b":
-        try:
-            return gzip.decompress(body)
-        except (OSError, EOFError):
-            raise XtreamError("The server sent a damaged answer", "bad_response")
-    return body
+    if body[:2] != b"\x1f\x8b":
+        return body  # some servers say gzip and send plain text
+    try:
+        return gzip.decompress(body)
+    except (OSError, EOFError, zlib.error):
+        raise XtreamError("The server sent a damaged answer", "bad_response")
 
 
 # ---- client -----------------------------------------------------------------------------------
@@ -298,7 +298,7 @@ class XtreamClient(object):
 
     def _categories(self, action):
         return [{"id": _str(c.get("category_id")), "name": _str(c.get("category_name"))}
-                for c in self._list(action)]
+                for c in self._list(action) if _str(c.get("category_id"))]
 
     def live_categories(self):
         return self._categories("get_live_categories")

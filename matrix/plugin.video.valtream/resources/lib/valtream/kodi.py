@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import shutil
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import parse_qsl, quote, urlencode
 
 import xbmc
@@ -24,6 +24,8 @@ TTL_INFO = 24 * 3600
 TTL_EPG = 15 * 60
 NOW_PLAYING_MAX = 150
 NOW_PLAYING_WORKERS = 6
+NOW_PLAYING_TIMEOUT = 4
+NOW_PLAYING_DEADLINE = 8
 
 ERRORS = {"auth": 32100, "expired": 32101, "network": 32102, "bad_response": 32103,
           "bad_server": 32104}
@@ -123,7 +125,8 @@ class Context(object):
         if value is None:
             self.check_creds()
             value = fn()
-            self.cache.put(key, value)
+            if value:  # never keep an empty answer: it may be a lapsed or mistyped login
+                self.cache.put(key, value)
         return value
 
     def clear_cache(self):
@@ -176,7 +179,7 @@ class Context(object):
                            lambda: self.client.short_epg(stream_id, limit=12))
 
     def now_playing(self, streams):
-        """{stream_id: listings} for small lists; failures only cost the extra line."""
+        """{stream_id: listings} for small lists. Bounded in time; failures only cost the line."""
         if not self.show_now or len(streams) > NOW_PLAYING_MAX:
             return {}
         out, missing = {}, []
@@ -188,19 +191,28 @@ class Context(object):
                 missing.append(s["id"])
             else:
                 out[s["id"]] = hit
+        if not missing:
+            return out
+        client = xtream.XtreamClient(self.creds, self.client.fetch, self.client.user_agent,
+                                     timeout=min(NOW_PLAYING_TIMEOUT, self.timeout))
 
         def one(stream_id):
             try:
-                return stream_id, self.client.short_epg(stream_id, limit=4)
-            except xtream.XtreamError:
-                return stream_id, None
+                return client.short_epg(stream_id, limit=4)
+            except Exception:  # noqa: BLE001 - one bad answer must not break the list
+                return None
 
-        if missing:
-            with ThreadPoolExecutor(max_workers=NOW_PLAYING_WORKERS) as pool:
-                for stream_id, listings in pool.map(one, missing):
-                    if listings is not None:
-                        out[stream_id] = listings
-                        self.cache.put("epg4:%s" % stream_id, listings)
+        pool = ThreadPoolExecutor(max_workers=NOW_PLAYING_WORKERS)
+        futures = dict((pool.submit(one, sid), sid) for sid in missing)
+        done, not_done = wait(list(futures), timeout=NOW_PLAYING_DEADLINE)
+        for f in not_done:
+            f.cancel()
+        pool.shutdown(wait=False)
+        for f in done:
+            listings = f.result()
+            if listings is not None:
+                out[futures[f]] = listings
+                self.cache.put("epg4:%s" % futures[f], listings)
         return out
 
     def play_url(self, url):

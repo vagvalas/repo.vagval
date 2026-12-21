@@ -3,16 +3,28 @@ from kodistate import state
 NOTIFICATION_INFO, NOTIFICATION_WARNING, NOTIFICATION_ERROR = "info", "warning", "error"
 
 
+SETTERS = {"setMediaType": str, "setTitle": str, "setPlot": str, "setYear": int,
+           "setRating": float, "setDuration": int, "setGenres": list, "setTvShowTitle": str,
+           "setSeason": int, "setEpisode": int, "setFirstAired": str, "setDateAdded": str}
+
+
 class InfoTagVideo(object):
+    """Accepts only the InfoTagVideo setters Val TV uses, with Kodi's argument types."""
+
     def __init__(self):
         self.values = {}
 
     def __getattr__(self, name):
-        if name.startswith("set"):
-            def setter(value, *args, **kwargs):
-                self.values[name[3:].lower()] = value
-            return setter
-        raise AttributeError(name)
+        if name not in SETTERS:
+            raise AttributeError(name)
+        kind = SETTERS[name]
+
+        def setter(value, *args, **kwargs):
+            assert isinstance(value, kind) and not isinstance(value, bool), (name, value)
+            if kind is list:
+                assert all(isinstance(v, str) for v in value), (name, value)
+            self.values[name[3:].lower()] = value
+        return setter
 
 
 class ListItem(object):

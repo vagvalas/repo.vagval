@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Turns Kodi's TV guide on and off through a pvr.iptvsimple instance we own."""
+"""Turns Kodi's TV guide on and off through a pvr.iptvsimple instance we own.
+
+The plugin (buttons) and the service (refresh) can run at the same time, so every change to
+the guide files happens under a small lock file.
+"""
 import json
 import os
+import threading
 import time
 
 import xbmc
@@ -14,6 +19,8 @@ PVR_ID = "pvr.iptvsimple"
 PVR_PROFILE = "special://profile/addon_data/%s/" % PVR_ID
 M3U_SPECIAL = "special://profile/addon_data/%s/guide/valtv.m3u" % kodi.ADDON_ID
 REFRESH_EVERY = 12 * 3600
+SETTLE_SECONDS = 2  # PVR clients stop in a background job after the add-on is disabled
+LOCK_STALE = 180
 
 
 # ---- small file helpers --------------------------------------------------------------------
@@ -39,25 +46,60 @@ def load_state(ctx):
         return {}
 
 
-def _save_state(ctx, state):
-    os.makedirs(_guide_dir(ctx), exist_ok=True)
-    with open(_state_path(ctx), "w", encoding="utf-8") as f:
-        json.dump(state, f)
-
-
-def _write_if_changed(path, content):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            if f.read() == content:
-                return False
-    except OSError:
-        pass
+def _write(path, content):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(content)
     os.replace(tmp, path)
-    return True
+
+
+def _read(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _save_state(ctx, state):
+    _write(_state_path(ctx), json.dumps(state))
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+class _Lock(object):
+    def __init__(self, ctx):
+        self.path = os.path.join(_guide_dir(ctx), "lock")
+        self.held = False
+
+    def acquire(self, monitor, wait_seconds=0):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        deadline = time.time() + wait_seconds
+        while True:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                self.held = True
+                return True
+            except OSError:
+                try:
+                    if time.time() - os.path.getmtime(self.path) > LOCK_STALE:
+                        _remove(self.path)
+                        continue
+                except OSError:
+                    continue
+            if time.time() >= deadline or monitor.waitForAbort(0.5):
+                return False
+
+    def release(self):
+        if self.held:
+            _remove(self.path)
+            self.held = False
 
 
 def read_instances():
@@ -68,12 +110,9 @@ def read_instances():
         return {}
     out = {}
     for num in guide.instance_numbers(names):
-        try:
-            with open(os.path.join(folder, "instance-settings-%d.xml" % num), "r",
-                      encoding="utf-8") as f:
-                out[num] = f.read()
-        except OSError:
-            continue
+        text = _read(os.path.join(folder, "instance-settings-%d.xml" % num))
+        if text is not None:
+            out[num] = text
     return out
 
 
@@ -96,10 +135,12 @@ def _set_enabled(flag, monitor):
     for _ in range(40):
         status = pvr_status()
         if status and bool(status.get("enabled")) == flag:
-            return True
+            break
         if monitor.waitForAbort(0.25):
             return False
-    return False
+    if not flag:
+        monitor.waitForAbort(SETTLE_SECONDS)
+    return True
 
 
 def kodi_major():
@@ -116,12 +157,18 @@ def _ensure_pvr(interactive, monitor):
     if not kodi.yesno(tr(32121)):
         return None
     xbmc.executebuiltin("InstallAddon(%s)" % PVR_ID, True)
-    for _ in range(240):
-        status = pvr_status()
-        if status is not None:
-            return status
-        if monitor.waitForAbort(0.5):
-            break
+    progress = xbmcgui.DialogProgressBG()
+    progress.create(kodi.NAME, tr(32129))
+    try:
+        for i in range(180):
+            status = pvr_status()
+            if status is not None:
+                return status
+            progress.update(min(95, i), kodi.NAME, tr(32129))
+            if monitor.waitForAbort(0.5):
+                break
+    finally:
+        progress.close()
     kodi.ok(tr(32122))
     return None
 
@@ -136,21 +183,22 @@ def is_on(ctx):
 
 
 def _build_m3u(ctx):
-    cats = ctx.categories("live")
-    streams = ctx.live()
-    return guide.build_m3u(ctx.creds, ctx.fmt, cats, streams)
+    return guide.build_m3u(ctx.creds, ctx.fmt, ctx.categories("live"), ctx.live())
 
 
 def _apply(ctx, monitor, num, write_instance, m3u):
     """Write our files with iptvsimple disabled, then enable it again."""
     status = pvr_status()
-    was_enabled = bool(status and status.get("enabled"))
-    if was_enabled:
+    if status and status.get("enabled"):
         _set_enabled(False, monitor)
-    _write_if_changed(_m3u_path(ctx), m3u)
+    if _read(_m3u_path(ctx)) != m3u:
+        _write(_m3u_path(ctx), m3u)
     if write_instance:
-        xml = guide.instance_xml(M3U_SPECIAL, xtream.xmltv_url(ctx.creds), ctx.custom_ua)
-        _write_if_changed(_instance_path(num), xml)
+        current = _read(_instance_path(num))
+        xml = guide.instance_xml(M3U_SPECIAL, xtream.xmltv_url(ctx.creds), ctx.custom_ua,
+                                 existing=current)
+        if xml != current:
+            _write(_instance_path(num), xml)
     _set_enabled(True, monitor)
 
 
@@ -165,6 +213,10 @@ def enable(ctx, interactive=True):
         return False
     ctx.check_creds()
     if _ensure_pvr(interactive, monitor) is None:
+        return False
+    lock = _Lock(ctx)
+    if not lock.acquire(monitor, wait_seconds=60):
+        kodi.notify(tr(32105), error=True)
         return False
     progress = xbmcgui.DialogProgressBG()
     progress.create(kodi.NAME, tr(32123))
@@ -184,7 +236,9 @@ def enable(ctx, interactive=True):
                           "refreshed": time.time(), "channels": count})
     finally:
         progress.close()
+        lock.release()
     ctx.log("TV guide on: instance %d, %d channels" % (num, count))
+    xbmc.executebuiltin("Container.Refresh")
     if interactive and kodi.yesno(tr(32124) % count):
         xbmc.executebuiltin("ActivateWindow(TVGuide)")
     return True
@@ -192,58 +246,67 @@ def enable(ctx, interactive=True):
 
 def disable(ctx):
     monitor = xbmc.Monitor()
-    state = load_state(ctx)
-    existing = read_instances()
-    num = guide.owned_instance(existing, state.get("instance"))
-    if num is not None:
-        status = pvr_status()
-        if status and status.get("enabled"):
-            _set_enabled(False, monitor)
-        try:
-            os.remove(_instance_path(num))
-        except OSError:
-            pass
-        if len(existing) > 1:  # other people's instances keep working
-            _set_enabled(True, monitor)
-    for path in (_m3u_path(ctx), _state_path(ctx)):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+    lock = _Lock(ctx)
+    lock.acquire(monitor, wait_seconds=60)  # best effort: turning off must always work
+    try:
+        state = load_state(ctx)
+        existing = read_instances()
+        num = guide.named_instance(existing, state.get("instance"))
+        if num is not None:
+            status = pvr_status()
+            was_enabled = bool(status and status.get("enabled"))
+            if was_enabled:
+                _set_enabled(False, monitor)
+            _remove(_instance_path(num))
+            if was_enabled and len(existing) > 1:  # other people's instances keep working
+                _set_enabled(True, monitor)
+        _remove(_m3u_path(ctx))
+        _remove(_state_path(ctx))
+    finally:
+        lock.release()
     ctx.log("TV guide off")
+    xbmc.executebuiltin("Container.Refresh")
     kodi.notify(tr(32125))
 
 
-def refresh(ctx, settings_changed=False, now=None):
-    """Service hook: keep the M3U fresh; re-apply after a login or filter change."""
+def refresh(ctx, settings_changed=False, now=None, force=False):
+    """Service hook: keep the M3U fresh; re-apply after a login or filter change.
+
+    Returns True when it refreshed, False when there was nothing to do, and None when the
+    guide files were busy (the caller should try again later). Provider errors propagate.
+    """
     now = time.time() if now is None else now
     state = load_state(ctx)
     if not state.get("instance") or not ctx.creds.complete():
         return False
-    num = guide.owned_instance(read_instances(), state.get("instance"))
-    if num is None:
-        return False  # the user removed our instance in Kodi: leave it alone
-    due = now - float(state.get("refreshed") or 0) > REFRESH_EVERY
-    if not (settings_changed or due):
+    age = now - float(state.get("refreshed") or 0)
+    due = force or age > REFRESH_EVERY or age < 0  # age < 0: the clock was wrong last time
+    new_login = state.get("fingerprint") != ctx.fingerprint()
+    if not (settings_changed or due or new_login):
         return False
     monitor = xbmc.Monitor()
-    if due:
-        ctx.cache.put("live:all", None)
-    m3u = _build_m3u(ctx)
-    if not guide.channel_count(m3u):
-        return False
-    new_login = state.get("fingerprint") != ctx.fingerprint()
+    lock = _Lock(ctx)
+    if not lock.acquire(monitor):
+        return None
     try:
-        with open(_m3u_path(ctx), "r", encoding="utf-8") as f:
-            m3u_changed = f.read() != m3u
-    except OSError:
-        m3u_changed = True
-    if new_login or (settings_changed and m3u_changed):
-        _apply(ctx, monitor, num, new_login, m3u)
-    elif m3u_changed:
-        _write_if_changed(_m3u_path(ctx), m3u)  # iptvsimple re-reads it within the hour
-    state.update({"fingerprint": ctx.fingerprint(), "refreshed": now,
-                  "channels": guide.channel_count(m3u)})
-    _save_state(ctx, state)
+        state = load_state(ctx)  # re-read: the guide may have been turned off meanwhile
+        num = guide.owned_instance(read_instances(), state.get("instance"))
+        if num is None:
+            return False  # turned off, or the user removed our instance in Kodi
+        if due:
+            ctx.cache.put("live:all", None)
+        m3u = _build_m3u(ctx)
+        if not guide.channel_count(m3u):
+            return False
+        m3u_changed = _read(_m3u_path(ctx)) != m3u
+        if new_login or (settings_changed and m3u_changed):
+            _apply(ctx, monitor, num, new_login, m3u)
+        elif m3u_changed:
+            _write(_m3u_path(ctx), m3u)  # iptvsimple re-reads it within the hour
+        state.update({"fingerprint": ctx.fingerprint(), "refreshed": now,
+                      "channels": guide.channel_count(m3u)})
+        _save_state(ctx, state)
+    finally:
+        lock.release()
     ctx.log("TV guide refreshed: %d channels" % state["channels"])
     return True

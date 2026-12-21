@@ -35,6 +35,9 @@ providers or credentials: you bring your own.
   configuration:
   - the guide's channel file, `addon_data/plugin.video.valtream/guide/valtv.m3u`;
   - IPTV Simple's own settings.
+- Kodi itself writes the address of whatever it plays to its log. Xtream Codes puts the
+  username and password in that address, so a Kodi log from a playback session contains them.
+  No Xtream addon can avoid this. Check a log before you share it.
 - There is no telemetry.
 
 ## Development

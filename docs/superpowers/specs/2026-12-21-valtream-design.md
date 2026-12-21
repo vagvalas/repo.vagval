@@ -153,6 +153,9 @@ Settings has a "Clear cache" action. A corrupt or old file is a cache miss.
   - rewrites the M3U and restarts iptvsimple when the category filter changes.
 - Turning it off deletes our instance file only (with iptvsimple disabled), then re-enables
   iptvsimple.
+- Known exposure: Kodi's player logs the stream URL it opens. `CURL::GetRedacted` masks only
+  `user:pass@`, not the `/live/U/P/` path, so playback puts credentials in kodi.log. Xtream
+  has no header login, so this cannot be avoided; the README tells users.
 - Known exposure: iptvsimple keeps the `xmltv.php` URL (with credentials) in its settings and may
   log it. Our M3U file holds stream URLs with credentials. Both stay on the device, like the
   addon's own settings.
@@ -164,3 +167,23 @@ Settings has a "Clear cache" action. A corrupt or old file is a cache miss.
 
 ## Left to the builder
 String ids, icon art, exact adult word list, thread pool details, test layout.
+
+## Review follow-ups (2026-12-21)
+Fixed after the branch review:
+- the service retries a failed refresh and notices a login change by fingerprint;
+- a 2 s settle after disabling iptvsimple;
+- turning the guide off finds our instance by name when state.json is gone;
+- empty lists are not cached;
+- "now playing" has a 4 s per-call timeout and an 8 s overall deadline;
+- zlib errors and malformed addresses are handled;
+- re-applying keeps the user's own iptvsimple settings;
+- a lock file between plugin and service, with unique temp names;
+- turning the guide off re-enables iptvsimple only if it was enabled;
+- a forced refresh at every Kodi start;
+- the main menu shows the guide state.
+
+Left as is:
+- "Catch-up" from a Home-screen widget (Container.Update works inside the addon, which is
+  where the item lives).
+- Kodi 19 → 20 upgrades whose legacy iptvsimple `settings.xml` was never migrated (rare;
+  verify on a device if it comes up).

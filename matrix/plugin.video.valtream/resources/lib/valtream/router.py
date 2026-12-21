@@ -18,7 +18,8 @@ RECENT_MAX = 200
 # ---- screens (directory listings) ------------------------------------------------------------
 
 def main(p, ctx):
-    p.render(views.main_menu(tr, ctx.has_creds()), cache=False)
+    on = guidectl.is_on(ctx) if ctx.has_creds() else False
+    p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on), cache=False)
 
 
 def cats(p, ctx):
@@ -199,8 +200,9 @@ ACTIONS = {"settings": settings, "account": account, "test": test, "epg": progra
 def run(argv, fetch=None):
     p = kodi.Plugin(argv)
     mode = p.params.get("m", "")
-    ctx = kodi.Context(fetch)
+    ctx = None
     try:
+        ctx = kodi.Context(fetch)
         if mode == "play":
             play(p, ctx)
         elif mode in ACTIONS:
@@ -208,13 +210,21 @@ def run(argv, fetch=None):
         else:
             LISTINGS.get(mode, main)(p, ctx)
     except xtream.XtreamError as err:
-        ctx.log("%s failed: %s" % (mode or "main", err), xbmc.LOGWARNING)
+        _log(ctx, "%s failed: %s" % (mode or "main", err), xbmc.LOGWARNING)
         kodi.ok(kodi.error_text(err))
         _fail(p, mode)
     except Exception as err:  # noqa: BLE001 - never show a traceback with a URL in it
-        ctx.log("%s crashed: %s: %s" % (mode or "main", type(err).__name__, err), xbmc.LOGERROR)
+        _log(ctx, "%s crashed: %s: %s" % (mode or "main", type(err).__name__, err),
+             xbmc.LOGERROR)
         kodi.notify(tr(32105), error=True)
         _fail(p, mode)
+
+
+def _log(ctx, msg, level):
+    if ctx is not None:
+        ctx.log(msg, level)
+    else:
+        kodi.log(msg, level)
 
 
 def _fail(p, mode):

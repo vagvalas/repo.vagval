@@ -392,3 +392,7 @@ msgstr ""
 msgctxt "#32128"
 msgid "Setting up Kodi's TV guide..."
 msgstr ""
+
+msgctxt "#32129"
+msgid "Installing PVR IPTV Simple Client..."
+msgstr ""

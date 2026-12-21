@@ -46,7 +46,7 @@ def _date(ts, to_local):
 
 # ---- menus ----------------------------------------------------------------------------------
 
-def main_menu(tr, has_creds):
+def main_menu(tr, has_creds, guide_on=False):
     settings = item(tr(S_SETTINGS), {"m": "settings"}, folder=False,
                     art={"icon": "DefaultAddonService.png"})
     if not has_creds:
@@ -58,7 +58,8 @@ def main_menu(tr, has_creds):
         item(tr(S_SERIES), {"m": "cats", "k": "series"}, art={"icon": "DefaultTVShows.png"}),
         item(tr(S_CATCHUP), {"m": "cu"}, art={"icon": "DefaultYear.png"}),
         item(tr(S_SEARCH), {"m": "search"}, art={"icon": "DefaultAddonsSearch.png"}),
-        item(tr(S_GUIDE), {"m": "guide"}, art={"icon": "DefaultTVShows.png"}),
+        item(tr(S_GUIDE_STATE_ON if guide_on else S_GUIDE), {"m": "guide"},
+             art={"icon": "DefaultTVShows.png"}),
         item(tr(S_ACCOUNT), {"m": "account"}, folder=False, art={"icon": "DefaultUser.png"}),
         settings,
     ]

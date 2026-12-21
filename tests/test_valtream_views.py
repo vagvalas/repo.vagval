@@ -139,7 +139,8 @@ def test_view_kind_of_every_screen():
              "m=cuday&id=1&day=x": "programmes", "m=search": "menu",
              "m=search&k=vod&q=x": "movies", "m=search&k=live&q=x": "channels",
              "m=guide": "menu", "m=my&k=vod": "menu", "m=mylist&k=series&l=1": "tvshows",
-             "m=mylist&k=live&l=1": "channels", "m=unknown": "menu"}
+             "m=mylist&k=live&l=1": "channels", "m=unknown": "menu",
+             "m=views": "menu", "m=viewpick&v=episodes": "episodes", "m=viewpick&v=bad": "menu"}
     from urllib.parse import parse_qsl
     for query, kind in cases.items():
         assert views.view_kind(dict(parse_qsl(query))) == kind, query

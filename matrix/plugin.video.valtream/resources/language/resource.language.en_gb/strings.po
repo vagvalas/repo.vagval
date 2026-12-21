@@ -402,7 +402,7 @@ msgid "Reset saved views"
 msgstr ""
 
 msgctxt "#30134"
-msgid "Forgets the views Val TV remembered. Screens you already opened keep their last view until you change it."
+msgid "Forgets the views you kept. Screens you already opened keep their last view until you change it."
 msgstr ""
 
 msgctxt "#32200"
@@ -513,10 +513,62 @@ msgctxt "#32218"
 msgid "These lists were saved by a newer Val TV. Update Val TV to change them."
 msgstr ""
 
-msgctxt "#30014"
-msgid "Remember the view for each kind of screen"
+msgctxt "#30015"
+msgid "Set up views"
 msgstr ""
 
-msgctxt "#30114"
-msgid "Change the view in the skin's side menu (View options). Val TV remembers it for every screen of the same kind: menus, categories, channels, movies, series, seasons, episodes, programmes."
+msgctxt "#30115"
+msgid "Choose the view for each kind of screen, e.g. List for categories (countries, years) and Thumbnail for the channels and movies inside them."
+msgstr ""
+
+msgctxt "#32252"
+msgid "skin default"
+msgstr ""
+
+msgctxt "#32253"
+msgid "Pick a view in the side menu, then press here to keep it"
+msgstr ""
+
+msgctxt "#32254"
+msgid "Example %d"
+msgstr ""
+
+msgctxt "#32255"
+msgid "Kept \"%s\" for %s"
+msgstr ""
+
+msgctxt "#32256"
+msgid "Could not read the view. Close the side menu and press the first item."
+msgstr ""
+
+msgctxt "#32260"
+msgid "Menus"
+msgstr ""
+
+msgctxt "#32261"
+msgid "Categories (countries, years...)"
+msgstr ""
+
+msgctxt "#32262"
+msgid "Channels"
+msgstr ""
+
+msgctxt "#32263"
+msgid "Movies"
+msgstr ""
+
+msgctxt "#32264"
+msgid "Series"
+msgstr ""
+
+msgctxt "#32265"
+msgid "Seasons"
+msgstr ""
+
+msgctxt "#32266"
+msgid "Episodes"
+msgstr ""
+
+msgctxt "#32267"
+msgid "Catch-up programmes"
 msgstr ""

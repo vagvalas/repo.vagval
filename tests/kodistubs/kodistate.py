@@ -27,7 +27,7 @@ class State(object):
         self.kodi_profile = os.path.join(root, "kodi")
         self.settings = {"server": "", "username": "", "password": "", "stream_format": "0",
                          "category_filter": "", "hide_adult": "true", "now_playing": "true",
-                         "user_agent": "", "timeout": "20", "auto_views": "true"}
+                         "user_agent": "", "timeout": "20"}
         self.logs = []
         self.items = []
         self.ended = []
@@ -50,6 +50,7 @@ class State(object):
         self.focus_id = 51
         self.select_answer = -1
         self.keyboard_defaults = []
+        self.addon_root = ADDON_ROOT
 
     # JSON-RPC as Kodi would answer it for pvr.iptvsimple
     def jsonrpc(self, raw):

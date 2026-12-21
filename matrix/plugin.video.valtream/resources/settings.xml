@@ -79,10 +79,15 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
-                <setting id="auto_views" type="boolean" label="30014" help="30114">
+                <setting id="views_setup" type="action" label="30015" help="30115">
                     <level>0</level>
-                    <default>true</default>
-                    <control type="toggle"/>
+                    <data>ActivateWindow(Videos,plugin://plugin.video.valtream/?m=views,return)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
                 </setting>
                 <setting id="views_reset" type="action" label="30034" help="30134">
                     <level>0</level>

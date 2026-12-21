@@ -341,9 +341,47 @@ _MODE_VIEWS = {"": "menu", "cats": "categories", "live": "channels", "vod": "mov
 _KIND_VIEWS = {"live": "channels", "vod": "movies", "series": "tvshows"}
 
 
+VIEW_CONTENT = {"menu": None, "categories": "files", "channels": "videos", "movies": "movies",
+                "tvshows": "tvshows", "seasons": "seasons", "episodes": "episodes",
+                "programmes": "videos"}
+VIEW_TITLES = {"menu": 32260, "categories": 32261, "channels": 32262, "movies": 32263,
+               "tvshows": 32264, "seasons": 32265, "episodes": 32266, "programmes": 32267}
+VIEW_ORDER = ("categories", "channels", "movies", "tvshows", "seasons", "episodes",
+              "programmes", "menu")
+S_VIEW_DEFAULT, S_VIEW_KEEP_HERE, S_VIEW_SAMPLE = 32252, 32253, 32254
+
+
+def views_menu(tr, names):
+    """One entry per kind of screen, with the view kept for it (or the skin's default)."""
+    out = []
+    for kind in VIEW_ORDER:
+        current = names.get(kind) or tr(S_VIEW_DEFAULT)
+        out.append(item("%s: [COLOR %s]%s[/COLOR]" % (tr(VIEW_TITLES[kind]), GREY, current),
+                        {"m": "viewpick", "v": kind}, art={"icon": "DefaultIconInfo.png"}))
+    return out
+
+
+def view_sample(tr, kind, icon="", fanart=""):
+    """A screen of the given kind: the user picks a view in the skin's side menu, then presses
+    the first item to keep it."""
+    art = {"icon": icon, "thumb": icon, "poster": icon, "fanart": fanart}
+    mediatype = {"movies": "movie", "tvshows": "tvshow", "seasons": "season",
+                 "episodes": "episode"}.get(kind, "video")
+    out = [item("[B]%s[/B]" % tr(S_VIEW_KEEP_HERE), {"m": "viewsave", "v": kind}, folder=False,
+                art=dict(art, icon="DefaultIconInfo.png", thumb="DefaultIconInfo.png"),
+                info={"title": tr(S_VIEW_KEEP_HERE), "mediatype": mediatype})]
+    for n in range(1, 9):
+        label = tr(S_VIEW_SAMPLE) % n
+        out.append(item(label, {"m": "noop"}, folder=False, art=dict(art),
+                        info={"title": label, "mediatype": mediatype, "plot": label}))
+    return out
+
+
 def view_kind(params):
     """Which kind of screen a plugin URL shows (views are kept per kind)."""
     mode = params.get("m", "")
+    if mode == "viewpick":
+        return params.get("v") if params.get("v") in VIEW_KINDS else "menu"
     if mode == "mylist" or (mode == "search" and params.get("q")):
         return _KIND_VIEWS.get(params.get("k"), "menu")
     return _MODE_VIEWS.get(mode, "menu")

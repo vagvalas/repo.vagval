@@ -20,10 +20,11 @@ providers or credentials: you bring your own.
     click);
   - inside a list, Remove, Move up and Move down.
   - Lists are kept on the device for each provider account.
-- **Remembered views:** change the view in the skin's side menu (View options). Val TV
-  remembers it for every screen of the same kind: menus, categories, channels, movies, series,
-  seasons, episodes, programmes. Views are kept per skin. Settings → Display can turn this off
-  (**Remember the view…**) or forget the views (**Reset saved views**).
+- **Views:** Settings → Display → **Set up views** lists each kind of screen with its view.
+  Open one, pick a view in the skin's side menu (View options), then press the first item,
+  "Pick a view… press here to keep it". For example, List for categories (countries, years)
+  and Thumbnail for the channels and movies inside them. Views are kept per skin; **Reset saved
+  views** forgets them.
 - **Live TV** by category, with what's on now. A channel's context menu has its **Programme**
   and, where the provider keeps an archive, **Catch-up**.
 - **Movies** and **Series** (seasons → episodes), including **Recently added**.

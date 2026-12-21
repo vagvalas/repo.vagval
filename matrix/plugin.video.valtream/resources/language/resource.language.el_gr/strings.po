@@ -402,8 +402,8 @@ msgid "Reset saved views"
 msgstr "Επαναφορά αποθηκευμένων προβολών"
 
 msgctxt "#30134"
-msgid "Forgets the views Val TV remembered. Screens you already opened keep their last view until you change it."
-msgstr "Ξεχνάει τις προβολές που θυμήθηκε το Val TV. Όσες οθόνες έχεις ήδη ανοίξει κρατούν την τελευταία τους προβολή μέχρι να την αλλάξεις."
+msgid "Forgets the views you kept. Screens you already opened keep their last view until you change it."
+msgstr "Ξεχνάει τις προβολές που κράτησες. Όσες οθόνες έχεις ήδη ανοίξει κρατούν την τελευταία τους προβολή μέχρι να την αλλάξεις."
 
 msgctxt "#32200"
 msgid "My channels"
@@ -513,10 +513,62 @@ msgctxt "#32218"
 msgid "These lists were saved by a newer Val TV. Update Val TV to change them."
 msgstr "Αυτές οι λίστες αποθηκεύτηκαν από νεότερο Val TV. Αναβάθμισε το Val TV για να τις αλλάξεις."
 
-msgctxt "#30014"
-msgid "Remember the view for each kind of screen"
-msgstr "Θυμήσου την προβολή για κάθε είδος οθόνης"
+msgctxt "#30015"
+msgid "Set up views"
+msgstr "Ρύθμιση προβολών"
 
-msgctxt "#30114"
-msgid "Change the view in the skin's side menu (View options). Val TV remembers it for every screen of the same kind: menus, categories, channels, movies, series, seasons, episodes, programmes."
-msgstr "Άλλαξε την προβολή από το πλαϊνό μενού του skin (Επιλογές προβολής). Το Val TV τη θυμάται για όλες τις οθόνες του ίδιου είδους: μενού, κατηγορίες, κανάλια, ταινίες, σειρές, σεζόν, επεισόδια, εκπομπές."
+msgctxt "#30115"
+msgid "Choose the view for each kind of screen, e.g. List for categories (countries, years) and Thumbnail for the channels and movies inside them."
+msgstr "Διάλεξε προβολή για κάθε είδος οθόνης, π.χ. Λίστα για τις κατηγορίες (χώρες, χρονιές) και Thumbnail για τα κανάλια και τις ταινίες μέσα τους."
+
+msgctxt "#32252"
+msgid "skin default"
+msgstr "προεπιλογή του skin"
+
+msgctxt "#32253"
+msgid "Pick a view in the side menu, then press here to keep it"
+msgstr "Διάλεξε προβολή από το πλαϊνό μενού και πάτα εδώ για να την κρατήσεις"
+
+msgctxt "#32254"
+msgid "Example %d"
+msgstr "Δείγμα %d"
+
+msgctxt "#32255"
+msgid "Kept \"%s\" for %s"
+msgstr "Κρατήθηκε «%s» για: %s"
+
+msgctxt "#32256"
+msgid "Could not read the view. Close the side menu and press the first item."
+msgstr "Δεν βρέθηκε η προβολή. Κλείσε το πλαϊνό μενού και πάτα το πρώτο στοιχείο."
+
+msgctxt "#32260"
+msgid "Menus"
+msgstr "Μενού"
+
+msgctxt "#32261"
+msgid "Categories (countries, years...)"
+msgstr "Κατηγορίες (χώρες, χρονιές...)"
+
+msgctxt "#32262"
+msgid "Channels"
+msgstr "Κανάλια"
+
+msgctxt "#32263"
+msgid "Movies"
+msgstr "Ταινίες"
+
+msgctxt "#32264"
+msgid "Series"
+msgstr "Σειρές"
+
+msgctxt "#32265"
+msgid "Seasons"
+msgstr "Σεζόν"
+
+msgctxt "#32266"
+msgid "Episodes"
+msgstr "Επεισόδια"
+
+msgctxt "#32267"
+msgid "Catch-up programmes"
+msgstr "Εκπομπές catch-up"

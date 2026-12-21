@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """plugin:// entry point: maps the 'm' parameter to a screen or an action."""
+import os
 import time
 
 import xbmc
@@ -277,6 +278,25 @@ def list_move(p, ctx):
 
 def views_reset(p, ctx):
     kodi.reset_views()
+    xbmc.executebuiltin("Container.Refresh")
+
+
+def views_screen(p, ctx):
+    p.render(views.views_menu(tr, kodi.saved_view_names()), cache=False)
+
+
+def view_pick(p, ctx):
+    kind = p.params.get("v", "menu")
+    info = ctx.addon.getAddonInfo
+    icon = os.path.join(info("path"), "resources", "icon.png")
+    fanart = os.path.join(info("path"), "resources", "fanart.jpg")
+    p.render(views.view_sample(tr, kind, icon, fanart), content=views.VIEW_CONTENT.get(kind),
+             cache=False)
+
+
+def view_save(p, ctx):
+    if kodi.save_view_from_click(p.params.get("v", "")):
+        xbmc.executebuiltin("Action(Back)")  # back to the views screen, which shows the change
 
 
 def guide_on(p, ctx):
@@ -297,13 +317,14 @@ def noop(p, ctx):
 
 LISTINGS = {"": main, "cats": cats, "live": live, "vod": vod, "series": series,
             "seasons": seasons, "episodes": episodes, "cu": catchup, "cudays": catchup_days,
-            "cuday": catchup_day, "search": search, "guide": guide, "my": my, "mylist": mylist}
+            "cuday": catchup_day, "search": search, "guide": guide, "my": my, "mylist": mylist,
+            "views": views_screen, "viewpick": view_pick}
 ACTIONS = {"settings": settings, "account": account, "test": test, "epg": programme,
            "vodinfo": vod_info, "clear_cache": clear_cache, "guide_on": guide_on,
            "guide_off": guide_off, "guide_open": guide_open, "noop": noop,
            "list_new": list_new, "list_ren": list_rename, "list_del": list_delete,
            "list_add": list_add, "list_rm": list_remove, "list_mv": list_move,
-           "views_reset": views_reset}
+           "views_reset": views_reset, "viewsave": view_save}
 
 
 def run(argv, fetch=None):
@@ -317,8 +338,6 @@ def run(argv, fetch=None):
         elif mode in ACTIONS:
             ACTIONS[mode](p, ctx)
         else:
-            if p.handle >= 0:
-                kodi.remember_view(p.invoked)
             LISTINGS.get(mode, main)(p, ctx)
     except ReadOnly:
         kodi.ok(tr(32218))

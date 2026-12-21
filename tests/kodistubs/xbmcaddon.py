@@ -19,6 +19,8 @@ class Addon(object):
             return "special://profile/addon_data/%s/" % self.id
         if key == "id":
             return self.id
+        if key == "path":
+            return state.addon_root
         return ""
 
     def openSettings(self):

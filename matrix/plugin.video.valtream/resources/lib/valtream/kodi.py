@@ -298,51 +298,56 @@ def load_views():
     return dict((k, v) for k, v in data.items() if isinstance(v, dict))
 
 
-def saved_view(kind):
+def _entry(kind):
     value = load_views().get(xbmc.getSkinDir(), {}).get(kind)
+    if isinstance(value, dict):  # {"id": 500, "name": "Thumbnail"}
+        return value
+    return {"id": value, "name": ""}
+
+
+def saved_view(kind):
     try:
-        value = int(value)
+        value = int(_entry(kind).get("id"))
     except (TypeError, ValueError):
         return None
     return value if value >= 50 else None
 
 
-def _store_view(kind, view_id):
+def saved_view_names():
+    """{kind: view name} for this skin, for the views screen."""
+    out = {}
+    for kind in views.VIEW_KINDS:
+        if saved_view(kind):
+            out[kind] = _entry(kind).get("name") or str(saved_view(kind))
+    return out
+
+
+def save_view_from_click(kind):
+    """Started by pressing the first item of a view sample: the list itself has focus, so
+    its control id is the view's id."""
+    if kind not in views.VIEW_KINDS:
+        return False
+    shown = xbmc.getInfoLabel("Container.FolderPath")
+    try:
+        view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
+    except RuntimeError:  # nothing has focus
+        view_id = -1
+    name = xbmc.getInfoLabel("Container.Viewmode")
+    log("keep view: kind=%s id=%s name=%s window=%s path=%s" % (
+        kind, view_id, name, xbmcgui.getCurrentWindowId(), shown))
+    if not (shown.startswith("plugin://%s/" % ADDON_ID) and 50 <= view_id < 10000):
+        notify(tr(32256), error=True)
+        return False
     data = load_views()
-    skin = data.setdefault(xbmc.getSkinDir(), {})
-    if skin.get(kind) == view_id:
-        return
-    skin[kind] = view_id
+    data.setdefault(xbmc.getSkinDir(), {})[kind] = {"id": view_id, "name": name}
     path = _views_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f)
+        json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, path)
-
-
-def remember_view(invoked):
-    """Called as a new listing starts: Kodi still shows the screen the user is leaving, so its
-    view (the focused container) is kept for every screen of that kind, in this skin."""
-    try:
-        if addon().getSetting("auto_views") == "false":
-            return
-        shown = xbmc.getInfoLabel("Container.FolderPath")
-        prefix = "plugin://%s/" % ADDON_ID
-        if not shown.startswith(prefix) or shown == invoked:  # not ours, or a refresh/back
-            return
-        if not xbmc.getCondVisibility("Window.IsMediaWindow"):
-            return
-        try:
-            view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
-        except RuntimeError:  # nothing has focus
-            return
-        if not 50 <= view_id < 10000:  # focus is on a menu or button, not on the list
-            return
-        query = shown[len(prefix):].lstrip("?")
-        _store_view(views.view_kind(dict(parse_qsl(query))), view_id)
-    except Exception as err:  # noqa: BLE001 - a view is never worth an error dialog
-        log("could not remember the view: %s" % type(err).__name__)
+    notify(tr(32255) % (name or str(view_id), tr(views.VIEW_KINDS[kind])))
+    return True
 
 
 def reset_views():
@@ -398,18 +403,18 @@ class Plugin(object):
         window: never a widget, never the folder the user went back to (Kodi saves views per
         folder, so a wrong switch would stick)."""
         try:
-            if addon().getSetting("auto_views") == "false":
-                return
             view_id = saved_view(kind)
             if not view_id or not xbmc.getCondVisibility("Window.IsMediaWindow"):
                 return
             monitor = xbmc.Monitor()
-            for _ in range(40):
+            for _ in range(100):  # up to 5 s: big lists take a while to show
                 if xbmc.getInfoLabel("Container.FolderPath") == self.invoked:
                     break
                 if monitor.waitForAbort(0.05):
                     return
             else:
+                log("kept view %d for %s not applied: shown=%s wanted=%s" % (
+                    view_id, kind, xbmc.getInfoLabel("Container.FolderPath"), self.invoked))
                 return
             xbmc.executebuiltin("Container.SetViewMode(%d)" % view_id)
         except Exception as err:  # noqa: BLE001 - a view is never worth an error dialog

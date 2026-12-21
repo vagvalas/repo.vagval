@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<settings version="1">
+    <section id="plugin.program.vagval">
+        <category id="advanced" label="30001" help="">
+            <group id="hidden">
+                <setting id="presets_url" type="string" label="30006" help="">
+                    <level>4</level>
+                    <default>https://vagval.com/repo.vagval/presets/presets.json</default>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <visible>false</visible>
+                    <control type="edit" format="string">
+                        <heading>30006</heading>
+                    </control>
+                </setting>
+            </group>
+        </category>
+    </section>
+</settings>

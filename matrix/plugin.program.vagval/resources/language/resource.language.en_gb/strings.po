@@ -1,0 +1,569 @@
+# Kodi Media Center language file
+# Addon Name: VAGVAL Wizard
+# Addon id: plugin.program.vagval
+# Addon Provider: vagvalas
+msgid ""
+msgstr ""
+"Project-Id-Version: plugin.program.vagval\n"
+"Report-Msgid-Bugs-To: https://github.com/vagvalas/repo.vagval/issues\n"
+"POT-Creation-Date: \n"
+"PO-Revision-Date: \n"
+"Last-Translator: \n"
+"Language-Team: English (United Kingdom)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_GB\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "#30000"
+msgid "VAGVAL Wizard"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Advanced"
+msgstr ""
+
+msgctxt "#30006"
+msgid "Preset list address"
+msgstr ""
+
+msgctxt "#30020"
+msgid "Finish setup"
+msgstr ""
+
+msgctxt "#30025"
+msgid "Backup / Restore"
+msgstr ""
+
+msgctxt "#30026"
+msgid "Maintenance"
+msgstr ""
+
+msgctxt "#30027"
+msgid "About"
+msgstr ""
+
+msgctxt "#30030"
+msgid "Can't reach the preset list — check your connection"
+msgstr ""
+
+msgctxt "#30031"
+msgid "No presets for Kodi {major} yet. There are presets for Kodi {majors}."
+msgstr ""
+
+msgctxt "#30032"
+msgid "No presets yet."
+msgstr ""
+
+msgctxt "#30034"
+msgid "That preset isn't in the list any more."
+msgstr ""
+
+msgctxt "#30044"
+msgid "{name} v{version}"
+msgstr ""
+
+msgctxt "#30053"
+msgid "Open Kodi again to finish."
+msgstr ""
+
+msgctxt "#30056"
+msgid "Checking…"
+msgstr ""
+
+msgctxt "#30057"
+msgid "Making a backup…"
+msgstr ""
+
+msgctxt "#30058"
+msgid "Installing…"
+msgstr ""
+
+msgctxt "#30060"
+msgid "…and {count} more"
+msgstr ""
+
+msgctxt "#30061"
+msgid "Kodi will close by itself when it finishes."
+msgstr ""
+
+msgctxt "#30070"
+msgid "The last reset didn't finish. Restart Kodi — it will offer to restore your backup."
+msgstr ""
+
+msgctxt "#30071"
+msgid "This preset isn't made for your Kodi version."
+msgstr ""
+
+msgctxt "#30072"
+msgid "There isn't enough free space for the backup."
+msgstr ""
+
+msgctxt "#30073"
+msgid "Cancelled. Nothing was changed."
+msgstr ""
+
+msgctxt "#30081"
+msgid "The automatic backup couldn't be made, so nothing was changed."
+msgstr ""
+
+msgctxt "#30082"
+msgid "The logins of {addon} couldn't be read, so nothing was changed. Close {addon} and try again."
+msgstr ""
+
+msgctxt "#30083"
+msgid "A login store couldn't be read, so nothing was changed. Try again in a moment."
+msgstr ""
+
+msgctxt "#30084"
+msgid "The wizard couldn't save its own data, so nothing was changed."
+msgstr ""
+
+msgctxt "#30085"
+msgid "The reset failed, so your previous setup was put back. Kodi will now close to finish restoring it."
+msgstr ""
+
+msgctxt "#30086"
+msgid "The reset failed and your previous setup couldn't be put back. Kodi will now close; when it starts again it will offer to restore your backup."
+msgstr ""
+
+msgctxt "#30087"
+msgid "The reset failed and there was no backup to put back. Kodi will now close; install a preset again once it starts."
+msgstr ""
+
+msgctxt "#30088"
+msgid "This backup can't be restored on this Kodi."
+msgstr ""
+
+msgctxt "#30089"
+msgid "The backup couldn't be restored. Kodi will now close; when it starts again it will offer the backup again."
+msgstr ""
+
+msgctxt "#30090"
+msgid "It failed ({reason})."
+msgstr ""
+
+msgctxt "#30091"
+msgid "Something went wrong. The details are in the Kodi log."
+msgstr ""
+
+msgctxt "#30100"
+msgid "Clear cache"
+msgstr ""
+
+msgctxt "#30101"
+msgid "Clear packages"
+msgstr ""
+
+msgctxt "#30102"
+msgid "Clear thumbnails (closes Kodi)"
+msgstr ""
+
+msgctxt "#30103"
+msgid "View the Kodi log"
+msgstr ""
+
+msgctxt "#30104"
+msgid "Copy the Kodi log"
+msgstr ""
+
+msgctxt "#30105"
+msgid "Freed {mb} MB."
+msgstr ""
+
+msgctxt "#30106"
+msgid "Kodi will now close so thumbnails can rebuild."
+msgstr ""
+
+msgctxt "#30107"
+msgid "Copy log to…"
+msgstr ""
+
+msgctxt "#30108"
+msgid "Log copied to {folder}"
+msgstr ""
+
+msgctxt "#30109"
+msgid "The Kodi log isn't there."
+msgstr ""
+
+msgctxt "#30110"
+msgid "Kodi log"
+msgstr ""
+
+msgctxt "#30111"
+msgid "The log couldn't be copied."
+msgstr ""
+
+msgctxt "#30112"
+msgid "Setup is already running — wait for it to finish."
+msgstr ""
+
+msgctxt "#30113"
+msgid "There's nothing to finish setting up."
+msgstr ""
+
+msgctxt "#30114"
+msgid "Finishing setup…"
+msgstr ""
+
+msgctxt "#30115"
+msgid "The wizard is busy — wait for it to finish."
+msgstr ""
+
+msgctxt "#30120"
+msgid "Make a backup now"
+msgstr ""
+
+msgctxt "#30121"
+msgid "{label} · {date} · {size} MB"
+msgstr ""
+
+msgctxt "#30122"
+msgid "Restore this backup? Your current setup is replaced."
+msgstr ""
+
+msgctxt "#30123"
+msgid "Backup saved: {name}"
+msgstr ""
+
+msgctxt "#30124"
+msgid "The backup couldn't be made."
+msgstr ""
+
+msgctxt "#30125"
+msgid "That backup isn't there any more."
+msgstr ""
+
+msgctxt "#30126"
+msgid "Restore"
+msgstr ""
+
+msgctxt "#30127"
+msgid "Delete"
+msgstr ""
+
+msgctxt "#30128"
+msgid "Delete this backup? This can't be undone."
+msgstr ""
+
+msgctxt "#30129"
+msgid "Backup deleted."
+msgstr ""
+
+msgctxt "#30130"
+msgid "This backup is needed to recover an unfinished reset, so it can't be deleted now."
+msgstr ""
+
+msgctxt "#30140"
+msgid "VAGVAL Wizard v{version}"
+msgstr ""
+
+msgctxt "#30141"
+msgid "Kodi {major} ({version}) on {platform}"
+msgstr ""
+
+msgctxt "#30142"
+msgid "Presets and source: github.com/vagvalas/repo.vagval"
+msgstr ""
+
+msgctxt "#30150"
+msgid "Preset {name} v{version} is out. Open the wizard to update."
+msgstr ""
+
+msgctxt "#30200"
+msgid "Presets"
+msgstr ""
+
+msgctxt "#30201"
+msgid "DNS check"
+msgstr ""
+
+msgctxt "#30202"
+msgid "FULL reset (keeps only the repo and the wizard)"
+msgstr ""
+
+msgctxt "#30203"
+msgid "Preset {name} has updates (v{version})"
+msgstr ""
+
+msgctxt "#30204"
+msgid "Installed preset: {name} v{version}"
+msgstr ""
+
+msgctxt "#30205"
+msgid "Retry what failed in {name}"
+msgstr ""
+
+msgctxt "#30220"
+msgid "Untick what you don't want"
+msgstr ""
+
+msgctxt "#30221"
+msgid "[B]{category}[/B] (whole group)"
+msgstr ""
+
+msgctxt "#30222"
+msgid "Skin: {name}"
+msgstr ""
+
+msgctxt "#30223"
+msgid "Language: {name}"
+msgstr ""
+
+msgctxt "#30224"
+msgid "Subtitles: languages and look"
+msgstr ""
+
+msgctxt "#30225"
+msgid "Kodi settings ({count})"
+msgstr ""
+
+msgctxt "#30226"
+msgid "Settings of {name}"
+msgstr ""
+
+msgctxt "#30227"
+msgid "Nothing is ticked."
+msgstr ""
+
+msgctxt "#30230"
+msgid "Live TV"
+msgstr ""
+
+msgctxt "#30231"
+msgid "Series"
+msgstr ""
+
+msgctxt "#30232"
+msgid "Movies"
+msgstr ""
+
+msgctxt "#30233"
+msgid "Sports"
+msgstr ""
+
+msgctxt "#30234"
+msgid "Kids"
+msgstr ""
+
+msgctxt "#30235"
+msgid "Subtitles"
+msgstr ""
+
+msgctxt "#30236"
+msgid "Tools"
+msgstr ""
+
+msgctxt "#30240"
+msgid "How to install"
+msgstr ""
+
+msgctxt "#30241"
+msgid "On top: keep everything, add the ticked parts"
+msgstr ""
+
+msgctxt "#30242"
+msgid "Smart reset: start clean, keep what you didn't tick"
+msgstr ""
+
+msgctxt "#30250"
+msgid "Checking the VagVal repository…"
+msgstr ""
+
+msgctxt "#30251"
+msgid "Removing {name}…"
+msgstr ""
+
+msgctxt "#30252"
+msgid "Installing {name} ({done}/{total})…"
+msgstr ""
+
+msgctxt "#30253"
+msgid "Applying Kodi settings…"
+msgstr ""
+
+msgctxt "#30254"
+msgid "Switching to skin {name}…"
+msgstr ""
+
+msgctxt "#30255"
+msgid "Applying the settings of {name}…"
+msgstr ""
+
+msgctxt "#30256"
+msgid "Restoring logins…"
+msgstr ""
+
+msgctxt "#30257"
+msgid "Removing addons…"
+msgstr ""
+
+msgctxt "#30260"
+msgid "Preset {name} v{version} is ready"
+msgstr ""
+
+msgctxt "#30261"
+msgid "Preset {name} v{version}: some parts didn't work"
+msgstr ""
+
+msgctxt "#30266"
+msgid "To sign in:"
+msgstr ""
+
+msgctxt "#30267"
+msgid "{name}: {hint}"
+msgstr ""
+
+msgctxt "#30269"
+msgid "The VagVal repository isn't installed. Install repository.vagval, then open the wizard again."
+msgstr ""
+
+msgctxt "#30270"
+msgid "You're offline, so addons can't be installed now."
+msgstr ""
+
+msgctxt "#30271"
+msgid "Setup didn't finish after {n} tries. Open the wizard and install the preset again."
+msgstr ""
+
+msgctxt "#30275"
+msgid "The setup of {name} hasn't finished yet. Use Finish setup first."
+msgstr ""
+
+msgctxt "#30277"
+msgid "You're offline. Setup continues the next time Kodi starts."
+msgstr ""
+
+msgctxt "#30281"
+msgid "A backup is made first. Are you sure? Only Backup / Restore can bring it back."
+msgstr ""
+
+msgctxt "#30282"
+msgid "Make a new backup first? Backups you already have: {count}; the newest is from {date}."
+msgstr ""
+
+msgctxt "#30283"
+msgid "Make a backup"
+msgstr ""
+
+msgctxt "#30284"
+msgid "No backup"
+msgstr ""
+
+msgctxt "#30285"
+msgid "Are you sure? No new backup is made, so anything since your last backup can't come back."
+msgstr ""
+
+msgctxt "#30290"
+msgid "Checking your DNS with bash.ws…"
+msgstr ""
+
+msgctxt "#30291"
+msgid "OK: your DNS is {names}."
+msgstr ""
+
+msgctxt "#30292"
+msgid "You use your provider's DNS ({names}). Switch to Cloudflare 1.1.1.1 or another public DNS. How to on {platform}:"
+msgstr ""
+
+msgctxt "#30293"
+msgid "The DNS check couldn't run (bash.ws didn't answer). How to set Cloudflare 1.1.1.1 on {platform}:"
+msgstr ""
+
+msgctxt "#30294"
+msgid "Check again?"
+msgstr ""
+
+msgctxt "#30300"
+msgid "Continue"
+msgstr ""
+
+msgctxt "#30301"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "#30302"
+msgid "Close"
+msgstr ""
+
+msgctxt "#30303"
+msgid "Removed ({count})"
+msgstr ""
+
+msgctxt "#30304"
+msgid "Stays ({count})"
+msgstr ""
+
+msgctxt "#30305"
+msgid "Installs ({count})"
+msgstr ""
+
+msgctxt "#30306"
+msgid "Settings applied"
+msgstr ""
+
+msgctxt "#30307"
+msgid "Installed ({count})"
+msgstr ""
+
+msgctxt "#30308"
+msgid "Didn't work ({count})"
+msgstr ""
+
+msgctxt "#30309"
+msgid "+ {count} helper addons (libraries, scrapers, artwork)"
+msgstr ""
+
+msgctxt "#30310"
+msgid "(nothing)"
+msgstr ""
+
+msgctxt "#30311"
+msgid "Smart reset: {name}"
+msgstr ""
+
+msgctxt "#30312"
+msgid "A backup is made first. Kodi's library and watched history, favourites, sources and logins stay. Ticked addons you already have are installed fresh."
+msgstr ""
+
+msgctxt "#30313"
+msgid "On top: {name}"
+msgstr ""
+
+msgctxt "#30314"
+msgid "Nothing you have is removed. The ticked addons are installed and the ticked settings applied."
+msgstr ""
+
+msgctxt "#30315"
+msgid "The ticked addons are installed and the ticked settings applied. These old addons are replaced by their new versions: {names}."
+msgstr ""
+
+msgctxt "#30316"
+msgid "FULL reset"
+msgstr ""
+
+msgctxt "#30317"
+msgid "Removes every addon and its data, your favourites, sources, library and watched history, and every Kodi setting except audio, screen and the other device settings."
+msgstr ""
+
+msgctxt "#30318"
+msgid "VAGVAL Wizard and the VagVal repository"
+msgstr ""
+
+msgctxt "#30319"
+msgid "Audio, screen and the other device settings"
+msgstr ""
+
+msgctxt "#30320"
+msgid "This device's system addons ({count})"
+msgstr ""
+
+msgctxt "#30321"
+msgid "Old {name} (not removed)"
+msgstr ""
+
+msgctxt "#30322"
+msgid "Retry what failed"
+msgstr ""

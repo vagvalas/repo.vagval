@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "updated": "2026-12-20",
+  "platforms": {
+    "android": {
+      "en": ["Phone or tablet (Android 9 or newer):",
+             "Settings > Network & internet > Private DNS > Private DNS provider hostname > type one.one.one.one > Save.",
+             "On Samsung: Settings > Connections > More connection settings > Private DNS.",
+             "",
+             "Android TV / Google TV:",
+             "Settings > Network & Internet > your Wi-Fi network > IP settings > Static. Keep the IP address, gateway and prefix length it shows, then set DNS 1 to 1.1.1.1 and DNS 2 to 1.0.0.1.",
+             "",
+             "Fire TV:",
+             "Settings > Network > highlight your network > press the Menu button (three lines) > Forget. Select the network again, enter the password, choose Advanced, keep the IP address, gateway and prefix length it suggests, and set DNS 1 to 1.1.1.1 and DNS 2 to 1.0.0.1."],
+      "el": ["Κινητό ή tablet (Android 9 ή νεότερο):",
+             "Ρυθμίσεις > Δίκτυο και διαδίκτυο > Ιδιωτικό DNS (Private DNS) > Όνομα κεντρικού υπολογιστή παρόχου ιδιωτικού DNS > γράψε one.one.one.one > Αποθήκευση.",
+             "Σε Samsung: Ρυθμίσεις > Συνδέσεις > Περισσότερες ρυθμίσεις σύνδεσης > Ιδιωτικό DNS.",
+             "",
+             "Android TV / Google TV:",
+             "Ρυθμίσεις > Δίκτυο και διαδίκτυο > το δίκτυό σου > Ρυθμίσεις IP > Στατική. Κράτα τη διεύθυνση IP, την πύλη και το μήκος προθέματος που δείχνει και βάλε DNS 1: 1.1.1.1 και DNS 2: 1.0.0.1.",
+             "",
+             "Fire TV:",
+             "Ρυθμίσεις (Settings) > Δίκτυο (Network) > διάλεξε το δίκτυό σου > πάτα το κουμπί Μενού (τρεις γραμμές) > Διαγραφή (Forget). Διάλεξε ξανά το δίκτυο, βάλε τον κωδικό, επίλεξε Advanced, κράτα τη διεύθυνση IP, την πύλη και το μήκος προθέματος που προτείνει και βάλε DNS 1: 1.1.1.1 και DNS 2: 1.0.0.1."]
+    },
+    "windows": {
+      "en": ["Windows 11:",
+             "Settings > Network & internet > Wi-Fi (or Ethernet) > Hardware properties > DNS server assignment > Edit > Manual > turn on IPv4 > Preferred DNS 1.1.1.1, Alternate DNS 1.0.0.1 > DNS over HTTPS: On (automatic template) > Save.",
+             "",
+             "Windows 10:",
+             "Settings > Network & Internet > Change adapter options > right-click your connection > Properties > Internet Protocol Version 4 (TCP/IPv4) > Properties > Use the following DNS server addresses: 1.1.1.1 and 1.0.0.1 > OK."],
+      "el": ["Windows 11:",
+             "Ρυθμίσεις > Δίκτυο και Internet > Wi-Fi (ή Ethernet) > Ιδιότητες υλικού > Ανάθεση διακομιστή DNS > Επεξεργασία > Μη αυτόματα > ενεργοποίησε το IPv4 > Προτιμώμενο DNS 1.1.1.1, Εναλλακτικό DNS 1.0.0.1 > DNS μέσω HTTPS: Ενεργό (αυτόματο πρότυπο) > Αποθήκευση.",
+             "",
+             "Windows 10:",
+             "Ρυθμίσεις > Δίκτυο και Internet > Αλλαγή επιλογών προσαρμογέα > δεξί κλικ στη σύνδεσή σου > Ιδιότητες > Πρωτόκολλο Internet έκδοση 4 (TCP/IPv4) > Ιδιότητες > Χρήση των παρακάτω διευθύνσεων διακομιστή DNS: 1.1.1.1 και 1.0.0.1 > OK."]
+    },
+    "osx": {
+      "en": ["macOS (Sonoma, Sequoia, Tahoe):",
+             "Apple menu > System Settings > Network > Wi-Fi (or Ethernet) > Details… next to your network > DNS > under DNS Servers press + and type 1.1.1.1, press + again and type 1.0.0.1, remove any other servers > OK."],
+      "el": ["macOS (Sonoma, Sequoia, Tahoe):",
+             "Μενού Apple > Ρυθμίσεις συστήματος > Δίκτυο > Wi-Fi (ή Ethernet) > Λεπτομέρειες… δίπλα στο δίκτυό σου > DNS > στους Διακομιστές DNS πάτα + και γράψε 1.1.1.1, ξανά + και γράψε 1.0.0.1, αφαίρεσε τους άλλους > OK."]
+    },
+    "ios": {
+      "en": ["iPhone / iPad (iOS 18, iOS 26):",
+             "Settings > Wi-Fi > tap (i) next to your network > Configure DNS > Manual > remove the listed servers > Add Server > 1.1.1.1 > Add Server > 1.0.0.1 > Save.",
+             "This is per Wi-Fi network: repeat it on every network you use."],
+      "el": ["iPhone / iPad (iOS 18, iOS 26):",
+             "Ρυθμίσεις > Wi-Fi > πάτα (i) δίπλα στο δίκτυό σου > Ρύθμιση DNS > Χειροκίνητα > αφαίρεσε τους διακομιστές που υπάρχουν > Προσθήκη διακομιστή > 1.1.1.1 > Προσθήκη διακομιστή > 1.0.0.1 > Αποθήκευση.",
+             "Ισχύει για κάθε δίκτυο Wi-Fi χωριστά: κάνε το σε κάθε δίκτυο που χρησιμοποιείς."]
+    },
+    "tvos": {
+      "en": ["Apple TV (tvOS 18, tvOS 26):",
+             "Settings > Network > Wi-Fi (or Ethernet) > select your network > Configure DNS > Manual > type 1.1.1.1 > Done.",
+             "Apple TV takes one DNS server."],
+      "el": ["Apple TV (tvOS 18, tvOS 26):",
+             "Ρυθμίσεις > Δίκτυο > Wi-Fi (ή Ethernet) > διάλεξε το δίκτυό σου > Ρύθμιση DNS > Χειροκίνητα > γράψε 1.1.1.1 > Τέλος.",
+             "Το Apple TV δέχεται έναν διακομιστή DNS."]
+    },
+    "linux": {
+      "en": ["Linux (GNOME, KDE):",
+             "Network settings > your connection > IPv4 > turn off automatic DNS > DNS servers: 1.1.1.1, 1.0.0.1 > Apply, then reconnect.",
+             "With NetworkManager in a terminal: nmcli connection modify \"<connection name>\" ipv4.dns \"1.1.1.1 1.0.0.1\" ipv4.ignore-auto-dns yes, then reconnect."],
+      "el": ["Linux (GNOME, KDE):",
+             "Ρυθμίσεις δικτύου > η σύνδεσή σου > IPv4 > κλείσε το αυτόματο DNS > Διακομιστές DNS: 1.1.1.1, 1.0.0.1 > Εφαρμογή και ξανασύνδεση.",
+             "Με NetworkManager σε τερματικό: nmcli connection modify \"<όνομα σύνδεσης>\" ipv4.dns \"1.1.1.1 1.0.0.1\" ipv4.ignore-auto-dns yes και ξανασύνδεση."]
+    },
+    "libreelec": {
+      "en": ["LibreELEC:",
+             "Kodi > Settings > LibreELEC > Connections > select your connection > Edit > DNS > Nameserver #1: 1.1.1.1, Nameserver #2: 1.0.0.1 > Save."],
+      "el": ["LibreELEC:",
+             "Kodi > Ρυθμίσεις > LibreELEC > Συνδέσεις (Connections) > διάλεξε τη σύνδεσή σου > Επεξεργασία (Edit) > DNS > Nameserver #1: 1.1.1.1, Nameserver #2: 1.0.0.1 > Αποθήκευση."]
+    },
+    "coreelec": {
+      "en": ["CoreELEC:",
+             "Kodi > Settings > CoreELEC > Connections > select your connection > Edit > DNS > Nameserver #1: 1.1.1.1, Nameserver #2: 1.0.0.1 > Save."],
+      "el": ["CoreELEC:",
+             "Kodi > Ρυθμίσεις > CoreELEC > Συνδέσεις (Connections) > διάλεξε τη σύνδεσή σου > Επεξεργασία (Edit) > DNS > Nameserver #1: 1.1.1.1, Nameserver #2: 1.0.0.1 > Αποθήκευση."]
+    },
+    "router": {
+      "en": ["Or once for the whole home, on your router:",
+             "Open the router's page in a browser (often http://192.168.1.1 or http://192.168.1.254; the address and password are usually on a sticker on the router), find DNS under Internet, WAN or DHCP, and set 1.1.1.1 and 1.0.0.1. Some providers' routers don't allow it; then change it on each device as above."],
+      "el": ["Ή μία φορά για όλο το σπίτι, στο router:",
+             "Άνοιξε τη σελίδα του router σε browser (συνήθως http://192.168.1.1 ή http://192.168.1.254· η διεύθυνση και ο κωδικός είναι συνήθως σε αυτοκόλλητο πάνω στο router), βρες το DNS στις ρυθμίσεις Internet, WAN ή DHCP και βάλε 1.1.1.1 και 1.0.0.1. Κάποια router παρόχων δεν το επιτρέπουν· τότε άλλαξέ το σε κάθε συσκευή όπως παραπάνω."]
+    }
+  }
+}

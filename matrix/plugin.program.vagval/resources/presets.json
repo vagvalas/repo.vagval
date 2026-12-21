@@ -1,0 +1,186 @@
+{
+  "schema": 1,
+  "presets": [
+    {
+      "id": "vagval-confluence",
+      "name": "VagVal Confluence",
+      "description": "Confluence skin, Greek subtitles and the owner's settings",
+      "version": "1.0.0",
+      "kodi": {
+        "min": "21.0.0",
+        "max": "21.89.99"
+      },
+      "addons": [
+        {
+          "id": "plugin.video.alivegr",
+          "category": "live",
+          "name": "AliveGR",
+          "replaces": [
+            "plugin.video.AliveGR"
+          ]
+        },
+        {
+          "id": "plugin.video.fen",
+          "category": "movies",
+          "name": "Fen"
+        },
+        {
+          "id": "plugin.video.fenlight",
+          "category": "movies",
+          "name": "Fen Light"
+        },
+        {
+          "id": "plugin.video.seren",
+          "category": "movies",
+          "name": "Seren"
+        },
+        {
+          "id": "plugin.video.umbrella",
+          "category": "movies",
+          "name": "Umbrella"
+        },
+        {
+          "id": "script.module.cocoscrapers",
+          "category": "movies",
+          "name": "CocoScrapers Module"
+        },
+        {
+          "id": "service.subtitles.a4ksubtitles",
+          "category": "subtitles",
+          "name": "a4kSubtitles"
+        },
+        {
+          "id": "service.subtitles.greeksubs",
+          "category": "subtitles",
+          "name": "Greek Subs"
+        },
+        {
+          "id": "service.subtitles.opensubtitles-com",
+          "category": "subtitles",
+          "name": "OpenSubtitles.com"
+        },
+        {
+          "id": "service.subtitles.opensubtitles_by_opensubtitles_dualsub",
+          "category": "subtitles",
+          "name": "OpenSubtitles.org by OpenSubtitles with dual subs"
+        },
+        {
+          "id": "service.subtitles.subtitles.gr",
+          "category": "subtitles",
+          "name": "Subtitles.gr"
+        },
+        {
+          "id": "script.logviewer",
+          "category": "tools",
+          "name": "Log Viewer for Kodi"
+        }
+      ],
+      "skin": {
+        "id": "skin.confluence",
+        "settings": {
+          "homemenunoradiobutton": false,
+          "autoscroll": false,
+          "titleformat_2nd": false,
+          "show_profilename": false,
+          "showbackgroundvideo": false,
+          "masterhomemenunoradiobutton": false,
+          "homemenunoprogramsbutton": false,
+          "usecustombackground": false,
+          "masterhomemenunogamesbutton": false,
+          "debuggrid": false,
+          "masterhomemenunomusicbutton": false,
+          "homepageweatherinfo": false,
+          "homemenunosystembutton": false,
+          "masterhomemenunotvbutton": false,
+          "homepagehiderecentlyaddedalbums": false,
+          "hidefilenameflagging": false,
+          "hidebackgroundfanart": false,
+          "homemenunotvshowbutton": false,
+          "homemenumusicuseplaylist": false,
+          "homepagehidesearch": false,
+          "homemenunomusicbutton": false,
+          "view508hideinfo": false,
+          "titleformat_only": false,
+          "masterhomemenunomoviebutton": false,
+          "show_profileavatar": false,
+          "homemenunopicturesbutton": false,
+          "homemenunovideosbutton": false,
+          "homepagehiderecentlyaddedvideo": false,
+          "showbackgroundvis": false,
+          "homemenunotvbutton": false,
+          "masterhomemenunoweatherbutton": false,
+          "masterhomemenunopicturesbutton": false,
+          "homemenunoweatherbutton": false,
+          "showposterinsteadthumb": false,
+          "homemenumovieuseplaylist": false,
+          "homepagemusicinfo": false,
+          "homemenunomoviebutton": false,
+          "homemenunogamesbutton": false,
+          "homemenutvshowuseplaylist": false,
+          "homepagehidefavourite": false,
+          "masterhomemenunoprogramsbutton": false,
+          "homepagevideoinfo": false,
+          "coloredflags": false,
+          "masterhomemenunovideosbutton": false,
+          "masterhomemenunotvshowbutton": false,
+          "windowedtrailer": false,
+          "titleformat_1st": false,
+          "HomePictureButton1": "",
+          "custombackgroundpath": "",
+          "HomeGameButton2": "",
+          "HomePictureButton5": "",
+          "HomeGameButton1": "",
+          "HomePictureButton2": "",
+          "HomeVideosButton4": "",
+          "HomeProgramButton3": "",
+          "defaulthomefocusitem": "VIDEOS",
+          "HomeGameButton5": "",
+          "HomePictureButton4": "",
+          "HomeMusicButton5": "",
+          "HomeMusicButton3": "",
+          "HomeGameButton3": "",
+          "HomeMusicButton1": "",
+          "HomeVideosButton1": "",
+          "HomePictureButton3": "",
+          "HomeProgramButton5": "",
+          "HomeVideosButton3": "",
+          "HomeGameButton4": "",
+          "focuscolor.name": "",
+          "HomeVideosButton2": "",
+          "MasterCustomBackgroundPath": "",
+          "HomeProgramButton4": "",
+          "HomeProgramButton2": "",
+          "HomeProgramButton1": "",
+          "HomeMusicButton4": "",
+          "HomeMusicButton2": "",
+          "HomeVideosButton5": "",
+          "DefaultHomeFocus": "5"
+        }
+      },
+      "language": {
+        "locale.language": "resource.language.en_gb",
+        "locale.country": "Australia (24h)"
+      },
+      "subtitles": {
+        "subtitles.fontsize": "44",
+        "subtitles.style": "1",
+        "subtitles.colorpick": "FFFFF44F",
+        "subtitles.bordersize": "30",
+        "subtitles.marginvertical": "5",
+        "subtitles.overridefonts": "true",
+        "subtitles.overridestyles": "3",
+        "subtitles.charset": "CP1253",
+        "subtitles.languages": "English,Greek",
+        "subtitles.tv": "service.subtitles.opensubtitles_by_opensubtitles_dualsub",
+        "subtitles.movie": "service.subtitles.opensubtitles_by_opensubtitles_dualsub"
+      },
+      "kodi_settings": {},
+      "addon_layouts": {
+        "plugin.video.umbrella": {
+          "highlight.color.display": "[COLOR=FFFFFF33]FFFFFF33[/COLOR]",
+          "highlight.color": "FFFFFF33"
+        }
+      }
+    }
+  ]
+}

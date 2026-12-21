@@ -546,7 +546,8 @@ def test_channel_lists_become_guide_groups(kodi_env):
 
 def show_listing(query, focus=500, viewmode="Thumbnail"):
     """What Kodi reports while it shows one of our listings in the Videos window."""
-    state.conditions["Window.IsMediaWindow"] = True
+    state.conditions["Window.IsMedia"] = True
+    state.window_id = 10025
     state.infolabels["Container.FolderPath"] = BASE_URL + ("?" + query if query else "")
     state.infolabels["Container.Viewmode"] = viewmode
     state.focus_id = focus
@@ -625,7 +626,8 @@ def test_kept_view_never_lands_on_another_folder(kodi_env):
 def test_widgets_get_no_views(kodi_env):
     keep("categories", focus=50)
     state.builtins[:] = []
-    state.conditions["Window.IsMediaWindow"] = False  # Home screen widget
+    state.conditions["Window.IsMedia"] = False  # Home screen widget
+    state.window_id = 10000
     state.infolabels["Container.FolderPath"] = BASE_URL + "?k=live&m=cats"
     run("k=live&m=cats")
     assert set_views() == []

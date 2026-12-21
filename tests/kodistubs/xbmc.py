@@ -19,7 +19,12 @@ def getSkinDir():
     return state.skin
 
 
+KNOWN_CONDITIONS = ("Window.IsMedia", "Window.IsActive(contextmenu)")
+
+
 def getCondVisibility(condition):
+    # Kodi answers False to a condition it does not know, which hides typos: fail instead.
+    assert condition in KNOWN_CONDITIONS or condition.startswith("System.HasAddon("), condition
     return bool(state.conditions.get(condition, False))
 
 

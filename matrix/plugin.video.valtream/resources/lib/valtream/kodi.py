@@ -313,6 +313,15 @@ def saved_view(kind):
     return value if value >= 50 else None
 
 
+MEDIA_WINDOWS = (10001, 10002, 10025, 10502)  # programs, pictures, videos, music
+
+
+def _in_media_window():
+    """Our listing is in a media window (Videos), not in a Home-screen widget."""
+    return (xbmc.getCondVisibility("Window.IsMedia")
+            or xbmcgui.getCurrentWindowId() in MEDIA_WINDOWS)
+
+
 def saved_view_names():
     """{kind: view name} for this skin, for the views screen."""
     out = {}
@@ -404,7 +413,11 @@ class Plugin(object):
         folder, so a wrong switch would stick)."""
         try:
             view_id = saved_view(kind)
-            if not view_id or not xbmc.getCondVisibility("Window.IsMediaWindow"):
+            if not view_id:
+                return
+            if not _in_media_window():
+                log("kept view %d for %s not applied: not in a media window (widget?)" % (
+                    view_id, kind), xbmc.LOGDEBUG)
                 return
             monitor = xbmc.Monitor()
             for _ in range(100):  # up to 5 s: big lists take a while to show
@@ -417,6 +430,7 @@ class Plugin(object):
                     view_id, kind, xbmc.getInfoLabel("Container.FolderPath"), self.invoked))
                 return
             xbmc.executebuiltin("Container.SetViewMode(%d)" % view_id)
+            log("kept view %d applied for %s" % (view_id, kind))
         except Exception as err:  # noqa: BLE001 - a view is never worth an error dialog
             log("could not apply the kept view: %s" % type(err).__name__)
 

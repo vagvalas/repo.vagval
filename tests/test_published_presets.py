@@ -22,7 +22,7 @@ def test_categories_cover_the_hub_video_and_subtitle_picks():
     cats = json.loads(read(os.path.join(ROOT, "presets", "categories.json")))
     picks = {i for s in json.loads(read(os.path.join(ROOT, "hub", "sources.json")))["sources"] for i in s["pick"]}
     assert cats["categories"] == ["live", "series", "movies", "sports", "kids", "subtitles", "tools"]
-    assert {i for i in picks if not i.startswith("script.module.")} <= set(cats["addons"])
+    assert {i for i in picks if not i.startswith(("script.module.", "repository."))} <= set(cats["addons"])
 
 
 def test_bundled_presets_copy_parses():

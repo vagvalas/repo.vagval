@@ -66,6 +66,8 @@ class Window(object):
         self.window_id = window_id
 
     def getFocusId(self):
+        if state.focus_id == -1:
+            raise RuntimeError("No control in this window has focus")
         return state.focus_id
 
 

@@ -185,22 +185,30 @@ def is_on(ctx):
 def _build_m3u(ctx):
     store = ctx.lists()
     return guide.build_m3u(ctx.creds, ctx.fmt, ctx.categories("live"), ctx.live(),
-                           groups=store.channel_groups(), extra=store.list_channels(),
-                           all_cats=ctx.live_categories())
+                           groups=store.channel_groups(), extra=store.list_channels())
+
+
+def _dirty_path(ctx):
+    return os.path.join(_guide_dir(ctx), "lists-changed")
 
 
 def lists_changed(ctx):
     """A channel list changed: rewrite the M3U only. iptvsimple re-reads it within the hour;
-    "Update TV guide now" applies it at once. Never fails the list action."""
+    "Update TV guide now" applies it at once. When the guide files are busy, a flag tells the
+    service to do it on its next round. Never fails the list action."""
     try:
         if not is_on(ctx):
             return False
         monitor = xbmc.Monitor()
         lock = _Lock(ctx)
-        if not lock.acquire(monitor, wait_seconds=5):
+        if not lock.acquire(monitor, wait_seconds=2):
+            _write(_dirty_path(ctx), "1")
             return False
         try:
+            if not is_on(ctx):  # turned off while we waited
+                return False
             m3u = _build_m3u(ctx)
+            _remove(_dirty_path(ctx))
             if guide.channel_count(m3u) and _read(_m3u_path(ctx)) != m3u:
                 _write(_m3u_path(ctx), m3u)
                 return True
@@ -287,6 +295,7 @@ def disable(ctx):
                 _set_enabled(True, monitor)
         _remove(_m3u_path(ctx))
         _remove(_state_path(ctx))
+        _remove(_dirty_path(ctx))
     finally:
         lock.release()
     ctx.log("TV guide off")
@@ -307,7 +316,8 @@ def refresh(ctx, settings_changed=False, now=None, force=False):
     age = now - float(state.get("refreshed") or 0)
     due = force or age > REFRESH_EVERY or age < 0  # age < 0: the clock was wrong last time
     new_login = state.get("fingerprint") != ctx.fingerprint()
-    if not (settings_changed or due or new_login):
+    lists_dirty = os.path.exists(_dirty_path(ctx))
+    if not (settings_changed or due or new_login or lists_dirty):
         return False
     monitor = xbmc.Monitor()
     lock = _Lock(ctx)
@@ -321,6 +331,7 @@ def refresh(ctx, settings_changed=False, now=None, force=False):
         if due:
             ctx.cache.put("live:all", None)
         m3u = _build_m3u(ctx)
+        _remove(_dirty_path(ctx))
         if not guide.channel_count(m3u):
             return False
         m3u_changed = _read(_m3u_path(ctx)) != m3u

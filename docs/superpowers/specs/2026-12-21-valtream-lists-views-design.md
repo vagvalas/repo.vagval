@@ -54,3 +54,26 @@ They want the channel lists in the TV guide too.
 - Syncing lists between devices.
 - Episode-level lists.
 - Importing Kodi favourites.
+
+## Review follow-ups (2026-12-21)
+- **Views:**
+  - A kept view is applied only in a media window, once `Container.FolderPath` equals this
+    listing's URL. That rules out widgets and folders the user went back to; Kodi saves views
+    per folder, so a wrong switch would stick.
+  - "Keep this view" works only from one of our listings in a media window.
+  - views.json is type-checked and written atomically.
+  - Reset stops applying kept views. Kodi's per-folder memory of screens already visited stays,
+    and the help text says so.
+- **Lists:**
+  - Ids are never reused (a `next` counter per kind).
+  - Reading never writes; the default list is saved on its first change.
+  - Every change re-reads the file first.
+  - A newer file version is read-only, unknown keys are kept, and bad items are dropped
+    without dropping their list.
+- **Guide groups:**
+  - A hidden category's name is never used as a group.
+  - Group names are de-duplicated, ignoring case.
+  - List changes re-check the guide state inside the lock. When the files are busy, a
+    `lists-changed` flag lets the service apply the change on its next round.
+- **Speed:** list actions refresh the screen before touching the guide. Channel search skips
+  now-playing.

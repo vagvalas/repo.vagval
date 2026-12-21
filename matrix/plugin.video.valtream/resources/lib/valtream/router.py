@@ -7,6 +7,7 @@ import xbmcplugin
 
 from . import catalog, epg, guidectl, kodi, views, xtream
 from .kodi import tr
+from .mylists import ReadOnly
 
 S = xbmcplugin
 SORT_LIVE = (S.SORT_METHOD_UNSORTED, S.SORT_METHOD_LABEL)
@@ -28,8 +29,8 @@ def cats(p, ctx):
              view="categories")
 
 
-def _channels(p, ctx, streams, list_id=None, cache=False):
-    items = views.channels(tr, streams, ctx.now_playing(streams))
+def _channels(p, ctx, streams, list_id=None, cache=False, now=True):
+    items = views.channels(tr, streams, ctx.now_playing(streams) if now else None)
     views.add_list_context(tr, "live", items, streams, list_id)
     p.render(items, content="videos", sorts=SORT_LIVE if list_id is None else (), cache=cache,
              view="channels")
@@ -118,7 +119,10 @@ def search(p, ctx):
     found = catalog.search(ctx.visible_all(kind), query)
     if not found:
         kodi.notify(tr(32113))
-    {"live": _channels, "vod": _movies, "series": _shows}[kind](p, ctx, found, cache=False)
+    if kind == "live":
+        _channels(p, ctx, found, now=False)  # a search may find hundreds: no now-playing
+    else:
+        {"vod": _movies, "series": _shows}[kind](p, ctx, found, cache=False)
 
 
 def guide(p, ctx):
@@ -221,8 +225,8 @@ def list_rename(p, ctx):
     name = kodi.keyboard(tr(32206), current["name"])
     if name and name != current["name"]:
         store.rename(kind, list_id, name)
-        _lists_changed(ctx, kind)
         xbmc.executebuiltin("Container.Refresh")
+        _lists_changed(ctx, kind)
 
 
 def list_delete(p, ctx):
@@ -232,8 +236,8 @@ def list_delete(p, ctx):
     if current is None or not kodi.yesno(tr(32208) % current["name"]):
         return
     store.delete(kind, list_id)
-    _lists_changed(ctx, kind)
     xbmc.executebuiltin("Container.Refresh")
+    _lists_changed(ctx, kind)
 
 
 def list_add(p, ctx):
@@ -266,8 +270,8 @@ def list_remove(p, ctx):
     kind, list_id = p.params.get("k", "live"), p.params.get("l", "")
     store = ctx.lists()
     store.remove(kind, list_id, p.params.get("id", ""))
-    _lists_changed(ctx, kind)
     xbmc.executebuiltin("Container.Refresh")
+    _lists_changed(ctx, kind)
 
 
 def list_move(p, ctx):
@@ -323,6 +327,9 @@ def run(argv, fetch=None):
             ACTIONS[mode](p, ctx)
         else:
             LISTINGS.get(mode, main)(p, ctx)
+    except ReadOnly:
+        kodi.ok(tr(32218))
+        _fail(p, mode)
     except xtream.XtreamError as err:
         _log(ctx, "%s failed: %s" % (mode or "main", err), xbmc.LOGWARNING)
         kodi.ok(kodi.error_text(err))

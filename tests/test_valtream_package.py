@@ -48,7 +48,7 @@ def test_python_38_syntax():
 
 def test_no_newer_stdlib_calls():
     banned = [r"\.removeprefix\(", r"\.removesuffix\(", r"functools\.cache\b", r"zoneinfo",
-              r"\blist\[", r"\bdict\[", r"\btuple\[", r"\bmatch\s+\w+:"]
+              r"\blist\[", r"\bdict\[", r"\btuple\[", r"(?m)^\s*match\s+\w+:"]
     for path in _py_files():
         with open(path, encoding="utf-8") as f:
             src = f.read()

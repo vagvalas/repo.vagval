@@ -540,26 +540,35 @@ def test_channel_lists_become_guide_groups(kodi_env):
     with open(m3u, encoding="utf-8") as f:
         text = f.read()
     line = [l for l in text.splitlines() if "Sport Demo UK" in l][0]
-    assert 'group-title="UK | Sport;Favourites"' in line
+    assert 'group-title="Favourites"' in line  # the hidden category's name stays hidden
     assert not [c for c in state.jsonrpc_calls if c[0] == "Addons.SetAddonEnabled"]  # no restart
+
+
+def show_listing(query):
+    """What Kodi reports while it shows one of our listings in the Videos window."""
+    state.conditions["Window.IsMediaWindow"] = True
+    state.infolabels["Container.FolderPath"] = BASE_URL + ("?" + query if query else "")
 
 
 def test_keep_view_and_apply_it(kodi_env):
     items = run("k=live&m=cats")
     keep = ctx_route(items[0][1], "Keep this view here")
     assert "v=categories" in keep
+    show_listing("k=live&m=cats")
     state.focus_id = 500
     state.infolabels["Container.Viewmode"] = "Wall"
     run(keep, handle=-1)
     assert state.dialogs[-1] == ("notification", 'View "Wall" kept for: categories')
     state.builtins[:] = []
-    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=vod&m=cats"
+    show_listing("k=vod&m=cats")
     run("k=vod&m=cats")
     assert state.builtins[-1] == "Container.SetViewMode(500)"
     state.builtins[:] = []
-    run("c=1&m=live")  # channels have no saved view yet
+    show_listing("c=1&m=live")
+    run("c=1&m=live")  # channels have no kept view yet
     assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
     state.skin = "skin.arctic.zephyr"  # another skin: its own views
+    show_listing("k=vod&m=cats")
     run("k=vod&m=cats")
     assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
     state.skin = "skin.estuary"
@@ -568,10 +577,97 @@ def test_keep_view_and_apply_it(kodi_env):
     assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
 
 
+def _keep_categories_view():
+    show_listing("k=live&m=cats")
+    state.focus_id = 500
+    run("m=setview&v=categories", handle=-1)
+    state.builtins[:] = []
+
+
+def test_kept_view_never_lands_on_another_folder(kodi_env):
+    _keep_categories_view()
+    show_listing("")  # the user went back to the main menu before the list appeared
+    run("k=vod&m=cats")
+    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+
+
+def test_kept_view_is_not_applied_to_widgets(kodi_env):
+    _keep_categories_view()
+    state.conditions["Window.IsMediaWindow"] = False  # Home screen widget
+    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=vod&m=cats"
+    run("k=vod&m=cats")
+    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+
+
+def test_damaged_views_file_never_breaks_a_screen(kodi_env):
+    path = state.translate("special://profile/addon_data/plugin.video.valtream/views.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for junk in ('{"skin.estuary": "x"}', '{"skin.estuary": {"categories": "abc"}}', "[1]",
+                 "{broken"):
+        with open(path, "w") as f:
+            f.write(junk)
+        show_listing("k=vod&m=cats")
+        run("k=vod&m=cats")
+        assert state.ended == [True], junk
+    show_listing("k=vod&m=cats")
+    state.focus_id = 51
+    run("m=setview&v=categories", handle=-1)  # saving over junk works too
+    assert state.dialogs[-1][1].startswith('View "')
+
+
 def test_keep_view_refuses_a_non_view_control(kodi_env):
+    show_listing("c=recent&m=vod")
     state.focus_id = 0
     run("m=setview&v=movies", handle=-1)
     assert state.dialogs[-1][0] == "notification" and "Could not read" in state.dialogs[-1][1]
+    state.focus_id = -1  # real Kodi raises when nothing has focus
+    run("m=setview&v=movies", handle=-1)
+    assert "Could not read" in state.dialogs[-1][1]
+    state.focus_id = 51
+    state.conditions["Window.IsMediaWindow"] = False  # pressed on a Home-screen widget
+    run("m=setview&v=movies", handle=-1)
+    assert "Could not read" in state.dialogs[-1][1]
+
+
+def test_lists_from_a_newer_version_are_not_changed(kodi_env):
+    import json
+    ctx = kodi.Context()
+    path = ctx.lists().path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"version": 9, "live": [{"id": "1", "name": "Mine", "items": []}]}, f)
+    state.select_answer = 0
+    run(ctx_route(run("c=1&m=live")[0][1], "Add to list"), handle=-1)
+    assert state.dialogs[-1] == ("ok", kodi.tr(32218))
+    with open(path) as f:
+        assert json.load(f)["version"] == 9
+
+
+def test_busy_guide_files_leave_the_list_change_for_the_service(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    guide_dir = state.translate("special://profile/addon_data/plugin.video.valtream/guide/")
+    open(os.path.join(guide_dir, "lock"), "w").close()  # the service is busy
+    state.select_answer = 0
+    run(ctx_route(run("c=1&m=live")[1][1], "Add to list"), handle=-1)
+    assert os.path.exists(os.path.join(guide_dir, "lists-changed"))
+    os.remove(os.path.join(guide_dir, "lock"))
+    assert guidectl.refresh(kodi.Context()) is True  # picked up on the next round
+    assert not os.path.exists(os.path.join(guide_dir, "lists-changed"))
+    with open(os.path.join(guide_dir, "valtv.m3u"), encoding="utf-8") as f:
+        assert "ΕΡΤ News" in [l for l in f.read().splitlines() if "Favourites" in l][0]
+
+
+def test_turning_the_guide_off_leaves_no_channel_file(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    run("m=guide_off", handle=-1)
+    state.select_answer = 0
+    run(ctx_route(run("c=1&m=live")[0][1], "Add to list"), handle=-1)
+    guide_dir = state.translate("special://profile/addon_data/plugin.video.valtream/guide/")
+    assert not os.path.exists(os.path.join(guide_dir, "valtv.m3u"))
 
 
 def test_every_listing_offers_keep_view(kodi_env):

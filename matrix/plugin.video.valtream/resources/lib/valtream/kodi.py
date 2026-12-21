@@ -291,17 +291,25 @@ def load_views():
     try:
         with open(_views_path(), "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return dict((k, v) for k, v in data.items() if isinstance(v, dict))
 
 
 def saved_view(kind):
-    value = (load_views().get(xbmc.getSkinDir()) or {}).get(kind)
+    value = load_views().get(xbmc.getSkinDir(), {}).get(kind)
     try:
-        return int(value) if value else None
+        value = int(value)
     except (TypeError, ValueError):
         return None
+    return value if value >= 50 else None
+
+
+def _our_listing_is_shown():
+    return (xbmc.getCondVisibility("Window.IsMediaWindow")
+            and xbmc.getInfoLabel("Container.FolderPath").startswith("plugin://%s/" % ADDON_ID))
 
 
 def save_view(kind):
@@ -312,16 +320,21 @@ def save_view(kind):
             break
         if monitor.waitForAbort(0.1):
             return False
-    view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
-    if not 50 <= view_id < 10000:
-        notify(tr(32233), error=True)
+    try:
+        view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
+    except RuntimeError:  # nothing has focus
+        view_id = -1
+    if not (_our_listing_is_shown() and 50 <= view_id < 10000):
+        notify(tr(32233), error=True)  # e.g. started from a Home-screen widget
         return False
     data = load_views()
     data.setdefault(xbmc.getSkinDir(), {})[kind] = view_id
     path = _views_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
+    os.replace(tmp, path)
     name = xbmc.getInfoLabel("Container.Viewmode") or str(view_id)
     notify(tr(32231) % (name, tr(views.VIEW_KINDS.get(kind, 32240))))
     return True
@@ -378,16 +391,24 @@ class Plugin(object):
             self.apply_view(view)
 
     def apply_view(self, kind):
-        view_id = saved_view(kind)
-        if not view_id:
-            return
-        monitor = xbmc.Monitor()
-        for _ in range(40):  # wait until Kodi shows this listing, then switch its view
-            if xbmc.getInfoLabel("Container.FolderPath") == self.invoked:
-                break
-            if monitor.waitForAbort(0.05):
+        """Switch to the kept view, but only once Kodi shows this very listing in a media
+        window: never a widget, never the folder the user went back to (Kodi saves views per
+        folder, so a wrong switch would stick)."""
+        try:
+            view_id = saved_view(kind)
+            if not view_id or not xbmc.getCondVisibility("Window.IsMediaWindow"):
                 return
-        xbmc.executebuiltin("Container.SetViewMode(%d)" % view_id)
+            monitor = xbmc.Monitor()
+            for _ in range(40):
+                if xbmc.getInfoLabel("Container.FolderPath") == self.invoked:
+                    break
+                if monitor.waitForAbort(0.05):
+                    return
+            else:
+                return
+            xbmc.executebuiltin("Container.SetViewMode(%d)" % view_id)
+        except Exception as err:  # noqa: BLE001 - a view is never worth an error dialog
+            log("could not apply the kept view: %s" % type(err).__name__)
 
     def fail(self):
         if self.handle >= 0:

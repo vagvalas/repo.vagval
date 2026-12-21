@@ -65,6 +65,15 @@ class Window(object):
     def __init__(self, window_id=-1):
         self.window_id = window_id
 
+    def getProperty(self, key):
+        return state.props.get((self.window_id, key), "")
+
+    def setProperty(self, key, value):
+        state.props[(self.window_id, key)] = value
+
+    def clearProperty(self, key):
+        state.props.pop((self.window_id, key), None)
+
     def getFocusId(self):
         if state.focus_id == -1:
             raise RuntimeError("No control in this window has focus")
@@ -72,8 +81,15 @@ class Window(object):
 
 
 class Dialog(object):
+    def numeric(self, type, heading, defaultt="", bHiddenInput=False):
+        assert bHiddenInput, "a PIN must be typed hidden"
+        state.dialogs.append(("numeric", heading))
+        return state.numeric_answers.pop(0) if state.numeric_answers else ""
+
     def select(self, heading, options, autoclose=0, preselect=-1, useDetails=False):
         state.dialogs.append(("select", list(options)))
+        if state.select_answers:
+            return state.select_answers.pop(0)
         return state.select_answer
 
     def notification(self, heading, message, icon=NOTIFICATION_INFO, time=5000, sound=True):

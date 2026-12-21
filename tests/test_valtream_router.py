@@ -28,11 +28,21 @@ def server():
     srv.shutdown()
 
 
+def store():
+    from valtream.profiles import ProfileStore
+    return ProfileStore(state.translate(
+        "special://profile/addon_data/plugin.video.valtream/profiles.json"))
+
+
+def edit_profile(pid="1", **fields):
+    store().update(pid, **fields)
+
+
 @pytest.fixture
 def kodi_env(tmp_path, server):
     fake, base = server
     state.reset(str(tmp_path))
-    state.settings.update({"server": base, "username": USER, "password": PASSWORD})
+    assert store().create(USER, base, USER, PASSWORD) == "1"  # one profile, no PIN
     fake.requests[:] = []
     yield fake, base
     # nothing may ever be logged with the password in it
@@ -60,7 +70,7 @@ def labels(items):
 def test_main_menu_without_login(tmp_path):
     state.reset(str(tmp_path))
     items = run()
-    assert len(items) == 2 and all(params(u)["m"] == "settings" for u, _l, _f in items)
+    assert [params(u)["m"] for u, _l, _f in items] == ["prof_add", "settings"]
     run("m=settings", handle=-1)
     assert state.opened_settings == 1
 
@@ -75,10 +85,10 @@ def test_main_menu(kodi_env):
 
 def test_live_categories_hide_adult_and_filter(kodi_env):
     assert labels(run("k=live&m=cats")) == ["GR | Ειδήσεις", "GR | Ταινίες", "UK | Sport"]
-    state.settings["category_filter"] = "gr"
+    edit_profile(filter="gr")
     assert labels(run("k=live&m=cats")) == ["GR | Ειδήσεις", "GR | Ταινίες"]
-    state.settings["hide_adult"] = "false"
-    state.settings["category_filter"] = ""
+    edit_profile(hide_adult=False)
+    edit_profile(filter="")
     assert "XXX Adult" in labels(run("k=live&m=cats"))
 
 
@@ -99,7 +109,8 @@ def test_live_channels_now_playing_and_play(kodi_env):
 
 
 def test_hls_and_custom_user_agent(kodi_env):
-    state.settings.update({"stream_format": "1", "user_agent": "VLC/3.0"})
+    edit_profile(fmt="m3u8")
+    state.settings["user_agent"] = "VLC/3.0"
     run("id=101&k=live&m=play")
     path = state.resolved[0][1].path
     assert path.endswith("/101.m3u8|User-Agent=VLC/3.0")
@@ -169,7 +180,7 @@ def test_account_and_programme(kodi_env):
 
 
 def test_wrong_password_shows_message_not_traceback(kodi_env):
-    state.settings["password"] = "wrong-one"
+    edit_profile(password="wrong-one")
     run("k=live&m=cats")
     assert state.ended == [False]
     assert state.dialogs[-1] == ("ok", kodi.tr(32100))
@@ -178,16 +189,16 @@ def test_wrong_password_shows_message_not_traceback(kodi_env):
 
 
 def test_bad_server_and_unreachable(kodi_env):
-    state.settings["server"] = "rtmp://nope"
+    edit_profile(server="rtmp://nope")
     run("k=live&m=cats")
     assert state.dialogs[-1] == ("ok", kodi.tr(32104))
-    state.settings["server"] = "http://127.0.0.1:9"  # nothing listens there
+    edit_profile(server="http://127.0.0.1:9")  # nothing listens there
     run("k=live&m=cats")
     assert state.dialogs[-1] == ("ok", kodi.tr(32102))
 
 
 def test_failed_play_resolves_false(kodi_env):
-    state.settings["server"] = "rtmp://nope"
+    edit_profile(server="rtmp://nope")
     run("id=101&k=live&m=play")
     assert state.resolved and state.resolved[0][0] is False
 
@@ -238,7 +249,7 @@ def test_guide_on_installs_pvr_and_writes_instance(kodi_env):
     assert "ActivateWindow(TVGuide)" in state.builtins
     assert guidectl.is_on(kodi.Context())
     items = run("m=guide")
-    assert labels(items)[0] == "TV guide: on"
+    assert labels(items)[0] == "TV guide: on (tester)"
 
 
 def test_guide_install_declined_or_failed(kodi_env):
@@ -291,7 +302,7 @@ def test_service_refresh_applies_filter_and_login_changes(kodi_env):
     run("m=guide_on", handle=-1)
     state.jsonrpc_calls[:] = []
     assert guidectl.refresh(kodi.Context()) is False  # nothing due, nothing changed
-    state.settings["category_filter"] = "GR"
+    edit_profile(filter="GR")
     assert guidectl.refresh(kodi.Context(), settings_changed=True) is True
     m3u = state.translate("special://profile/addon_data/plugin.video.valtream/guide/valtv.m3u")
     with open(m3u, encoding="utf-8") as f:
@@ -317,7 +328,7 @@ def test_refresh_does_nothing_when_guide_off(kodi_env):
 # ---- review follow-ups ------------------------------------------------------------------------
 
 def test_malformed_server_address_shows_message(kodi_env):
-    state.settings["server"] = "http://[::1"
+    edit_profile(server="http://[::1")
     run("k=live&m=cats")
     assert state.ended == [False]
     assert state.dialogs[-1] == ("ok", kodi.tr(32104))
@@ -397,10 +408,10 @@ def test_service_applies_a_login_change_even_after_a_failed_try(kodi_env):
     sys.path.insert(0, os.path.join(REPO, "matrix", "plugin.video.valtream"))
     import service
     state.settings["user_agent"] = "VLC/3.0"
-    good_server = state.settings["server"]
-    state.settings["server"] = "http://127.0.0.1:9"  # provider unreachable for a moment
+    good_server = store().get("1")["server"]
+    edit_profile(server="http://127.0.0.1:9")  # provider unreachable for a moment
     assert service.tick(pending=True, force=False) is None  # caller keeps it pending
-    state.settings["server"] = good_server
+    edit_profile(server=good_server)
     # even without the pending flag, the changed login is noticed and applied
     assert service.tick(pending=False, force=False) is True
     with open(os.path.join(pvr_dir(), "instance-settings-1.xml"), encoding="utf-8") as f:
@@ -516,24 +527,28 @@ def test_search_results_can_be_added_to_lists(kodi_env):
     assert labels(run("m=mylist&k=vod&l=1")) == ["Η Δοκιμαστική Ταινία"]
 
 
-def test_lists_are_per_account(kodi_env):
+def test_lists_are_per_profile(kodi_env):
+    fake, base = kodi_env
     state.select_answer = 0
     run(ctx_route(run("c=1&m=live")[0][1], "Add to list"), handle=-1)
-    state.settings["username"] = "someone-else"
+    store().create("Μαμά", base, USER, PASSWORD)  # same provider account, own lists
+    run("m=prof_use&p=2", handle=-1)
     assert "(0)" in labels(run("k=live&m=my"))[0]
+    run("m=prof_use&p=1", handle=-1)
+    assert "(1)" in labels(run("k=live&m=my"))[0]
 
 
 def test_channel_lists_become_guide_groups(kodi_env):
     state.pvr = {"enabled": True, "version": "21.11.0"}
     state.yesno_answer = False
-    state.settings["category_filter"] = "GR"  # UK | Sport is hidden...
+    edit_profile(filter="GR")  # UK | Sport is hidden...
     run("m=guide_on", handle=-1)
     m3u = state.translate("special://profile/addon_data/plugin.video.valtream/guide/valtv.m3u")
     with open(m3u, encoding="utf-8") as f:
         assert "Sport Demo UK" not in f.read()
-    state.settings["category_filter"] = ""
+    edit_profile(filter="")
     sport = run("c=3&m=live")
-    state.settings["category_filter"] = "GR"
+    edit_profile(filter="GR")
     state.select_answer = 0
     state.jsonrpc_calls[:] = []
     run(ctx_route(sport[0][1], "Add to list"), handle=-1)  # ...but a list keeps it
@@ -557,8 +572,9 @@ def set_views():
     return [b for b in state.builtins if b.startswith("Container.SetViewMode")]
 
 
-def views_file():
-    return state.translate("special://profile/addon_data/plugin.video.valtream/views.json")
+def views_file(pid="1"):
+    return state.translate(
+        "special://profile/addon_data/plugin.video.valtream/profiles/%s/views.json" % pid)
 
 
 def keep(kind, focus=500, viewmode="Thumbnail"):
@@ -663,8 +679,8 @@ def test_damaged_views_file_never_breaks_a_screen(kodi_env):
 
 def test_lists_from_a_newer_version_are_not_changed(kodi_env):
     import json
-    ctx = kodi.Context()
-    path = ctx.lists().path
+    path = state.translate(
+        "special://profile/addon_data/plugin.video.valtream/profiles/1/lists.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump({"version": 9, "live": [{"id": "1", "name": "Mine", "items": []}]}, f)
@@ -702,3 +718,256 @@ def test_turning_the_guide_off_leaves_no_channel_file(kodi_env):
     assert not os.path.exists(os.path.join(guide_dir, "valtv.m3u"))
 
 
+
+
+# ---- 1.2.0: family profiles -------------------------------------------------------------------
+
+def data_path(rel):
+    return state.translate("special://profile/addon_data/plugin.video.valtream/" + rel)
+
+
+def test_upgrade_from_1_1_moves_login_lists_views_and_guide_to_profile_1(tmp_path, server):
+    import json
+    from valtream.xtream import Credentials
+    fake, base = server
+    state.reset(str(tmp_path))
+    state.settings.update({"server": base, "username": USER, "password": PASSWORD,
+                           "category_filter": "GR", "hide_adult": "true", "stream_format": "1"})
+    key = Credentials(base, USER, PASSWORD).account_key()
+    os.makedirs(data_path("lists"))
+    with open(data_path("lists/%s.json" % key), "w") as f:
+        json.dump({"version": 1, "live": [{"id": "1", "name": "Old fav", "items": []}]}, f)
+    with open(data_path("views.json"), "w") as f:
+        json.dump({"skin.estuary": {"movies": {"id": 500, "name": "Wall"}}}, f)
+    os.makedirs(data_path("guide"))
+    with open(data_path("guide/state.json"), "w") as f:
+        json.dump({"instance": 1}, f)
+    items = run()
+    assert "[B]My channels[/B]" in labels(items)  # straight in: one profile, no PIN
+    p = store().get("1")
+    assert (p["name"], p["username"], p["password"], p["filter"], p["fmt"]) == (
+        USER, USER, PASSWORD, "GR", "m3u8")
+    assert state.settings["password"] == "" and state.settings["server"] == ""
+    assert labels(run("k=live&m=my"))[0].startswith("Old fav")
+    with open(data_path("profiles/1/views.json")) as f:
+        assert "Wall" in f.read()
+    with open(data_path("guide/state.json")) as f:
+        assert json.load(f)["profile"] == "1"
+    assert labels(items)[-2] == "Profile: tester"
+
+
+def two_profiles(base, pin_second=None):
+    pid = store().create("Μαμά", base, USER, PASSWORD)
+    if pin_second:
+        store().set_pin(pid, pin_second)
+    return pid
+
+
+def test_whos_watching_when_two_profiles(kodi_env):
+    fake, base = kodi_env
+    two_profiles(base, pin_second="1234")
+    items = run()
+    assert labels(items)[:2] == ["tester", "Μαμά  [COLOR FF9E9E9E]PIN[/COLOR]"]
+    assert [params(u)["m"] for u, _l, _f in items] == ["prof_use", "prof_use", "prof_add",
+                                                         "profiles"]
+    state.numeric_answers = ["0000"]
+    run("m=prof_use&p=2", handle=-1)
+    assert state.dialogs[-1] == ("notification", "Wrong PIN")
+    assert kodi.active_member_id() is None
+    state.numeric_answers = ["1234"]
+    run("m=prof_use&p=2", handle=-1)
+    assert kodi.active_member_id() == "2"
+    assert state.builtins[-1] == "Container.Update(%s,replace)" % BASE_URL
+    assert labels(run())[-2] == "Profile: Μαμά"  # main menu now, PIN not asked again
+    run("m=prof_use&p=1", handle=-1)
+    assert kodi.active_member_id() == "1"
+
+
+def test_single_profile_with_pin_asks_once(kodi_env):
+    store().set_pin("1", "4321")
+    state.numeric_answers = ["9999"]
+    items = run()
+    assert [params(u)["m"] for u, _l, _f in items][0] == "prof_use"  # wrong: the picker
+    state.numeric_answers = ["4321"]
+    assert "[B]My channels[/B]" in labels(run())
+    assert "[B]My channels[/B]" in labels(run())  # no second PIN in this Kodi session
+    assert [d for d in state.dialogs if d[0] == "numeric"] == [
+        ("numeric", "PIN for tester"), ("numeric", "PIN for tester")]
+
+
+def test_deep_link_uses_last_profile_and_its_pin(kodi_env):
+    fake, base = kodi_env
+    pid = two_profiles(base, pin_second="1234")
+    store().set_last(pid)
+    state.numeric_answers = []  # cancelled
+    run("c=1&m=live")
+    assert state.ended == [False]
+    state.numeric_answers = ["1234"]
+    assert len(run("c=1&m=live")) == 3 and kodi.active_member_id() == pid
+
+
+def test_add_first_profile_with_pin(tmp_path, server):
+    fake, base = server
+    state.reset(str(tmp_path))
+    state.keyboard_queue = ["Μπαμπάς", base, USER, PASSWORD]
+    state.yesno_answer = True
+    state.numeric_answers = ["2468", "2468"]
+    run("m=prof_add", handle=-1)
+    p = store().get("1")
+    assert (p["name"], p["server"], p["username"], p["password"]) == ("Μπαμπάς", base, USER,
+                                                                       PASSWORD)
+    assert store().check_pin("1", "2468") and kodi.active_member_id() == "1"
+    hidden = [d for d in state.dialogs if d[0] == "keyboard" and d[2]]
+    assert len(hidden) == 1  # only the password is typed hidden
+    assert "[B]My channels[/B]" in labels(run())
+
+
+def test_add_profile_sharing_a_provider_and_from_a_pasted_link(kodi_env):
+    fake, base = kodi_env
+    state.keyboard_queue = ["Γιώργος"]
+    state.select_answers = [0]  # same provider as tester
+    state.yesno_answer = False  # no PIN
+    run("m=prof_add", handle=-1)
+    assert store().get("2")["password"] == PASSWORD
+    assert state.dialogs[[d[0] for d in state.dialogs].index("select")][1] == [
+        "Same provider as: tester", "New login details"]
+    from urllib.parse import quote
+    link = "%s/get.php?username=%s&password=%s&type=m3u_plus" % (base, USER, quote(PASSWORD, safe=""))
+    state.keyboard_queue = ["Γιαγιά", link]
+    state.select_answers = [2]  # new login
+    run("m=prof_add", handle=-1)
+    p = store().get("3")
+    assert (p["username"], p["password"]) == (USER, PASSWORD)
+    assert len([d for d in state.dialogs if d[0] == "keyboard"]) == 3  # name, link, name, link
+
+
+def test_add_profile_with_wrong_login_asks_before_saving(kodi_env):
+    fake, base = kodi_env
+    state.keyboard_queue = ["Λάθος", base, USER, "wrong"]
+    state.select_answers = [1]
+    state.yesno_answer = False
+    run("m=prof_add", handle=-1)
+    assert store().get("2") is None
+    assert "Save the profile anyway?" in [d for d in state.dialogs if d[0] == "yesno"][-1][1]
+
+
+def test_at_most_nine_profiles(kodi_env):
+    fake, base = kodi_env
+    for n in range(8):
+        store().create("P%d" % n, base, USER, PASSWORD)
+    run("m=prof_add", handle=-1)
+    assert state.dialogs[-1] == ("ok", "Val TV keeps up to 9 profiles.")
+    assert "[B]+ New profile[/B]" not in labels(run("m=who"))
+
+
+def test_edit_profile_fields(kodi_env):
+    items = run("m=prof_edit&p=1")
+    shown = labels(items)
+    assert shown[0] == "Name: [COLOR FF9E9E9E]tester[/COLOR]"
+    assert PASSWORD not in " ".join(shown) and "\u2022" in shown[3]
+    state.keyboard_queue = ["Μπαμπάς"]
+    run("f=name&m=prof_set&p=1", handle=-1)
+    state.keyboard_queue = ["GR, Greek"]
+    run("f=filter&m=prof_set&p=1", handle=-1)
+    run("f=hide_adult&m=prof_set&p=1", handle=-1)
+    run("f=fmt&m=prof_set&p=1", handle=-1)
+    p = store().get("1")
+    assert (p["name"], p["filter"], p["hide_adult"], p["fmt"]) == ("Μπαμπάς", "GR, Greek",
+                                                                   False, "m3u8")
+    state.keyboard_queue = [""]  # an empty filter is allowed: all categories
+    run("f=filter&m=prof_set&p=1", handle=-1)
+    assert store().get("1")["filter"] == ""
+    state.keyboard_queue = ["new-pass"]
+    run("f=password&m=prof_set&p=1", handle=-1)
+    assert store().get("1")["password"] == "new-pass"
+    assert state.dialogs[-1][0] == "keyboard" and state.dialogs[-1][2] is True
+    edit_profile(password=PASSWORD)
+    run("f=test&m=prof_set&p=1", handle=-1)
+    assert state.dialogs[-1][1].startswith("Connected.")
+
+
+def test_pin_change_and_remove_and_locked_editing(kodi_env):
+    state.numeric_answers = ["1111", "1111"]
+    run("f=pin&m=prof_set&p=1", handle=-1)
+    assert store().check_pin("1", "1111")
+    kodi.forget_unlocked("1")  # a new Kodi session
+    state.numeric_answers = ["0000"]
+    run("m=prof_edit&p=1")
+    assert state.ended == [False]  # wrong PIN: no edit screen
+    state.numeric_answers = ["1111"]
+    assert len(run("m=prof_edit&p=1")) == 10
+    state.select_answers = [1]  # remove PIN
+    run("f=pin&m=prof_set&p=1", handle=-1)
+    assert not store().has_pin("1")
+    state.numeric_answers = ["12", ""]
+    run("f=pin&m=prof_set&p=1", handle=-1)
+    assert state.dialogs[-1] == ("notification", "The PIN must be 4 digits")
+    state.numeric_answers = ["1234", "4321"]
+    run("f=pin&m=prof_set&p=1", handle=-1)
+    assert state.dialogs[-1] == ("notification", "The PINs do not match")
+    assert not store().has_pin("1")
+
+
+def test_delete_profile_turns_its_guide_off(kodi_env):
+    fake, base = kodi_env
+    pid = two_profiles(base)
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=prof_use&p=%s" % pid, handle=-1)
+    run("m=guide_on", handle=-1)
+    assert labels(run("m=guide"))[0] == "TV guide: on (Μαμά)"
+    state.yesno_answer = True
+    run("f=delete&m=prof_set&p=%s" % pid, handle=-1)
+    assert store().get(pid) is None and kodi.active_member_id() is None
+    assert instance_files() == [] and not os.path.exists(data_path("profiles/%s" % pid))
+    assert state.builtins[-1].startswith("Container.Update(") and "m%3Dprofiles" not in \
+        state.builtins[-1] and "m=profiles" in state.builtins[-1]
+
+
+def test_guide_follows_its_profile_not_the_active_one(kodi_env):
+    fake, base = kodi_env
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)  # profile 1 (tester) owns the guide
+    pid = store().create("Γιώργος", base, USER, PASSWORD, filter="UK")
+    run("m=prof_use&p=%s" % pid, handle=-1)
+    state.select_answer = 0
+    run(ctx_route(run("c=3&m=live")[0][1], "Add to list"), handle=-1)  # Γιώργος's list
+    m3u = data_path("guide/valtv.m3u")
+    with open(m3u, encoding="utf-8") as f:
+        assert "Favourites" not in f.read()  # not the guide's profile: guide untouched
+    assert guidectl.refresh(kodi.Context(), force=True) is True  # the service, Γιώργος active
+    with open(m3u, encoding="utf-8") as f:
+        text = f.read()
+    assert "GR | Ειδήσεις" in text and "UK | Sport" in text  # tester's (unfiltered) channels
+
+
+def test_profile_change_updates_its_guide(kodi_env):
+    state.pvr = {"enabled": True, "version": "21.11.0"}
+    state.yesno_answer = False
+    run("m=guide_on", handle=-1)
+    state.keyboard_queue = ["GR"]
+    run("f=filter&m=prof_set&p=1", handle=-1)
+    with open(data_path("guide/valtv.m3u"), encoding="utf-8") as f:
+        assert "UK | Sport" not in f.read()
+
+
+def test_views_are_per_profile(kodi_env):
+    fake, base = kodi_env
+    keep("movies", focus=500)
+    pid = two_profiles(base)
+    run("m=prof_use&p=%s" % pid, handle=-1)
+    state.builtins[:] = []
+    show_listing("c=10&m=vod")
+    run("c=10&m=vod")
+    assert set_views() == []
+    run("m=prof_use&p=1", handle=-1)
+    state.builtins[:] = []
+    run("c=10&m=vod")
+    assert set_views() == ["Container.SetViewMode(500)"]
+
+
+def test_no_profile_yet_deep_link_says_what_to_do(tmp_path, server):
+    state.reset(str(tmp_path))
+    run("c=1&m=live")
+    assert state.dialogs[-1] == ("ok", kodi.tr(32126)) and state.ended == [False]

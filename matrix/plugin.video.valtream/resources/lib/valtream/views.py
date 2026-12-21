@@ -53,12 +53,15 @@ def _date(ts, to_local):
 
 # ---- menus ----------------------------------------------------------------------------------
 
-def main_menu(tr, has_creds, guide_on=False):
+def main_menu(tr, has_creds, guide_on=False, member_name=None):
     settings = item(tr(S_SETTINGS), {"m": "settings"}, folder=False,
                     art={"icon": "DefaultAddonService.png"})
+    profile = item(tr(S_PROFILE_OF) % member_name, {"m": "who"},
+                   art={"icon": "DefaultUser.png"}) if member_name else None
     if not has_creds:
-        return [item(tr(S_ENTER_DETAILS), {"m": "settings"}, folder=False,
-                     art={"icon": "DefaultUser.png"}), settings]
+        first = item(tr(S_ADD_PROFILE), {"m": "prof_add"}, folder=False,
+                     art={"icon": "DefaultUser.png"})
+        return [first] + ([profile] if profile else []) + [settings]
     return [
         item("[B]%s[/B]" % tr(S_MY["live"]), {"m": "my", "k": "live"},
              art={"icon": "DefaultFavourites.png"}),
@@ -74,8 +77,7 @@ def main_menu(tr, has_creds, guide_on=False):
         item(tr(S_GUIDE_STATE_ON if guide_on else S_GUIDE), {"m": "guide"},
              art={"icon": "DefaultTVShows.png"}),
         item(tr(S_ACCOUNT), {"m": "account"}, folder=False, art={"icon": "DefaultUser.png"}),
-        settings,
-    ]
+    ] + ([profile] if profile else []) + [settings]
 
 
 def search_menu(tr):
@@ -84,8 +86,10 @@ def search_menu(tr):
             item(tr(S_SERIES), {"m": "search", "k": "series"}, art={"icon": "DefaultTVShows.png"})]
 
 
-def guide_menu(tr, active):
+def guide_menu(tr, active, owner_name=""):
     head = tr(S_GUIDE_STATE_ON if active else S_GUIDE_STATE_OFF)
+    if active and owner_name:
+        head = "%s (%s)" % (head, owner_name)
     items = [item(head, {"m": "noop"}, folder=False, art={"icon": "DefaultIconInfo.png"})]
     if active:
         items += [item(tr(S_GUIDE_OPEN), {"m": "guide_open"}, folder=False,
@@ -337,7 +341,7 @@ def add_list_context(tr, kind, items, sources, list_id=None):
 _MODE_VIEWS = {"": "menu", "cats": "categories", "live": "channels", "vod": "movies",
                "series": "tvshows", "seasons": "seasons", "episodes": "episodes",
                "cu": "channels", "cudays": "menu", "cuday": "programmes", "guide": "menu",
-               "my": "menu"}
+               "my": "menu", "who": "menu", "profiles": "menu", "prof_edit": "menu"}
 _KIND_VIEWS = {"live": "channels", "vod": "movies", "series": "tvshows"}
 
 
@@ -349,6 +353,11 @@ VIEW_TITLES = {"menu": 32260, "categories": 32261, "channels": 32262, "movies": 
 VIEW_ORDER = ("categories", "channels", "movies", "tvshows", "seasons", "episodes",
               "programmes", "menu")
 S_VIEW_DEFAULT, S_VIEW_KEEP_HERE, S_VIEW_SAMPLE = 32252, 32253, 32254
+S_PROFILE_OF, S_NEW_PROFILE, S_MANAGE_PROFILES, S_ADD_PROFILE = 32317, 32318, 32319, 32333
+S_P_NAME, S_P_SERVER, S_P_USER, S_P_PASS, S_P_FMT, S_P_FILTER, S_P_ADULT, S_P_PIN = (
+    32320, 32321, 32322, 32323, 32324, 32325, 32326, 32327)
+S_P_TEST, S_P_DELETE, S_P_ALL = 32328, 32329, 32330
+S_FMT_TS, S_FMT_HLS = 30005, 30006
 
 
 def views_menu(tr, names):
@@ -385,3 +394,56 @@ def view_kind(params):
     if mode == "mylist" or (mode == "search" and params.get("q")):
         return _KIND_VIEWS.get(params.get("k"), "menu")
     return _MODE_VIEWS.get(mode, "menu")
+
+
+# ---- family profiles ---------------------------------------------------------------------------
+
+def _profile_label(tr, p):
+    return "%s  [COLOR %s]PIN[/COLOR]" % (p["name"], GREY) if p.get("pin") else p["name"]
+
+
+def picker(tr, profiles, can_add):
+    """'Who's watching?'"""
+    out = [item(_profile_label(tr, p), {"m": "prof_use", "p": p["id"]}, folder=False,
+                art={"icon": "DefaultUser.png", "thumb": "DefaultUser.png"})
+           for p in profiles]
+    if can_add:
+        out.append(item("[B]+ %s[/B]" % tr(S_NEW_PROFILE), {"m": "prof_add"}, folder=False,
+                        art={"icon": "DefaultAddSource.png"}))
+    out.append(item(tr(S_MANAGE_PROFILES), {"m": "profiles"},
+                    art={"icon": "DefaultAddonService.png"}))
+    return out
+
+
+def manage_profiles(tr, profiles, can_add):
+    out = [item(_profile_label(tr, p), {"m": "prof_edit", "p": p["id"]},
+                art={"icon": "DefaultUser.png", "thumb": "DefaultUser.png"})
+           for p in profiles]
+    if can_add:
+        out.append(item("[B]+ %s[/B]" % tr(S_NEW_PROFILE), {"m": "prof_add"}, folder=False,
+                        art={"icon": "DefaultAddSource.png"}))
+    return out
+
+
+def profile_fields(tr, p, server_base):
+    """The edit screen of one profile. The password is never shown."""
+    def row(sid, value, field):
+        label = "%s: [COLOR %s]%s[/COLOR]" % (tr(sid), GREY, value) if value is not None \
+            else tr(sid)
+        return item(label, {"m": "prof_set", "p": p["id"], "f": field}, folder=False,
+                    art={"icon": "DefaultAddonService.png"})
+    yes, no = tr(S_YES), tr(S_NO)
+    return [
+        row(S_P_NAME, p["name"], "name"),
+        row(S_P_SERVER, server_base or "-", "server"),
+        row(S_P_USER, p.get("username") or "-", "username"),
+        row(S_P_PASS, "\u2022" * 6 if p.get("password") else "-", "password"),
+        row(S_P_FMT, tr(S_FMT_HLS if p.get("fmt") == "m3u8" else S_FMT_TS), "fmt"),
+        row(S_P_FILTER, p.get("filter") or tr(S_P_ALL), "filter"),
+        row(S_P_ADULT, yes if p.get("hide_adult", True) else no, "hide_adult"),
+        row(S_P_PIN, yes if p.get("pin") else no, "pin"),
+        row(S_P_TEST, None, "test"),
+        item("[COLOR FFE57373]%s[/COLOR]" % tr(S_P_DELETE),
+             {"m": "prof_set", "p": p["id"], "f": "delete"}, folder=False,
+             art={"icon": "DefaultAddonNone.png"}),
+    ]

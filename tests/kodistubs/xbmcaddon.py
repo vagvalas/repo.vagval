@@ -8,6 +8,9 @@ class Addon(object):
     def getSetting(self, key):
         return state.settings.get(key, "")
 
+    def setSetting(self, key, value):
+        state.settings[key] = value
+
     def getLocalizedString(self, sid):
         if sid not in STRINGS:
             state.missing_strings.append(sid)

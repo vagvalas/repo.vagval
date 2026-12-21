@@ -10,7 +10,7 @@ msgstr ""
 "Language: en_GB\n"
 
 msgctxt "#30000"
-msgid "Account"
+msgid "Profiles"
 msgstr ""
 
 msgctxt "#30001"
@@ -382,7 +382,7 @@ msgid "TV guide turned off"
 msgstr ""
 
 msgctxt "#32126"
-msgid "Enter your server, username and password in the settings first."
+msgid "Add a profile with your provider's details first."
 msgstr ""
 
 msgctxt "#32127"
@@ -571,4 +571,144 @@ msgstr ""
 
 msgctxt "#32267"
 msgid "Catch-up programmes"
+msgstr ""
+
+msgctxt "#30141"
+msgid "Add, change or delete the family profiles: name, provider login, category filter, adult categories and PIN."
+msgstr ""
+
+msgctxt "#32301"
+msgid "Profile 1"
+msgstr ""
+
+msgctxt "#32302"
+msgid "Profile name (e.g. Mom)"
+msgstr ""
+
+msgctxt "#32303"
+msgid "Login for the new profile"
+msgstr ""
+
+msgctxt "#32304"
+msgid "New login details"
+msgstr ""
+
+msgctxt "#32305"
+msgid "Val TV keeps up to 9 profiles."
+msgstr ""
+
+msgctxt "#32306"
+msgid "Save the profile anyway?"
+msgstr ""
+
+msgctxt "#32307"
+msgid "Lock this profile with a 4-digit PIN?"
+msgstr ""
+
+msgctxt "#32308"
+msgid "Profile \"%s\" ready"
+msgstr ""
+
+msgctxt "#32309"
+msgid "Same provider as: %s"
+msgstr ""
+
+msgctxt "#32310"
+msgid "PIN for %s"
+msgstr ""
+
+msgctxt "#32311"
+msgid "Wrong PIN"
+msgstr ""
+
+msgctxt "#32312"
+msgid "New PIN (4 digits)"
+msgstr ""
+
+msgctxt "#32313"
+msgid "Enter the PIN again"
+msgstr ""
+
+msgctxt "#32314"
+msgid "The PINs do not match"
+msgstr ""
+
+msgctxt "#32315"
+msgid "The PIN must be 4 digits"
+msgstr ""
+
+msgctxt "#32316"
+msgid "Delete the profile \"%s\" with its lists?"
+msgstr ""
+
+msgctxt "#32317"
+msgid "Profile: %s"
+msgstr ""
+
+msgctxt "#32318"
+msgid "New profile"
+msgstr ""
+
+msgctxt "#32319"
+msgid "Manage profiles"
+msgstr ""
+
+msgctxt "#32320"
+msgid "Name"
+msgstr ""
+
+msgctxt "#32321"
+msgid "Server"
+msgstr ""
+
+msgctxt "#32322"
+msgid "Username"
+msgstr ""
+
+msgctxt "#32323"
+msgid "Password"
+msgstr ""
+
+msgctxt "#32324"
+msgid "Stream format"
+msgstr ""
+
+msgctxt "#32325"
+msgid "Category filter"
+msgstr ""
+
+msgctxt "#32326"
+msgid "Hide adult categories"
+msgstr ""
+
+msgctxt "#32327"
+msgid "PIN"
+msgstr ""
+
+msgctxt "#32328"
+msgid "Test connection"
+msgstr ""
+
+msgctxt "#32329"
+msgid "Delete profile"
+msgstr ""
+
+msgctxt "#32330"
+msgid "all categories"
+msgstr ""
+
+msgctxt "#32331"
+msgid "Change PIN"
+msgstr ""
+
+msgctxt "#32332"
+msgid "Remove PIN"
+msgstr ""
+
+msgctxt "#32333"
+msgid "Add a profile"
+msgstr ""
+
+msgctxt "#32334"
+msgid "Profile deleted"
 msgstr ""

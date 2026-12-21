@@ -175,6 +175,16 @@ def _ensure_pvr(interactive, monitor):
 
 # ---- public ----------------------------------------------------------------------------------
 
+def guide_owner(ctx):
+    """The profile whose channels are in the TV guide (None before 1.2 or when off)."""
+    return load_state(ctx).get("profile")
+
+
+def owns_guide(ctx):
+    owner = guide_owner(ctx)
+    return owner is None or owner == ctx.member_id
+
+
 def is_on(ctx):
     state = load_state(ctx)
     if not state.get("instance"):
@@ -197,7 +207,7 @@ def lists_changed(ctx):
     "Update TV guide now" applies it at once. When the guide files are busy, a flag tells the
     service to do it on its next round. Never fails the list action."""
     try:
-        if not is_on(ctx):
+        if not is_on(ctx) or not owns_guide(ctx):
             return False
         monitor = xbmc.Monitor()
         lock = _Lock(ctx)
@@ -266,7 +276,8 @@ def enable(ctx, interactive=True):
         progress.update(60, kodi.NAME, tr(32128))
         _apply(ctx, monitor, num, True, m3u)
         _save_state(ctx, {"instance": num, "fingerprint": ctx.fingerprint(),
-                          "refreshed": time.time(), "channels": count})
+                          "refreshed": time.time(), "channels": count,
+                          "profile": ctx.member_id})
     finally:
         progress.close()
         lock.release()
@@ -311,6 +322,8 @@ def refresh(ctx, settings_changed=False, now=None, force=False):
     """
     now = time.time() if now is None else now
     state = load_state(ctx)
+    if state.get("profile") and state["profile"] != ctx.member_id:
+        ctx.use(state["profile"])  # the guide shows its own profile's channels
     if not state.get("instance") or not ctx.creds.complete():
         return False
     age = now - float(state.get("refreshed") or 0)

@@ -5,12 +5,27 @@ providers or credentials: you bring your own.
 
 ## Setup
 1. Install it from repository.vagval.
-2. Open **Val TV → Enter your login details** and fill in:
+2. Open **Val TV → Add a profile**. Type a name, then your provider's details:
    - **Server address**, e.g. `http://example.com:8080`. You can also paste your provider's whole
      `get.php?username=…&password=…` link: the username and password are taken from it.
    - **Username** and **Password**.
-3. Optional: **Display → Category filter**, e.g. `GR, Greek`, to see only the categories that
-   start with those words. Adult categories are hidden by default.
+3. Optional: a 4-digit PIN for the profile.
+
+## Profiles
+- Up to 9 profiles, e.g. dad, mom and son. With two or more, Val TV opens with "Who's watching?".
+  **Profile: <name>** in the main menu switches.
+- **Each profile has its own:**
+  - provider login; a new profile can use "Same provider as…" instead of typing the details
+    again;
+  - stream format, category filter (e.g. `GR, Greek`) and "hide adult categories" (on by
+    default);
+  - lists and views.
+- **PIN:** asked when the profile is chosen and before it is changed or deleted, once per Kodi
+  session. It is stored as a salted hash. A forgotten PIN can only be cleared by deleting
+  `userdata/addon_data/plugin.video.valtream/profiles.json`; all profiles then have to be added
+  again.
+- **Managing:** from the picker, or Settings → Profiles → **Manage profiles**.
+- **Upgrading from 1.1:** your login, lists and views become the first profile.
 
 ## What it does
 - **My channels, My movies, My series** at the top of the main menu:
@@ -19,7 +34,7 @@ providers or credentials: you bring your own.
   - **Add to list…** in the menu of every channel, movie and series (long press OK or right
     click);
   - inside a list, Remove, Move up and Move down.
-  - Lists are kept on the device for each provider account.
+  - Lists are kept on the device, for each profile.
 - **Views:** Settings → Display → **Set up views** lists each kind of screen with its view.
   Open one, pick a view in the skin's side menu (View options), then press the first item,
   "Pick a view… press here to keep it". For example, List for categories (countries, years)
@@ -35,6 +50,7 @@ providers or credentials: you bring your own.
   - Turn it on from the main menu or from **Settings → TV guide**. Val TV installs PVR IPTV
     Simple Client if needed and adds an instance called "Val TV".
   - It leaves any other IPTV Simple instances alone.
+  - The guide shows the channels of the profile that turned it on.
   - The channel list follows your category filter and is refreshed every 12 hours.
   - Your channel lists become channel groups in the guide, including channels whose category
     the filter hides. A list change shows up within the hour, or at once with **Update TV
@@ -43,7 +59,7 @@ providers or credentials: you bring your own.
 - **Account:** status, expiry date and connections.
 
 ## Privacy
-- Your login is stored only in Kodi's settings for this addon, on this device.
+- Logins are stored only on this device, in Val TV's data folder (`profiles.json`).
 - Val TV never writes your password or stream URLs with credentials to the Kodi log. Kodi
   favourites and resume points hold only stream ids.
 - When the TV guide is on, two files hold URLs with your login, like any IPTV Simple

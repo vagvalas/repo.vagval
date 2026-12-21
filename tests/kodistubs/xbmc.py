@@ -45,15 +45,18 @@ class Monitor(object):
 
 
 class Keyboard(object):
-    def __init__(self, default="", heading=""):
+    def __init__(self, default="", heading="", hidden=False):
         self.heading = heading
+        self.hidden = hidden
+        self.text = None
         state.keyboard_defaults.append(default)
 
     def doModal(self):
-        state.dialogs.append(("keyboard", self.heading))
+        state.dialogs.append(("keyboard", self.heading, self.hidden))
+        self.text = state.keyboard_queue.pop(0) if state.keyboard_queue else state.keyboard_text
 
     def isConfirmed(self):
-        return state.keyboard_text is not None
+        return self.text is not None
 
     def getText(self):
-        return state.keyboard_text or ""
+        return self.text or ""

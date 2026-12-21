@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """plugin:// entry point: maps the 'm' parameter to a screen or an action."""
 import os
+import shutil
 import time
 
 import xbmc
@@ -9,6 +10,7 @@ import xbmcplugin
 from . import catalog, epg, guidectl, kodi, views, xtream
 from .kodi import tr
 from .mylists import ReadOnly
+from .profiles import MAX_PROFILES
 
 S = xbmcplugin
 SORT_LIVE = (S.SORT_METHOD_UNSORTED, S.SORT_METHOD_LABEL)
@@ -21,7 +23,8 @@ RECENT_MAX = 200
 
 def main(p, ctx):
     on = guidectl.is_on(ctx) if ctx.has_creds() else False
-    p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on), cache=False)
+    name = ctx.member["name"] if ctx.member else None
+    p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on, member_name=name), cache=False)
 
 
 def cats(p, ctx):
@@ -122,7 +125,9 @@ def search(p, ctx):
 
 
 def guide(p, ctx):
-    p.render(views.guide_menu(tr, guidectl.is_on(ctx)), cache=False)
+    owner = ctx.profiles.get(guidectl.guide_owner(ctx) or "")
+    p.render(views.guide_menu(tr, guidectl.is_on(ctx), owner["name"] if owner else ""),
+             cache=False)
 
 
 def my(p, ctx):
@@ -315,16 +320,264 @@ def noop(p, ctx):
     pass
 
 
+# ---- family profiles ---------------------------------------------------------------------------
+
+PROFILE_FIELDS_FOR_GUIDE = ("server", "username", "password", "fmt", "filter", "hide_adult")
+
+
+def _unlock(ctx, pid):
+    """True when the profile has no PIN, was unlocked in this Kodi session, or the right PIN
+    is typed now."""
+    member = ctx.profiles.get(pid)
+    if member is None:
+        return False
+    if not member.get("pin") or kodi.is_unlocked(pid):
+        return True
+    pin = kodi.ask_pin(tr(32310) % member["name"])
+    if pin is None:
+        return False
+    if not ctx.profiles.check_pin(pid, pin):
+        kodi.notify(tr(32311), error=True)
+        return False
+    kodi.mark_unlocked(pid)
+    return True
+
+
+def _activate(ctx, pid):
+    kodi.set_active_member(pid)
+    ctx.profiles.set_last(pid)
+    ctx.use(pid)
+    kodi.use_views_file(ctx.views_path())
+
+
+def _resolve_member(p, ctx, mode):
+    """No profile chosen in this Kodi session yet. Returns True to go on with ``mode``."""
+    members = ctx.profiles.profiles()
+    if not members:
+        if mode == "":
+            return True  # the main menu offers "Add a profile"
+        kodi.ok(tr(32126))
+        _fail(p, mode)
+        return False
+    if mode == "" and len(members) > 1:
+        who(p, ctx)  # "Who's watching?"
+        return False
+    pid = members[0]["id"] if len(members) == 1 else ctx.profiles.last()
+    if _unlock(ctx, pid):
+        _activate(ctx, pid)
+        return True
+    if mode == "":
+        who(p, ctx)
+    else:
+        _fail(p, mode)
+    return False
+
+
+def who(p, ctx):
+    members = ctx.profiles.profiles()
+    p.render(views.picker(tr, members, len(members) < MAX_PROFILES), cache=False)
+
+
+def profiles_screen(p, ctx):
+    members = ctx.profiles.profiles()
+    p.render(views.manage_profiles(tr, members, len(members) < MAX_PROFILES), cache=False)
+
+
+def profile_edit(p, ctx):
+    pid = p.params.get("p", "")
+    member = ctx.profiles.get(pid)
+    if member is None or not _unlock(ctx, pid):
+        p.fail()
+        return
+    try:
+        base = xtream.normalize_server(member["server"])[0]
+    except xtream.XtreamError:
+        base = member["server"]
+    p.render(views.profile_fields(tr, member, base), cache=False)
+
+
+def profile_use(p, ctx):
+    pid = p.params.get("p", "")
+    if _unlock(ctx, pid):
+        _activate(ctx, pid)
+        xbmc.executebuiltin("Container.Update(%s,replace)" % p.base)
+
+
+def _new_pin(ctx, pid):
+    first = kodi.ask_pin(tr(32312))
+    if first is None:
+        return False
+    if not (len(first) == 4 and first.isdigit()):
+        kodi.notify(tr(32315), error=True)
+        return False
+    if kodi.ask_pin(tr(32313)) != first:
+        kodi.notify(tr(32314), error=True)
+        return False
+    ctx.profiles.set_pin(pid, first)
+    kodi.mark_unlocked(pid)
+    return True
+
+
+def _ask_login():
+    """(server, username, password) typed by the user, or None when cancelled."""
+    server = kodi.keyboard(tr(30001), "http://")
+    if not server:
+        return None
+    try:
+        _base, link_user, link_pass = xtream.normalize_server(server)
+    except xtream.XtreamError:
+        kodi.ok(tr(32104))
+        return None
+    username = link_user or kodi.keyboard(tr(30002))
+    if not username:
+        return None
+    password = link_pass or kodi.keyboard(tr(30003), hidden=True)
+    if not password:
+        return None
+    return server, username, password
+
+
+def _login_ok(ctx, server, username, password):
+    """Try the login; a failure may still be saved if the user says so."""
+    try:
+        client = xtream.XtreamClient(xtream.Credentials(server, username, password),
+                                     ctx._fetch, user_agent=ctx.custom_ua or xbmc.getUserAgent(),
+                                     timeout=ctx.timeout)
+        client.login()
+        return True
+    except xtream.XtreamError as err:
+        return kodi.yesno("%s\n\n%s" % (kodi.error_text(err), tr(32306)))
+
+
+def profile_add(p, ctx):
+    members = ctx.profiles.profiles()
+    if len(members) >= MAX_PROFILES:
+        kodi.ok(tr(32305))
+        return
+    name = kodi.keyboard(tr(32302))
+    if not name:
+        return
+    login, fmt = None, "ts"
+    if members:
+        options = [tr(32309) % m["name"] for m in members] + [tr(32304)]
+        choice = kodi.select(tr(32303), options)
+        if choice < 0:
+            return
+        if choice < len(members):
+            src = members[choice]
+            login, fmt = (src["server"], src["username"], src["password"]), src["fmt"]
+    if login is None:
+        login = _ask_login()
+        if login is None or not _login_ok(ctx, *login):
+            return
+    pid = ctx.profiles.create(name, login[0], login[1], login[2], fmt=fmt)
+    if kodi.yesno(tr(32307)):
+        _new_pin(ctx, pid)
+    kodi.mark_unlocked(pid)  # whoever made it knows its PIN
+    if ctx.member is None:
+        _activate(ctx, pid)
+    kodi.notify(tr(32308) % name)
+    xbmc.executebuiltin("Container.Refresh")
+
+
+def profile_set(p, ctx):
+    pid, field = p.params.get("p", ""), p.params.get("f", "")
+    member = ctx.profiles.get(pid)
+    if member is None or not _unlock(ctx, pid):
+        return
+    store = ctx.profiles
+    if field == "name":
+        value = kodi.keyboard(tr(32320), member["name"])
+        if value:
+            store.update(pid, name=value)
+    elif field == "server":
+        value = kodi.keyboard(tr(30001), member["server"])
+        if not value:
+            return
+        try:
+            _base, link_user, link_pass = xtream.normalize_server(value)
+        except xtream.XtreamError:
+            kodi.ok(tr(32104))
+            return
+        changes = {"server": value}
+        if link_user and link_pass:
+            changes.update(username=link_user, password=link_pass)
+        store.update(pid, **changes)
+    elif field == "username":
+        value = kodi.keyboard(tr(30002), member["username"])
+        if value:
+            store.update(pid, username=value)
+    elif field == "password":
+        value = kodi.keyboard(tr(30003), hidden=True)
+        if value:
+            store.update(pid, password=value)
+    elif field == "fmt":
+        store.update(pid, fmt="ts" if member["fmt"] == "m3u8" else "m3u8")
+    elif field == "filter":
+        value = kodi.keyboard(tr(32325), member["filter"], allow_empty=True)
+        if value is not None:
+            store.update(pid, filter=value)
+    elif field == "hide_adult":
+        store.update(pid, hide_adult=not member["hide_adult"])
+    elif field == "pin":
+        if member.get("pin"):
+            choice = kodi.select(tr(32327), [tr(32331), tr(32332)])
+            if choice == 0:
+                _new_pin(ctx, pid)
+            elif choice == 1:
+                store.set_pin(pid, None)
+        else:
+            _new_pin(ctx, pid)
+    elif field == "test":
+        other = kodi.Context(ctx._fetch, member_id=pid)
+        other.check_creds()
+        acc = other.client.login()
+        if acc.get("exp_date"):
+            kodi.ok(tr(32110) % views._date(acc["exp_date"], time.localtime))
+        else:
+            kodi.ok(tr(32111))
+        return
+    elif field == "delete":
+        _delete_profile(p, ctx, member)
+        return
+    if field in PROFILE_FIELDS_FOR_GUIDE and guidectl.guide_owner(ctx) == pid:
+        try:
+            guidectl.refresh(kodi.Context(ctx._fetch, member_id=pid), settings_changed=True)
+        except Exception as err:  # noqa: BLE001 - the profile change itself is done
+            ctx.log("guide update after a profile change failed: %s" % type(err).__name__)
+    xbmc.executebuiltin("Container.Refresh")
+
+
+def _delete_profile(p, ctx, member):
+    pid = member["id"]
+    if not kodi.yesno(tr(32316) % member["name"]):
+        return
+    if guidectl.guide_owner(ctx) == pid:
+        guidectl.disable(ctx)
+    ctx.profiles.delete(pid)
+    shutil.rmtree(ctx.member_dir(pid), ignore_errors=True)
+    kodi.forget_unlocked(pid)
+    if kodi.active_member_id() == pid:
+        kodi.set_active_member(None)
+    kodi.notify(tr(32334))
+    xbmc.executebuiltin("Container.Update(%s,replace)" % p.url({"m": "profiles"}))
+
+
 LISTINGS = {"": main, "cats": cats, "live": live, "vod": vod, "series": series,
             "seasons": seasons, "episodes": episodes, "cu": catchup, "cudays": catchup_days,
             "cuday": catchup_day, "search": search, "guide": guide, "my": my, "mylist": mylist,
-            "views": views_screen, "viewpick": view_pick}
+            "views": views_screen, "viewpick": view_pick, "who": who,
+            "profiles": profiles_screen, "prof_edit": profile_edit}
 ACTIONS = {"settings": settings, "account": account, "test": test, "epg": programme,
            "vodinfo": vod_info, "clear_cache": clear_cache, "guide_on": guide_on,
            "guide_off": guide_off, "guide_open": guide_open, "noop": noop,
            "list_new": list_new, "list_ren": list_rename, "list_del": list_delete,
            "list_add": list_add, "list_rm": list_remove, "list_mv": list_move,
-           "views_reset": views_reset, "viewsave": view_save}
+           "views_reset": views_reset, "viewsave": view_save, "prof_use": profile_use,
+           "prof_add": profile_add, "prof_set": profile_set}
+# These work before a profile is chosen (they choose, make or change profiles).
+NO_PROFILE_NEEDED = ("who", "profiles", "prof_edit", "prof_use", "prof_add", "prof_set",
+                     "settings", "clear_cache", "noop")
 
 
 def run(argv, fetch=None):
@@ -333,6 +586,10 @@ def run(argv, fetch=None):
     ctx = None
     try:
         ctx = kodi.Context(fetch)
+        if ctx.member is None and mode not in NO_PROFILE_NEEDED:
+            if not _resolve_member(p, ctx, mode):
+                return
+        kodi.use_views_file(ctx.views_path())
         if mode == "play":
             play(p, ctx)
         elif mode in ACTIONS:

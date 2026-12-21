@@ -16,6 +16,7 @@ import xbmcvfs
 from . import catalog, views, xtream
 from .cache import FileCache
 from .mylists import ListStore
+from .profiles import ProfileStore
 
 ADDON_ID = "plugin.video.valtream"
 NAME = "Val TV"
@@ -72,12 +73,14 @@ def select(heading, options):
     return xbmcgui.Dialog().select(heading, options)
 
 
-def keyboard(heading, default=""):
-    kb = xbmc.Keyboard(default, heading)
+def keyboard(heading, default="", hidden=False, allow_empty=False):
+    """The typed text; None when cancelled (or empty, unless allow_empty)."""
+    kb = xbmc.Keyboard(default, heading, hidden)
     kb.doModal()
     if not kb.isConfirmed():
         return None
-    return kb.getText().strip() or None
+    text = kb.getText().strip()
+    return text if (text or allow_empty) else None
 
 
 def error_text(err):
@@ -90,33 +93,132 @@ def error_text(err):
 
 # ---- context: settings + data -----------------------------------------------------------------
 
+HOME = 10000
+PROP_ACTIVE = "valtream.profile"
+PROP_UNLOCKED = "valtream.unlocked"
+OLD_SETTINGS = ("server", "username", "password", "stream_format", "category_filter",
+                "hide_adult")
+
+
+def _home():
+    return xbmcgui.Window(HOME)
+
+
+def active_member_id():
+    return _home().getProperty(PROP_ACTIVE) or None
+
+
+def set_active_member(pid):
+    if pid:
+        _home().setProperty(PROP_ACTIVE, pid)
+    else:
+        _home().clearProperty(PROP_ACTIVE)
+
+
+def is_unlocked(pid):
+    return ("," + pid + ",") in (_home().getProperty(PROP_UNLOCKED) or ",")
+
+
+def mark_unlocked(pid):
+    if not is_unlocked(pid):
+        current = _home().getProperty(PROP_UNLOCKED) or ","
+        _home().setProperty(PROP_UNLOCKED, current + pid + ",")
+
+
+def forget_unlocked(pid):
+    current = _home().getProperty(PROP_UNLOCKED) or ","
+    _home().setProperty(PROP_UNLOCKED, current.replace("," + pid + ",", ","))
+
+
+def ask_pin(heading):
+    """A hidden 4-digit entry. Returns the digits, or None when cancelled."""
+    value = xbmcgui.Dialog().numeric(0, heading, "", True)
+    return value or None
+
+
 class Context(object):
-    def __init__(self, fetch=None):
+    """Settings, the active family profile and its data. ``member_id`` overrides the profile
+    chosen in this Kodi session (the service uses the TV guide's profile)."""
+
+    def __init__(self, fetch=None, member_id=None):
         a = addon()
         get = a.getSetting
         self.addon = a
-        self.bad_server = False
-        try:
-            self.creds = xtream.Credentials(get("server"), get("username"), get("password"))
-        except xtream.XtreamError:
-            self.bad_server = True
-            self.creds = xtream.Credentials("", get("username"), get("password"))
-        self.fmt = "m3u8" if get("stream_format") == "1" else "ts"
-        self.words = catalog.parse_filter(get("category_filter"))
-        self.hide_adult = get("hide_adult") != "false"
+        self._fetch = fetch
+        self.profile = translate(a.getAddonInfo("profile"))  # the add-on's data folder
+        self.profiles = ProfileStore(os.path.join(self.profile, "profiles.json"))
+        self._migrate(a)
         self.show_now = get("now_playing") != "false"
         self.custom_ua = get("user_agent").strip()
         try:
             self.timeout = max(5, int(get("timeout") or 20))
         except ValueError:
             self.timeout = 20
-        self.profile = translate(a.getAddonInfo("profile"))
+        self.use(member_id if member_id is not None else active_member_id())
+
+    def use(self, member_id):
+        """Switch this context to a profile (or to none)."""
+        self.member = self.profiles.get(member_id) if member_id else None
+        m = self.member or {}
+        self.bad_server = False
+        try:
+            self.creds = xtream.Credentials(m.get("server", ""), m.get("username", ""),
+                                            m.get("password", ""))
+        except xtream.XtreamError:
+            self.bad_server = True
+            self.creds = xtream.Credentials("", m.get("username", ""), m.get("password", ""))
+        self.fmt = m.get("fmt") or "ts"
+        self.words = catalog.parse_filter(m.get("filter", ""))
+        self.hide_adult = m.get("hide_adult", True) is not False
         ua = self.custom_ua or xbmc.getUserAgent()
-        self.client = xtream.XtreamClient(self.creds, fetch, user_agent=ua, timeout=self.timeout)
+        self.client = xtream.XtreamClient(self.creds, self._fetch, user_agent=ua,
+                                          timeout=self.timeout)
         self.cache = FileCache(os.path.join(self.profile, "cache", self.creds.account_key()))
 
+    @property
+    def member_id(self):
+        return self.member["id"] if self.member else None
+
+    def member_dir(self, member_id=None):
+        return os.path.join(self.profile, "profiles", member_id or self.member_id or "none")
+
+    def views_path(self):
+        return os.path.join(self.member_dir(), "views.json")
+
+    def _migrate(self, a):
+        """1.1.x kept one login in the settings: it becomes profile 1, with its lists and
+        views, and the old settings are cleared so the password is stored only once."""
+        old = dict((k, a.getSetting(k)) for k in OLD_SETTINGS)
+        if not (old["server"] or old["username"] or old["password"]):
+            return
+        pid = self.profiles.migrate(old, tr(32301))
+        if pid:
+            try:
+                key = xtream.Credentials(old["server"], old["username"],
+                                         old["password"]).account_key()
+                moves = [(os.path.join(self.profile, "lists", key + ".json"), "lists.json"),
+                         (os.path.join(self.profile, "views.json"), "views.json")]
+                os.makedirs(self.member_dir(pid), exist_ok=True)
+                for src, name in moves:
+                    if os.path.exists(src):
+                        os.replace(src, os.path.join(self.member_dir(pid), name))
+                state_path = os.path.join(self.profile, "guide", "state.json")
+                if os.path.exists(state_path):
+                    with open(state_path, "r", encoding="utf-8") as f:
+                        state = json.load(f)
+                    if isinstance(state, dict) and not state.get("profile"):
+                        state["profile"] = pid
+                        with open(state_path, "w", encoding="utf-8") as f:
+                            json.dump(state, f)
+            except (OSError, ValueError, xtream.XtreamError) as err:
+                log("moving the 1.1 lists to profile %s failed: %s" % (pid, type(err).__name__))
+            log("the old login is now profile %s" % pid)
+        if pid or self.profiles.profiles():
+            for k in ("server", "username", "password", "category_filter"):
+                a.setSetting(k, "")
+
     def has_creds(self):
-        return self.creds.complete() or self.bad_server
+        return self.member is not None and (self.creds.complete() or self.bad_server)
 
     def check_creds(self):
         if self.bad_server:
@@ -135,8 +237,7 @@ class Context(object):
         return value
 
     def lists(self):
-        path = os.path.join(self.profile, "lists", self.creds.account_key() + ".json")
-        return ListStore(path, default_name=tr(32203))
+        return ListStore(os.path.join(self.member_dir(), "lists.json"), default_name=tr(32203))
 
     def find_item(self, kind, item_id, category_id=None):
         """A channel, movie or series as listed by the provider (for list snapshots)."""
@@ -283,8 +384,17 @@ def _set_info(li, info):
 
 # ---- saved skin views --------------------------------------------------------------------
 
+_VIEWS = {"path": None}
+
+
+def use_views_file(path):
+    """Views belong to the active profile; the router points us at its file."""
+    _VIEWS["path"] = path
+
+
 def _views_path():
-    return os.path.join(translate(addon().getAddonInfo("profile")), "views.json")
+    return _VIEWS["path"] or os.path.join(translate(addon().getAddonInfo("profile")),
+                                          "views.json")
 
 
 def load_views():

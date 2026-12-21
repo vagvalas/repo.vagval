@@ -1,3 +1,16 @@
+v1.2.0 (2026-12-21)
+- New: family profiles, up to 9 (e.g. dad, mom, son). With two or more, Val TV opens with
+  "Who's watching?"; "Profile: <name>" in the main menu switches.
+- Each profile has its own provider login (or shares one: "Same provider as..."), category
+  filter, adult-category switch, lists, favourites and views.
+- Optional 4-digit PIN per profile, asked when choosing it and before changing or deleting it
+  (once per Kodi session). Stored hashed, never as plain text.
+- Manage profiles from the picker or Settings > Profiles > Manage profiles.
+- Your 1.1 login, lists and views become the first profile automatically.
+- The TV guide follows the profile that turned it on.
+- Νέο: προφίλ για όλη την οικογένεια (έως 9), «Ποιος βλέπει;», δικά του στοιχεία, λίστες,
+  προβολές και φίλτρα σε κάθε προφίλ, και προαιρετικό PIN.
+
 v1.1.0 (2026-12-21)
 - New: "My channels", "My movies" and "My series" at the top of the main menu.
 - Make your own lists (each kind starts with "Favourites"); rename and delete them.

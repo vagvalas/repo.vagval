@@ -51,6 +51,10 @@ class State(object):
         self.select_answer = -1
         self.keyboard_defaults = []
         self.addon_root = ADDON_ROOT
+        self.props = {}
+        self.numeric_answers = []
+        self.select_answers = []
+        self.keyboard_queue = []
 
     # JSON-RPC as Kodi would answer it for pvr.iptvsimple
     def jsonrpc(self, raw):

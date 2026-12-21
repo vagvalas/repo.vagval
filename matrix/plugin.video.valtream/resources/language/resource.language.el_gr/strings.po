@@ -10,8 +10,8 @@ msgstr ""
 "Language: el_GR\n"
 
 msgctxt "#30000"
-msgid "Account"
-msgstr "Λογαριασμός"
+msgid "Profiles"
+msgstr "Προφίλ"
 
 msgctxt "#30001"
 msgid "Server address"
@@ -382,8 +382,8 @@ msgid "TV guide turned off"
 msgstr "Ο οδηγός TV απενεργοποιήθηκε"
 
 msgctxt "#32126"
-msgid "Enter your server, username and password in the settings first."
-msgstr "Βάλε πρώτα στις ρυθμίσεις τον server, το όνομα χρήστη και τον κωδικό."
+msgid "Add a profile with your provider's details first."
+msgstr "Πρόσθεσε πρώτα ένα προφίλ με τα στοιχεία του παρόχου σου."
 
 msgctxt "#32127"
 msgid "No channels to show. Check the category filter in the settings."
@@ -572,3 +572,143 @@ msgstr "Επεισόδια"
 msgctxt "#32267"
 msgid "Catch-up programmes"
 msgstr "Εκπομπές catch-up"
+
+msgctxt "#30141"
+msgid "Add, change or delete the family profiles: name, provider login, category filter, adult categories and PIN."
+msgstr "Πρόσθεσε, άλλαξε ή σβήσε τα προφίλ της οικογένειας: όνομα, στοιχεία παρόχου, φίλτρο κατηγοριών, ακατάλληλες κατηγορίες και PIN."
+
+msgctxt "#32301"
+msgid "Profile 1"
+msgstr "Προφίλ 1"
+
+msgctxt "#32302"
+msgid "Profile name (e.g. Mom)"
+msgstr "Όνομα προφίλ (π.χ. Μαμά)"
+
+msgctxt "#32303"
+msgid "Login for the new profile"
+msgstr "Στοιχεία για το νέο προφίλ"
+
+msgctxt "#32304"
+msgid "New login details"
+msgstr "Νέα στοιχεία σύνδεσης"
+
+msgctxt "#32305"
+msgid "Val TV keeps up to 9 profiles."
+msgstr "Το Val TV κρατάει μέχρι 9 προφίλ."
+
+msgctxt "#32306"
+msgid "Save the profile anyway?"
+msgstr "Να αποθηκευτεί το προφίλ έτσι κι αλλιώς;"
+
+msgctxt "#32307"
+msgid "Lock this profile with a 4-digit PIN?"
+msgstr "Να κλειδώνει αυτό το προφίλ με τετραψήφιο PIN;"
+
+msgctxt "#32308"
+msgid "Profile \"%s\" ready"
+msgstr "Το προφίλ «%s» είναι έτοιμο"
+
+msgctxt "#32309"
+msgid "Same provider as: %s"
+msgstr "Ίδιος πάροχος με: %s"
+
+msgctxt "#32310"
+msgid "PIN for %s"
+msgstr "PIN για %s"
+
+msgctxt "#32311"
+msgid "Wrong PIN"
+msgstr "Λάθος PIN"
+
+msgctxt "#32312"
+msgid "New PIN (4 digits)"
+msgstr "Νέο PIN (4 ψηφία)"
+
+msgctxt "#32313"
+msgid "Enter the PIN again"
+msgstr "Ξαναγράψε το PIN"
+
+msgctxt "#32314"
+msgid "The PINs do not match"
+msgstr "Τα PIN δεν ταιριάζουν"
+
+msgctxt "#32315"
+msgid "The PIN must be 4 digits"
+msgstr "Το PIN πρέπει να έχει 4 ψηφία"
+
+msgctxt "#32316"
+msgid "Delete the profile \"%s\" with its lists?"
+msgstr "Να διαγραφεί το προφίλ «%s» μαζί με τις λίστες του;"
+
+msgctxt "#32317"
+msgid "Profile: %s"
+msgstr "Προφίλ: %s"
+
+msgctxt "#32318"
+msgid "New profile"
+msgstr "Νέο προφίλ"
+
+msgctxt "#32319"
+msgid "Manage profiles"
+msgstr "Διαχείριση προφίλ"
+
+msgctxt "#32320"
+msgid "Name"
+msgstr "Όνομα"
+
+msgctxt "#32321"
+msgid "Server"
+msgstr "Server"
+
+msgctxt "#32322"
+msgid "Username"
+msgstr "Όνομα χρήστη"
+
+msgctxt "#32323"
+msgid "Password"
+msgstr "Κωδικός"
+
+msgctxt "#32324"
+msgid "Stream format"
+msgstr "Μορφή ροής"
+
+msgctxt "#32325"
+msgid "Category filter"
+msgstr "Φίλτρο κατηγοριών"
+
+msgctxt "#32326"
+msgid "Hide adult categories"
+msgstr "Απόκρυψη ακατάλληλων κατηγοριών"
+
+msgctxt "#32327"
+msgid "PIN"
+msgstr "PIN"
+
+msgctxt "#32328"
+msgid "Test connection"
+msgstr "Δοκιμή σύνδεσης"
+
+msgctxt "#32329"
+msgid "Delete profile"
+msgstr "Διαγραφή προφίλ"
+
+msgctxt "#32330"
+msgid "all categories"
+msgstr "όλες οι κατηγορίες"
+
+msgctxt "#32331"
+msgid "Change PIN"
+msgstr "Αλλαγή PIN"
+
+msgctxt "#32332"
+msgid "Remove PIN"
+msgstr "Αφαίρεση PIN"
+
+msgctxt "#32333"
+msgid "Add a profile"
+msgstr "Πρόσθεσε προφίλ"
+
+msgctxt "#32334"
+msgid "Profile deleted"
+msgstr "Το προφίλ διαγράφηκε"

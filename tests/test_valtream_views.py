@@ -8,7 +8,7 @@ from valtream import views
 
 
 def tr(sid):
-    return {32040: "Season %d", 32043: "Episode %d"}.get(sid, "S%d" % sid)
+    return {32040: "Season %d", 32043: "Episode %d", 32317: "Profile: %s"}.get(sid, "S%d" % sid)
 
 
 def b64(t):
@@ -31,7 +31,9 @@ def all_routes(items):
 
 
 def test_main_menu_without_and_with_credentials():
-    assert [i["route"] for i in views.main_menu(tr, False)] == [{"m": "settings"}, {"m": "settings"}]
+    assert [i["route"] for i in views.main_menu(tr, False)] == [{"m": "prof_add"}, {"m": "settings"}]
+    with_profile = [i["route"].get("m") for i in views.main_menu(tr, True, member_name="Μαμά")]
+    assert with_profile[-2:] == ["who", "settings"]
     routes = [i["route"].get("m") for i in views.main_menu(tr, True)]
     assert routes == ["my", "my", "my", "cats", "cats", "cats", "cu", "search", "guide",
                       "account", "settings"]

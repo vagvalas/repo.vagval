@@ -7,12 +7,20 @@ from .feeds import AddonEntry, Requirement
 from .kodiversion import at_least, compare
 
 _BUILTIN_PREFIXES = ("xbmc.", "kodi.")
+_REPOSITORY_POINT = "xbmc.addon.repository"
 
 
 def left_to_kodi(req: Requirement, config: Config) -> bool:
     """Optional imports, xbmc.* / kodi.* and Kodi-bundled ids are never resolved."""
     return (req.optional or req.addon_id.startswith(_BUILTIN_PREFIXES)
             or req.addon_id in config.builtin)
+
+
+def is_repository_addon(entry: AddonEntry) -> bool:
+    """A repository addon: installing it hands users every addon its dirs serve."""
+    return entry.addon_id.startswith("repository.") or any(
+        e.get("point") == _REPOSITORY_POINT for e in entry.element.findall("extension"))
+
 
 # (hub dir name, entry, source name)
 _Found = Tuple[str, AddonEntry, str]
@@ -45,6 +53,9 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
     def refused(addon_id: str) -> str:
         return "%s: %s refused: served by repository.vagval" % (tier.name, addon_id)
 
+    def never_listed(addon_id: str) -> str:
+        return "%s: %s refused: on the never list" % (tier.name, addon_id)
+
     def guarded(addon_id: str) -> bool:
         return addon_id in own_ids and addon_id not in config.overrides
 
@@ -76,6 +87,9 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
                 dep = req.addon_id
                 if left_to_kodi(req, config):
                     continue
+                if dep in config.never:  # refused everywhere, even if official has it
+                    add_problem(never_listed(dep))
+                    raise _Drop("needs %s, which is on the never list" % dep)
                 # An explicit pick is a human choice over the official copy, for
                 # dependencies too: take it from its source (owners still breaks a
                 # tie) before the official check, if that source offers it here.
@@ -118,6 +132,12 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
                     elif hit is None:
                         raise _Drop("unresolvable dependency %s" % dep)
                     else:
+                        # A repository addon is listed only as an explicit pick of
+                        # the source it comes from, never pulled in as a dependency.
+                        if dep not in pick_owner and is_repository_addon(hit[1]):
+                            add_problem("%s: %s refused: a repository addon is listed "
+                                        "only as an explicit pick" % (tier.name, dep))
+                            raise _Drop("needs %s, a repository addon nobody picks" % dep)
                         have, have_src = hit[1], supplier
                         visited[dep] = hit[1]
                         found.append(hit)
@@ -129,6 +149,9 @@ def resolve_tier(tier: Tier, config: Config, dirs: List[HubDir],
 
     for src in config.sources:
         for pick_id in src.pick:
+            if pick_id in config.never:  # load_config refuses this; never list it anyway
+                add_problem(never_listed(pick_id))
+                continue
             pick = find(src.name, pick_id)
             if pick is None:
                 add_problem("%s: %s not found in %s" % (tier.name, pick_id, src.name))

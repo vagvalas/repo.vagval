@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "settings": [
+    "plugin.video.umbrella:umbrella.colorSet",
+    "plugin.video.umbrella:umbrella.colorSecond",
+    "plugin.video.umbrella:umbrella.colorbuttonset",
+    "plugin.video.umbrella:umbrella.externalWarning",
+    "*:firsttimerun"
+  ]
+}

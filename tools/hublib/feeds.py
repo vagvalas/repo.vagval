@@ -127,12 +127,44 @@ def addon_xml_from_zip(data: bytes, addon_id: str) -> bytes:
         raise FeedError("bad zip: %s" % e)
 
 
+def on_host(host: str, url: str) -> bool:
+    """True if url is an http(s) URL on host or on a subdomain of it (github.com:
+    codeload.github.com, where GitHub sends its archive zips)."""
+    parts = urllib.parse.urlsplit(url)
+    target = (parts.hostname or "").lower()
+    host = host.lower()
+    return (parts.scheme in ("http", "https") and bool(target)
+            and (target == host or target.endswith("." + host)))
+
+
+class _OnHostRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to the first request's host or a subdomain of it. Any
+    other redirect ends the request with an HTTPError carrying the redirect's status,
+    before the other host is contacted."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not on_host(req.origin_req_host, newurl):
+            raise urllib.error.HTTPError(
+                req.full_url, code, "%s - redirect to another host not followed: %s"
+                % (msg, newurl), headers, fp)
+        return urllib.request.HTTPRedirectHandler.redirect_request(
+            self, req, fp, code, msg, headers, newurl)
+
+
 class Net:
     def _open(self, req: urllib.request.Request):
+        """Index fetches follow every redirect: mirrors.kodi.tv sends the official
+        index to a mirror's host."""
         return urllib.request.urlopen(req, timeout=TIMEOUT)
 
-    def fetch(self, url: str, headers: Optional[Dict[str, str]] = None) -> bytes:
-        h = {"User-Agent": USER_AGENT}
+    def _check(self, req: urllib.request.Request):
+        """Zip checks follow redirects only on the zip's own host (_OnHostRedirects)."""
+        return urllib.request.build_opener(_OnHostRedirects).open(req, timeout=TIMEOUT)
+
+    def fetch(self, url: str, headers: Optional[Dict[str, str]] = None,
+              user_agent: Optional[str] = None) -> bytes:
+        """GET url. user_agent replaces the hub's own User-Agent."""
+        h = {"User-Agent": user_agent or USER_AGENT}
         h.update(headers or {})
         try:
             with self._open(urllib.request.Request(url, headers=h)) as r:
@@ -140,14 +172,16 @@ class Net:
         except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError) as e:
             raise FeedError("fetch %s failed: %s" % (url, e))
 
-    def url_status(self, url: str) -> str:
+    def url_status(self, url: str, user_agent: Optional[str] = None) -> str:
         """"ok" (2xx), "missing" (404/410) or "unknown" (anything else: timeout, 5xx,
-        429, connection error). HEAD first; GET of one byte if HEAD is refused."""
+        429, connection error, or a redirect to another host, which is not followed:
+        repo.redwizard.xyz sends a non-Kodi User-Agent to google.com). HEAD first; GET
+        of one byte if HEAD is refused. user_agent replaces the hub's own User-Agent."""
         def attempt(method: str, extra: Dict[str, str]) -> Optional[int]:
-            h = {"User-Agent": USER_AGENT}
+            h = {"User-Agent": user_agent or USER_AGENT}
             h.update(extra)
             try:
-                with self._open(urllib.request.Request(url, headers=h, method=method)) as r:
+                with self._check(urllib.request.Request(url, headers=h, method=method)) as r:
                     return r.status
             except urllib.error.HTTPError as e:
                 return e.code

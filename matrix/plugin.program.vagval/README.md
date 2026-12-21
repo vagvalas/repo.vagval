@@ -1,13 +1,17 @@
-# First try for Kodi Wizard
+# VAGVAL Wizard
 
+The VAGVAL Wizard (`plugin.program.vagval`) installs VAGVAL presets on Kodi 20 and 21 (22 should work). Pick a preset and untick what you don't want: video addons by category, the skin and language, Greek subtitles, Kodi settings and the owner's addon settings.
 
-## What it does
--Added a fanart and an icon pack!
-Made it to download the build.
-Delete the /addon and /userdata folder.
-Replace everything with new folders and files.
-KILLS Kodi for remaining the skin settings (that was the tricky part)
+- Kodi 19 and older are not supported.
+- Kodi installs every addon from its own repositories, so it works on any device.
+- Apply a preset **On top**, with a **Smart reset** (keeps your logins) or with a **FULL reset**. A backup is made before any reset.
+- A **DNS check** gives help for your device.
+- Backup / Restore and Maintenance are in the home menu.
+- Once a day, when Kodi starts, it tells you if the preset you installed has an update.
+- English and Greek. No telemetry.
 
-## THINGS TO DO 
-Possible make another build for 20.x
-MAYBE back-ported to Python2 for Kodi <19 compatibility
+The wizard needs only Kodi's own Python and `script.module.certifi`. How presets are made: see the repository README.
+
+## License
+
+GPL-3.0-only (see `LICENSE`).

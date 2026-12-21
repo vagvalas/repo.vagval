@@ -40,6 +40,35 @@
 		</assets>
 	  </extension>
 	</addon>
+<addon id="plugin.video.skylinecctv" name="Skyline WebCams" version="0.2.7" provider-name="Bugatsinho">
+	  <requires>
+		<import addon="xbmc.addon" version="16.1.000" />
+		<import addon="script.module.kodi-six" version="0.0.2" />
+		<import addon="script.module.six" />
+		<import addon="script.module.requests" version="2.19.1" />
+	  </requires>
+	  <extension point="xbmc.python.pluginsource" library="default.py">
+		<provides>video</provides>
+	  </extension>
+	  <extension point="xbmc.addon.metadata">
+		<summary lang="en">Skyline webcams</summary>
+		<description lang="en">Skyline webcams</description>
+		<disclaimer lang="en">Skyline webcams</disclaimer>
+		<language>en es</language>
+		<license>GNU GPL, version 2</license>
+		<twitter>https://twitter.com/Bugatsinho</twitter>
+		<website>https://bugatsinho.github.io</website>
+		<news>
+		  [B]v0.2.7[/B] 08/12/2026
+		  - Fixed: add-on crashed on start when the language setting was Greek (Ελληνικά)
+		  - Unknown language values now fall back to English
+		</news>
+		<assets>
+		  <icon>icon.png</icon>
+		  <fanart>fanart.jpg</fanart>
+		</assets>
+	  </extension>
+	</addon>
 <addon id="script.module.futures" name="Futures dummy" version="0.0.0.2" provider-name="Twilight0">
 	  <requires>
 	    <import addon="xbmc.addon" version="16.1.000" />

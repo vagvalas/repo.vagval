@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The preset checklist of plugin.program.vagval (vagval/kodi/ui.py, ChecklistDialog). One row per part, with a
+     round button on its right: filled when the row is ticked (its ListItem property "checked" is "true"), empty when
+     it is not. It uses only its own images (../media, drawn by tools/make_checklist_media.py), colours in hex and the
+     fonts every skin has (font13, font14), so it looks the same in every skin. Ids: 1 the heading, 100 the rows,
+     201 OK, 202 Cancel. -->
+<window>
+    <defaultcontrol always="true">100</defaultcontrol>
+    <coordinates>
+        <left>360</left>
+        <top>110</top>
+    </coordinates>
+    <animation effect="fade" time="150">WindowOpen</animation>
+    <animation effect="fade" time="150">WindowClose</animation>
+    <controls>
+        <!-- the panel, 1200 x 860, and its header bar -->
+        <control type="image">
+            <left>0</left>
+            <top>0</top>
+            <width>1200</width>
+            <height>860</height>
+            <texture colordiffuse="F2101820">vagval-white.png</texture>
+        </control>
+        <control type="image">
+            <left>0</left>
+            <top>0</top>
+            <width>1200</width>
+            <height>90</height>
+            <texture colordiffuse="FF16263A">vagval-white.png</texture>
+        </control>
+        <control type="image">
+            <left>0</left>
+            <top>90</top>
+            <width>1200</width>
+            <height>4</height>
+            <texture colordiffuse="FF12A0C7">vagval-white.png</texture>
+        </control>
+        <control type="label" id="1">
+            <left>40</left>
+            <top>0</top>
+            <width>1120</width>
+            <height>90</height>
+            <font>font14</font>
+            <textcolor>FFFFFFFF</textcolor>
+            <align>center</align>
+            <aligny>center</aligny>
+        </control>
+        <!-- the rows: 11 of 64 show at a time, the list scrolls for more -->
+        <control type="list" id="100">
+            <left>30</left>
+            <top>122</top>
+            <width>880</width>
+            <height>704</height>
+            <onright>201</onright>
+            <ondown>201</ondown>
+            <orientation>vertical</orientation>
+            <scrolltime tween="quadratic" easing="out">200</scrolltime>
+            <itemlayout width="880" height="64">
+                <control type="label">
+                    <left>24</left>
+                    <top>0</top>
+                    <width>764</width>
+                    <height>64</height>
+                    <font>font13</font>
+                    <textcolor>FFEEEEEE</textcolor>
+                    <aligny>center</aligny>
+                    <label>$INFO[ListItem.Label]</label>
+                </control>
+                <control type="image">
+                    <left>812</left>
+                    <top>10</top>
+                    <width>44</width>
+                    <height>44</height>
+                    <texture colordiffuse="FF12A0C7">vagval-radio-on.png</texture>
+                    <visible>String.IsEqual(ListItem.Property(checked),true)</visible>
+                </control>
+                <control type="image">
+                    <left>812</left>
+                    <top>10</top>
+                    <width>44</width>
+                    <height>44</height>
+                    <texture colordiffuse="FF9AA0A6">vagval-radio-off.png</texture>
+                    <visible>!String.IsEqual(ListItem.Property(checked),true)</visible>
+                </control>
+            </itemlayout>
+            <focusedlayout width="880" height="64">
+                <control type="image">
+                    <left>0</left>
+                    <top>0</top>
+                    <width>880</width>
+                    <height>64</height>
+                    <texture colordiffuse="FF1F4E79">vagval-white.png</texture>
+                    <visible>Control.HasFocus(100)</visible>
+                </control>
+                <control type="label">
+                    <left>24</left>
+                    <top>0</top>
+                    <width>764</width>
+                    <height>64</height>
+                    <font>font13</font>
+                    <textcolor>FFEEEEEE</textcolor>
+                    <aligny>center</aligny>
+                    <scroll>true</scroll>
+                    <label>$INFO[ListItem.Label]</label>
+                </control>
+                <control type="image">
+                    <left>812</left>
+                    <top>10</top>
+                    <width>44</width>
+                    <height>44</height>
+                    <texture colordiffuse="FF12A0C7">vagval-radio-on.png</texture>
+                    <visible>String.IsEqual(ListItem.Property(checked),true)</visible>
+                </control>
+                <control type="image">
+                    <left>812</left>
+                    <top>10</top>
+                    <width>44</width>
+                    <height>44</height>
+                    <texture colordiffuse="FF9AA0A6">vagval-radio-off.png</texture>
+                    <visible>!String.IsEqual(ListItem.Property(checked),true)</visible>
+                </control>
+            </focusedlayout>
+        </control>
+        <!-- OK and Cancel, one under the other on the right -->
+        <control type="button" id="201">
+            <left>940</left>
+            <top>122</top>
+            <width>230</width>
+            <height>64</height>
+            <label>$LOCALIZE[186]</label>
+            <font>font13</font>
+            <textcolor>FFEEEEEE</textcolor>
+            <focusedcolor>FFFFFFFF</focusedcolor>
+            <align>center</align>
+            <aligny>center</aligny>
+            <texturefocus colordiffuse="FF12A0C7">vagval-white.png</texturefocus>
+            <texturenofocus colordiffuse="FF2A2F36">vagval-white.png</texturenofocus>
+            <ondown>202</ondown>
+            <onleft>100</onleft>
+        </control>
+        <control type="button" id="202">
+            <left>940</left>
+            <top>202</top>
+            <width>230</width>
+            <height>64</height>
+            <label>$LOCALIZE[222]</label>
+            <font>font13</font>
+            <textcolor>FFEEEEEE</textcolor>
+            <focusedcolor>FFFFFFFF</focusedcolor>
+            <align>center</align>
+            <aligny>center</aligny>
+            <texturefocus colordiffuse="FF12A0C7">vagval-white.png</texturefocus>
+            <texturenofocus colordiffuse="FF2A2F36">vagval-white.png</texturenofocus>
+            <onup>201</onup>
+            <onleft>100</onleft>
+        </control>
+    </controls>
+</window>

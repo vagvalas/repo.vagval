@@ -17,6 +17,7 @@ md5 under --hub. --base-url writes a local-test variant whose vagval.com URLs
 point at that server instead. Afterwards run _repo_generator.py and review the diff.
 """
 import argparse
+import functools
 import os
 import re
 import sys
@@ -101,7 +102,7 @@ def _folder_entries(source: Source, datadir: str, last: List[Entries], net) -> E
         old = entries.get(pick)
         if old is not None and old.path == filename:
             return {pick: old}
-    data = net.fetch(datadir.rstrip("/") + "/" + filename)
+    data = net.fetch(datadir.rstrip("/") + "/" + filename, user_agent=source.user_agent)
     entry = parse_addon_xml(addon_xml_from_zip(data, pick), path=filename)
     if entry.addon_id != pick:
         raise FeedError("%s declares %s, expected %s" % (filename, entry.addon_id, pick))
@@ -117,7 +118,7 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
         if not targets:
             continue
         if source.kind == "feed":
-            entries = parse_index(net.fetch(sdir.info))
+            entries = parse_index(net.fetch(sdir.info, user_agent=source.user_agent))
         else:
             entries = _folder_entries(source, sdir.datadir,
                                       [last[d.name] for d in mine], net)
@@ -128,10 +129,11 @@ def _source_feeds(source: Source, mine: List[HubDir], last: Dict[str, Entries],
 
 def _check_zips(d: HubDir, entries: List[AddonEntry], last: Entries,
                 status: Callable[[str], str], problems: List[str]) -> List[AddonEntry]:
-    """Keep entries whose zip answers. An inconclusive check (timeout, 5xx, 429) counts
-    as ok for placement: the new entry stays, so a transient error never downgrades or
-    drops anything, nor makes the consistency pass drop a dependent. Only a missing zip
-    (404/410) falls back to the last good entry while that zip still answers, else drops."""
+    """Keep entries whose zip answers. An inconclusive check (timeout, 5xx, 429, or a
+    redirect to another host, which is not followed) counts as ok for placement: the new
+    entry stays, so a transient error never downgrades or drops anything, nor makes the
+    consistency pass drop a dependent. Only a missing zip (404/410) falls back to the
+    last good entry while that zip still answers, else drops."""
     kept = []  # type: List[AddonEntry]
     for entry in entries:
         url = _zip_url(d.datadir, entry)
@@ -283,17 +285,20 @@ def run_update(config: Config, hub_root: str, repo_root: str, net) -> UpdateRepo
         placed.update(result.placed)
         problems.extend(result.problems)
 
-    checked = {}  # type: Dict[str, str]
+    checked = {}  # type: Dict[Tuple[str, Optional[str]], str]
+    agents = {s.name: s.user_agent for s in config.sources}
 
-    def url_status(url: str) -> str:
-        if url not in checked:
-            checked[url] = net.url_status(url)
-        return checked[url]
+    def url_status(url: str, user_agent: Optional[str]) -> str:
+        if (url, user_agent) not in checked:
+            checked[(url, user_agent)] = net.url_status(url, user_agent=user_agent)
+        return checked[(url, user_agent)]
 
     final = {}  # type: Dict[str, List[AddonEntry]]
     for tier in config.tiers:
         tier_dirs = [d for d in dirs if d.tier == tier.name]
-        kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name], url_status,
+        kept = {d.name: _check_zips(d, placed.get(d.name, []), last[d.name],
+                                    functools.partial(url_status,
+                                                      user_agent=agents[d.source]),
                                     problems)
                 for d in tier_dirs if d.source not in failed}
         fixed = {d.name: list(last[d.name].values())

@@ -307,37 +307,42 @@ def saved_view(kind):
     return value if value >= 50 else None
 
 
-def _our_listing_is_shown():
-    return (xbmc.getCondVisibility("Window.IsMediaWindow")
-            and xbmc.getInfoLabel("Container.FolderPath").startswith("plugin://%s/" % ADDON_ID))
-
-
-def save_view(kind):
-    """Keep the view the user is looking at for every screen of this kind (in this skin)."""
-    monitor = xbmc.Monitor()
-    for _ in range(30):  # the context menu that started us must close first
-        if not xbmc.getCondVisibility("Window.IsActive(contextmenu)"):
-            break
-        if monitor.waitForAbort(0.1):
-            return False
-    try:
-        view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
-    except RuntimeError:  # nothing has focus
-        view_id = -1
-    if not (_our_listing_is_shown() and 50 <= view_id < 10000):
-        notify(tr(32233), error=True)  # e.g. started from a Home-screen widget
-        return False
+def _store_view(kind, view_id):
     data = load_views()
-    data.setdefault(xbmc.getSkinDir(), {})[kind] = view_id
+    skin = data.setdefault(xbmc.getSkinDir(), {})
+    if skin.get(kind) == view_id:
+        return
+    skin[kind] = view_id
     path = _views_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
     os.replace(tmp, path)
-    name = xbmc.getInfoLabel("Container.Viewmode") or str(view_id)
-    notify(tr(32231) % (name, tr(views.VIEW_KINDS.get(kind, 32240))))
-    return True
+
+
+def remember_view(invoked):
+    """Called as a new listing starts: Kodi still shows the screen the user is leaving, so its
+    view (the focused container) is kept for every screen of that kind, in this skin."""
+    try:
+        if addon().getSetting("auto_views") == "false":
+            return
+        shown = xbmc.getInfoLabel("Container.FolderPath")
+        prefix = "plugin://%s/" % ADDON_ID
+        if not shown.startswith(prefix) or shown == invoked:  # not ours, or a refresh/back
+            return
+        if not xbmc.getCondVisibility("Window.IsMediaWindow"):
+            return
+        try:
+            view_id = xbmcgui.Window(xbmcgui.getCurrentWindowId()).getFocusId()
+        except RuntimeError:  # nothing has focus
+            return
+        if not 50 <= view_id < 10000:  # focus is on a menu or button, not on the list
+            return
+        query = shown[len(prefix):].lstrip("?")
+        _store_view(views.view_kind(dict(parse_qsl(query))), view_id)
+    except Exception as err:  # noqa: BLE001 - a view is never worth an error dialog
+        log("could not remember the view: %s" % type(err).__name__)
 
 
 def reset_views():
@@ -363,9 +368,8 @@ class Plugin(object):
     def url(self, route):
         return "%s?%s" % (self.base, urlencode(sorted(route.items()))) if route else self.base
 
-    def render(self, items, content=None, sorts=(), cache=True, view=None):
-        if view:
-            views.keep_view_context(tr, items, view)
+    def render(self, items, content=None, sorts=(), cache=True):
+        view = views.view_kind(self.params)
         rows = []
         for it in items:
             li = xbmcgui.ListItem(label=it["label"], offscreen=True)
@@ -387,14 +391,15 @@ class Plugin(object):
         for method in sorts or (xbmcplugin.SORT_METHOD_UNSORTED,):
             xbmcplugin.addSortMethod(self.handle, method)
         xbmcplugin.endOfDirectory(self.handle, succeeded=True, cacheToDisc=cache)
-        if view:
-            self.apply_view(view)
+        self.apply_view(view)
 
     def apply_view(self, kind):
         """Switch to the kept view, but only once Kodi shows this very listing in a media
         window: never a widget, never the folder the user went back to (Kodi saves views per
         folder, so a wrong switch would stick)."""
         try:
+            if addon().getSetting("auto_views") == "false":
+                return
             view_id = saved_view(kind)
             if not view_id or not xbmc.getCondVisibility("Window.IsMediaWindow"):
                 return

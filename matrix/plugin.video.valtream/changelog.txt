@@ -5,12 +5,12 @@ v1.1.0 (2026-12-21)
   remove, move up, move down.
 - Channel lists appear as channel groups in Kodi's TV guide, even channels whose category
   your filter hides.
-- "Keep this view here": every kind of screen (menus, categories, channels, movies, series,
-  seasons, episodes, programmes) opens in the view you kept, per skin.
-  Settings > Advanced > "Reset saved views" forgets them.
+- Remembered views: change the view in the skin's side menu once, and every screen of that
+  kind (menus, categories, channels, movies, series, seasons, episodes, programmes) opens in
+  it, per skin. Settings > Display can turn this off or reset the views.
 - Νέο: «Τα κανάλια μου», «Οι ταινίες μου», «Οι σειρές μου» με δικές σου λίστες,
   «Προσθήκη σε λίστα...» παντού, λίστες καναλιών ως ομάδες στον οδηγό TV,
-  και «Κράτα αυτή την προβολή» για κάθε είδος οθόνης.
+  και το Val TV θυμάται την προβολή για κάθε είδος οθόνης.
 
 v1.0.0 (2026-12-21)
 - First version: live TV by category with what's on now, movies, series, catch-up, search,

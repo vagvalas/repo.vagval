@@ -544,59 +544,77 @@ def test_channel_lists_become_guide_groups(kodi_env):
     assert not [c for c in state.jsonrpc_calls if c[0] == "Addons.SetAddonEnabled"]  # no restart
 
 
-def show_listing(query):
+def show_listing(query, focus=500):
     """What Kodi reports while it shows one of our listings in the Videos window."""
     state.conditions["Window.IsMediaWindow"] = True
     state.infolabels["Container.FolderPath"] = BASE_URL + ("?" + query if query else "")
+    state.focus_id = focus
 
 
-def test_keep_view_and_apply_it(kodi_env):
-    items = run("k=live&m=cats")
-    keep = ctx_route(items[0][1], "Keep this view here")
-    assert "v=categories" in keep
-    show_listing("k=live&m=cats")
-    state.focus_id = 500
-    state.infolabels["Container.Viewmode"] = "Wall"
-    run(keep, handle=-1)
-    assert state.dialogs[-1] == ("notification", 'View "Wall" kept for: categories')
+def set_views():
+    return [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+
+
+def test_view_is_remembered_when_leaving_a_screen_and_used_for_its_kind(kodi_env):
+    show_listing("k=vod&m=cats", focus=500)  # the user picked Wall in the side menu...
+    run("c=recent&m=vod")                     # ...and opened a category
+    show_listing("k=live&m=cats", focus=50)   # another categories screen is now on show
     state.builtins[:] = []
-    show_listing("k=vod&m=cats")
-    run("k=vod&m=cats")
-    assert state.builtins[-1] == "Container.SetViewMode(500)"
+    run("k=live&m=cats")  # Kodi already shows it: nothing to remember, the kept view is applied
+    assert set_views() == ["Container.SetViewMode(500)"]
     state.builtins[:] = []
-    show_listing("c=1&m=live")
-    run("c=1&m=live")  # channels have no kept view yet
-    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
-    state.skin = "skin.arctic.zephyr"  # another skin: its own views
-    show_listing("k=vod&m=cats")
-    run("k=vod&m=cats")
-    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
-    state.skin = "skin.estuary"
-    run("m=views_reset", handle=-1)
-    run("k=vod&m=cats")
-    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+    show_listing("c=1&m=live", focus=55)
+    run("c=1&m=live")  # channels have no remembered view yet
+    assert set_views() == []
 
 
-def _keep_categories_view():
-    show_listing("k=live&m=cats")
-    state.focus_id = 500
-    run("m=setview&v=categories", handle=-1)
-    state.builtins[:] = []
+def test_refresh_and_foreign_screens_are_not_remembered(kodi_env):
+    show_listing("k=vod&m=cats", focus=500)
+    run("k=vod&m=cats")  # a refresh of the same screen
+    state.conditions["Window.IsMediaWindow"] = True
+    state.infolabels["Container.FolderPath"] = "plugin://plugin.video.other/?x=1"
+    run("k=live&m=cats")  # coming from another addon
+    show_listing("k=live&m=cats", focus=3)  # focus on the side menu, not on the list
+    run("c=1&m=live")
+    path = state.translate("special://profile/addon_data/plugin.video.valtream/views.json")
+    assert not os.path.exists(path)
 
 
 def test_kept_view_never_lands_on_another_folder(kodi_env):
-    _keep_categories_view()
+    show_listing("k=vod&m=cats", focus=500)
+    run("c=recent&m=vod")
+    state.builtins[:] = []
     show_listing("")  # the user went back to the main menu before the list appeared
-    run("k=vod&m=cats")
-    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+    run("k=live&m=cats")
+    assert set_views() == []
 
 
-def test_kept_view_is_not_applied_to_widgets(kodi_env):
-    _keep_categories_view()
+def test_widgets_neither_remember_nor_get_views(kodi_env):
+    show_listing("k=vod&m=cats", focus=500)
+    run("c=recent&m=vod")
+    state.builtins[:] = []
     state.conditions["Window.IsMediaWindow"] = False  # Home screen widget
-    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=vod&m=cats"
-    run("k=vod&m=cats")
-    assert not [b for b in state.builtins if b.startswith("Container.SetViewMode")]
+    state.infolabels["Container.FolderPath"] = BASE_URL + "?k=live&m=cats"
+    run("k=live&m=cats")
+    assert set_views() == []
+
+
+def test_views_follow_the_skin_and_can_be_reset_or_turned_off(kodi_env):
+    show_listing("k=vod&m=cats", focus=500)
+    run("c=recent&m=vod")
+    state.skin = "skin.arctic.zephyr"
+    state.builtins[:] = []
+    show_listing("k=live&m=cats")
+    run("k=live&m=cats")
+    assert set_views() == []  # another skin has its own views
+    state.skin = "skin.estuary"
+    state.settings["auto_views"] = "false"
+    run("k=live&m=cats")
+    assert set_views() == []
+    state.settings["auto_views"] = "true"
+    run("m=views_reset", handle=-1)
+    run("k=live&m=cats")
+    assert set_views() == []
 
 
 def test_damaged_views_file_never_breaks_a_screen(kodi_env):
@@ -609,24 +627,16 @@ def test_damaged_views_file_never_breaks_a_screen(kodi_env):
         show_listing("k=vod&m=cats")
         run("k=vod&m=cats")
         assert state.ended == [True], junk
-    show_listing("k=vod&m=cats")
-    state.focus_id = 51
-    run("m=setview&v=categories", handle=-1)  # saving over junk works too
-    assert state.dialogs[-1][1].startswith('View "')
+    show_listing("k=vod&m=cats", focus=51)
+    run("c=recent&m=vod")  # remembering over junk works too
+    with open(path) as f:
+        assert '"categories": 51' in f.read()
 
 
-def test_keep_view_refuses_a_non_view_control(kodi_env):
-    show_listing("c=recent&m=vod")
-    state.focus_id = 0
-    run("m=setview&v=movies", handle=-1)
-    assert state.dialogs[-1][0] == "notification" and "Could not read" in state.dialogs[-1][1]
-    state.focus_id = -1  # real Kodi raises when nothing has focus
-    run("m=setview&v=movies", handle=-1)
-    assert "Could not read" in state.dialogs[-1][1]
-    state.focus_id = 51
-    state.conditions["Window.IsMediaWindow"] = False  # pressed on a Home-screen widget
-    run("m=setview&v=movies", handle=-1)
-    assert "Could not read" in state.dialogs[-1][1]
+def test_nothing_focused_is_fine(kodi_env):
+    show_listing("k=vod&m=cats", focus=-1)  # real Kodi raises when nothing has focus
+    run("c=recent&m=vod")
+    assert state.ended == [True]
 
 
 def test_lists_from_a_newer_version_are_not_changed(kodi_env):
@@ -670,8 +680,3 @@ def test_turning_the_guide_off_leaves_no_channel_file(kodi_env):
     assert not os.path.exists(os.path.join(guide_dir, "valtv.m3u"))
 
 
-def test_every_listing_offers_keep_view(kodi_env):
-    for query in ("", "k=live&m=cats", "c=1&m=live", "c=recent&m=vod", "c=20&m=series",
-                  "s=77&m=seasons", "m=episodes&n=1&s=77", "m=cu", "k=live&m=my", "m=guide"):
-        for _u, li, _f in run(query):
-            assert any(label == "Keep this view here" for label, _c in li.context), query

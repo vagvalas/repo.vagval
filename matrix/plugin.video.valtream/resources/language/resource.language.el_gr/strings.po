@@ -402,8 +402,8 @@ msgid "Reset saved views"
 msgstr "Επαναφορά αποθηκευμένων προβολών"
 
 msgctxt "#30134"
-msgid "Val TV stops switching screens to the views you kept. Screens you already opened keep their last view until you change it."
-msgstr "Το Val TV σταματά να αλλάζει τις οθόνες στις προβολές που κράτησες. Όσες οθόνες έχεις ήδη ανοίξει κρατούν την τελευταία τους προβολή μέχρι να την αλλάξεις."
+msgid "Forgets the views Val TV remembered. Screens you already opened keep their last view until you change it."
+msgstr "Ξεχνάει τις προβολές που θυμήθηκε το Val TV. Όσες οθόνες έχεις ήδη ανοίξει κρατούν την τελευταία τους προβολή μέχρι να την αλλάξεις."
 
 msgctxt "#32200"
 msgid "My channels"
@@ -473,21 +473,9 @@ msgctxt "#32217"
 msgid "Choose a list"
 msgstr "Διάλεξε λίστα"
 
-msgctxt "#32230"
-msgid "Keep this view here"
-msgstr "Κράτα αυτή την προβολή"
-
-msgctxt "#32231"
-msgid "View \"%s\" kept for: %s"
-msgstr "Η προβολή «%s» κρατήθηκε για: %s"
-
 msgctxt "#32232"
 msgid "Kept views forgotten"
 msgstr "Οι αποθηκευμένες προβολές ξεχάστηκαν"
-
-msgctxt "#32233"
-msgid "Could not read the current view. Try again from the list."
-msgstr "Δεν βρέθηκε η τρέχουσα προβολή. Δοκίμασε ξανά μέσα από τη λίστα."
 
 msgctxt "#32240"
 msgid "menus"
@@ -524,3 +512,11 @@ msgstr "εκπομπές"
 msgctxt "#32218"
 msgid "These lists were saved by a newer Val TV. Update Val TV to change them."
 msgstr "Αυτές οι λίστες αποθηκεύτηκαν από νεότερο Val TV. Αναβάθμισε το Val TV για να τις αλλάξεις."
+
+msgctxt "#30014"
+msgid "Remember the view for each kind of screen"
+msgstr "Θυμήσου την προβολή για κάθε είδος οθόνης"
+
+msgctxt "#30114"
+msgid "Change the view in the skin's side menu (View options). Val TV remembers it for every screen of the same kind: menus, categories, channels, movies, series, seasons, episodes, programmes."
+msgstr "Άλλαξε την προβολή από το πλαϊνό μενού του skin (Επιλογές προβολής). Το Val TV τη θυμάται για όλες τις οθόνες του ίδιου είδους: μενού, κατηγορίες, κανάλια, ταινίες, σειρές, σεζόν, επεισόδια, εκπομπές."

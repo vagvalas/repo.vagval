@@ -32,7 +32,6 @@ S_GENRE, S_DIRECTOR, S_CAST, S_YEAR = 32080, 32081, 32082, 32083
 S_MY = {"live": 32200, "vod": 32201, "series": 32202}
 S_NEW_LIST, S_RENAME_LIST, S_DELETE_LIST = 32204, 32206, 32207
 S_ADD_TO_LIST, S_REMOVE_FROM_LIST, S_MOVE_UP, S_MOVE_DOWN = 32209, 32210, 32211, 32212
-S_KEEP_VIEW = 32230
 VIEW_KINDS = {"menu": 32240, "categories": 32241, "channels": 32242, "movies": 32243,
               "tvshows": 32244, "seasons": 32245, "episodes": 32246, "programmes": 32247}
 MY_ICONS = {"live": "DefaultAddonPVRClient.png", "vod": "DefaultMovies.png",
@@ -335,8 +334,16 @@ def add_list_context(tr, kind, items, sources, list_id=None):
     return items
 
 
-def keep_view_context(tr, items, kind):
-    entry = (tr(S_KEEP_VIEW), "run", {"m": "setview", "v": kind})
-    for it in items:
-        it["context"] = it["context"] + [entry]
-    return items
+_MODE_VIEWS = {"": "menu", "cats": "categories", "live": "channels", "vod": "movies",
+               "series": "tvshows", "seasons": "seasons", "episodes": "episodes",
+               "cu": "channels", "cudays": "menu", "cuday": "programmes", "guide": "menu",
+               "my": "menu"}
+_KIND_VIEWS = {"live": "channels", "vod": "movies", "series": "tvshows"}
+
+
+def view_kind(params):
+    """Which kind of screen a plugin URL shows (views are kept per kind)."""
+    mode = params.get("m", "")
+    if mode == "mylist" or (mode == "search" and params.get("q")):
+        return _KIND_VIEWS.get(params.get("k"), "menu")
+    return _MODE_VIEWS.get(mode, "menu")

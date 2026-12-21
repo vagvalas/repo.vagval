@@ -130,3 +130,17 @@ def test_account_and_programme_text():
     assert "Soon" in text and "Past" not in text and "02:00-02:30" in text
     assert views.programme_text(tr, [], now=1) == "S32035"
     assert "S32080" in views.movie_text(tr, {"plot": "p", "genre": "g"})
+
+
+def test_view_kind_of_every_screen():
+    cases = {"": "menu", "m=cats&k=live": "categories", "m=live&c=1": "channels",
+             "m=vod&c=recent": "movies", "m=series&c=2": "tvshows", "m=seasons&s=1": "seasons",
+             "m=episodes&s=1&n=1": "episodes", "m=cu": "channels", "m=cudays&id=1": "menu",
+             "m=cuday&id=1&day=x": "programmes", "m=search": "menu",
+             "m=search&k=vod&q=x": "movies", "m=search&k=live&q=x": "channels",
+             "m=guide": "menu", "m=my&k=vod": "menu", "m=mylist&k=series&l=1": "tvshows",
+             "m=mylist&k=live&l=1": "channels", "m=unknown": "menu"}
+    from urllib.parse import parse_qsl
+    for query, kind in cases.items():
+        assert views.view_kind(dict(parse_qsl(query))) == kind, query
+    assert set(cases.values()) <= set(views.VIEW_KINDS)

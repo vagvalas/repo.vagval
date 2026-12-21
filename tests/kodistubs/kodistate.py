@@ -27,7 +27,7 @@ class State(object):
         self.kodi_profile = os.path.join(root, "kodi")
         self.settings = {"server": "", "username": "", "password": "", "stream_format": "0",
                          "category_filter": "", "hide_adult": "true", "now_playing": "true",
-                         "user_agent": "", "timeout": "20"}
+                         "user_agent": "", "timeout": "20", "auto_views": "true"}
         self.logs = []
         self.items = []
         self.ended = []

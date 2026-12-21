@@ -24,9 +24,9 @@ Val TV comes with no channels, playlists or providers. You need your own subscri
         <source>https://github.com/vagvalas/repo.vagval/tree/main/matrix/plugin.video.valtream</source>
         <news>1.1.0
 - My channels, My movies and My series: your own lists, "Add to list..." on every item, channel lists as groups in the TV guide.
-- "Keep this view here": each kind of screen opens in the view you kept.
+- Remembered views: change the view once in the skin's side menu, and every screen of that kind opens in it.
 - Τα κανάλια μου, Οι ταινίες μου, Οι σειρές μου: δικές σου λίστες, «Προσθήκη σε λίστα...» παντού, λίστες καναλιών ως ομάδες στον οδηγό TV.
-- «Κράτα αυτή την προβολή»: κάθε οθόνη ανοίγει με την προβολή που κράτησες.</news>
+- Το Val TV θυμάται την προβολή: την αλλάζεις μία φορά από το πλαϊνό μενού και κάθε οθόνη του ίδιου είδους ανοίγει έτσι.</news>
         <assets>
             <icon>resources/icon.png</icon>
             <fanart>resources/fanart.jpg</fanart>

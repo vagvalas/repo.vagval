@@ -79,6 +79,21 @@
                     <default>true</default>
                     <control type="toggle"/>
                 </setting>
+                <setting id="auto_views" type="boolean" label="30014" help="30114">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
+                <setting id="views_reset" type="action" label="30034" help="30134">
+                    <level>0</level>
+                    <data>RunPlugin(plugin://plugin.video.valtream/?m=views_reset)</data>
+                    <constraints>
+                        <allowempty>true</allowempty>
+                    </constraints>
+                    <control type="button" format="action">
+                        <close>true</close>
+                    </control>
+                </setting>
             </group>
         </category>
         <category id="guide" label="30020" help="">
@@ -127,16 +142,6 @@
                     </constraints>
                     <control type="slider" format="integer">
                         <popup>false</popup>
-                    </control>
-                </setting>
-                <setting id="views_reset" type="action" label="30034" help="30134">
-                    <level>0</level>
-                    <data>RunPlugin(plugin://plugin.video.valtream/?m=views_reset)</data>
-                    <constraints>
-                        <allowempty>true</allowempty>
-                    </constraints>
-                    <control type="button" format="action">
-                        <close>true</close>
                     </control>
                 </setting>
                 <setting id="clear_cache" type="action" label="30033" help="30133">

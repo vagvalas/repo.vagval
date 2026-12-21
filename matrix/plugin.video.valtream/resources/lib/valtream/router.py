@@ -20,32 +20,28 @@ RECENT_MAX = 200
 
 def main(p, ctx):
     on = guidectl.is_on(ctx) if ctx.has_creds() else False
-    p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on), cache=False, view="menu")
+    p.render(views.main_menu(tr, ctx.has_creds(), guide_on=on), cache=False)
 
 
 def cats(p, ctx):
     kind = p.params.get("k", "live")
-    p.render(views.categories(tr, kind, ctx.categories(kind)), content="files",
-             view="categories")
+    p.render(views.categories(tr, kind, ctx.categories(kind)), content="files")
 
 
 def _channels(p, ctx, streams, list_id=None, cache=False, now=True):
     items = views.channels(tr, streams, ctx.now_playing(streams) if now else None)
     views.add_list_context(tr, "live", items, streams, list_id)
-    p.render(items, content="videos", sorts=SORT_LIVE if list_id is None else (), cache=cache,
-             view="channels")
+    p.render(items, content="videos", sorts=SORT_LIVE if list_id is None else (), cache=cache)
 
 
 def _movies(p, ctx, streams, list_id=None, cache=True):
     items = views.add_list_context(tr, "vod", views.movies(tr, streams), streams, list_id)
-    p.render(items, content="movies", sorts=SORT_VIDEO if list_id is None else (), cache=cache,
-             view="movies")
+    p.render(items, content="movies", sorts=SORT_VIDEO if list_id is None else (), cache=cache)
 
 
 def _shows(p, ctx, shows, list_id=None, cache=True):
     items = views.add_list_context(tr, "series", views.series_list(tr, shows), shows, list_id)
-    p.render(items, content="tvshows", sorts=SORT_VIDEO if list_id is None else (), cache=cache,
-             view="tvshows")
+    p.render(items, content="tvshows", sorts=SORT_VIDEO if list_id is None else (), cache=cache)
 
 
 def live(p, ctx):
@@ -68,18 +64,18 @@ def series(p, ctx):
 
 def seasons(p, ctx):
     sid = p.params["s"]
-    p.render(views.seasons(tr, sid, ctx.series_info(sid)), content="seasons", view="seasons")
+    p.render(views.seasons(tr, sid, ctx.series_info(sid)), content="seasons")
 
 
 def episodes(p, ctx):
     data = ctx.series_info(p.params["s"])
     p.render(views.episodes(tr, data, int(p.params.get("n", "1"))), content="episodes",
-             sorts=(S.SORT_METHOD_EPISODE, S.SORT_METHOD_LABEL), view="episodes")
+             sorts=(S.SORT_METHOD_EPISODE, S.SORT_METHOD_LABEL))
 
 
 def catchup(p, ctx):
     p.render(views.catchup_channels(tr, ctx.visible_all("live")), content="videos",
-             sorts=SORT_LIVE, view="channels")
+             sorts=SORT_LIVE)
 
 
 def _days(p, ctx):
@@ -92,21 +88,20 @@ def catchup_days(p, ctx):
     days, archive_days = _days(p, ctx)
     if not days:
         kodi.notify(tr(32035))
-    p.render(views.catchup_days(tr, p.params["id"], days, archive_days), cache=False,
-             view="menu")
+    p.render(views.catchup_days(tr, p.params["id"], days, archive_days), cache=False)
 
 
 def catchup_day(p, ctx):
     days, _ = _days(p, ctx)
     programmes = dict(days).get(p.params.get("day"), [])
     p.render(views.catchup_programmes(tr, p.params["id"], programmes), content="videos",
-             cache=False, view="programmes")
+             cache=False)
 
 
 def search(p, ctx):
     kind = p.params.get("k")
     if not kind:
-        p.render(views.search_menu(tr), cache=False, view="menu")
+        p.render(views.search_menu(tr), cache=False)
         return
     query = p.params.get("q")
     if not query:
@@ -126,12 +121,12 @@ def search(p, ctx):
 
 
 def guide(p, ctx):
-    p.render(views.guide_menu(tr, guidectl.is_on(ctx)), cache=False, view="menu")
+    p.render(views.guide_menu(tr, guidectl.is_on(ctx)), cache=False)
 
 
 def my(p, ctx):
     kind = p.params.get("k", "live")
-    p.render(views.my_lists(tr, kind, ctx.lists().lists(kind)), cache=False, view="menu")
+    p.render(views.my_lists(tr, kind, ctx.lists().lists(kind)), cache=False)
 
 
 def mylist(p, ctx):
@@ -280,10 +275,6 @@ def list_move(p, ctx):
     xbmc.executebuiltin("Container.Refresh")
 
 
-def set_view(p, ctx):
-    kodi.save_view(p.params.get("v", "menu"))
-
-
 def views_reset(p, ctx):
     kodi.reset_views()
 
@@ -312,7 +303,7 @@ ACTIONS = {"settings": settings, "account": account, "test": test, "epg": progra
            "guide_off": guide_off, "guide_open": guide_open, "noop": noop,
            "list_new": list_new, "list_ren": list_rename, "list_del": list_delete,
            "list_add": list_add, "list_rm": list_remove, "list_mv": list_move,
-           "setview": set_view, "views_reset": views_reset}
+           "views_reset": views_reset}
 
 
 def run(argv, fetch=None):
@@ -326,6 +317,8 @@ def run(argv, fetch=None):
         elif mode in ACTIONS:
             ACTIONS[mode](p, ctx)
         else:
+            if p.handle >= 0:
+                kodi.remember_view(p.invoked)
             LISTINGS.get(mode, main)(p, ctx)
     except ReadOnly:
         kodi.ok(tr(32218))

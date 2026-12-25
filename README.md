@@ -84,7 +84,7 @@ VagVal Hub is a Kodi addon list that points to addons from other developers.
 1. In Kodi open File manager → Add source and enter `https://vagval.com/repo.vagval/`.
 2. Go to Add-ons → Install from zip file and pick that source, then `repository.vagval.zip`.
 3. Go to Install from repository → "VagVal Hub" and install what you want.
-4. Updates arrive automatically once the hourly workflow is switched on (see "The `HUB_ENABLED` switch" below).
+4. Updates arrive automatically once a day, when the daily workflow is switched on (see "The `HUB_ENABLED` switch" below).
 
 ### What the hub is
 The hub is only our own indexes under `hub/`. Kodi downloads each zip straight from its developer, so we host no third-party code.
@@ -92,7 +92,7 @@ The hub is only our own indexes under `hub/`. Kodi downloads each zip straight f
 Once the bot runs, don't hand-edit `hub/<dir>/addons.xml`: the next run rewrites it. Change `hub/sources.json` instead.
 
 ### Adding or removing an addon from a developer that is already linked
-Edit that source's `pick` list in `hub/sources.json`. The hourly workflow publishes the change once `HUB_ENABLED` is on.
+Edit that source's `pick` list in `hub/sources.json`. The daily workflow publishes the change once `HUB_ENABLED` is on; run "VagVal Hub" by hand from the Actions tab to publish it sooner.
 
 ### `overrides` and `never` in `hub/sources.json`
 - `overrides` lets the hub list an id that repository.vagval also serves. `plugin.video.fenlight` is there because `matrix/` still holds the orphan Fen Light 2.0.07, while the hub lists Fen Light+ from thejason40. Drop the override when that orphan is retired from `matrix/`.
@@ -125,4 +125,4 @@ python _repo_generator.py
 Leave the emptied `hub/<dir>` folders in place. A Kodi that still has the previous repository addon keeps reading them, and if one were missing it could not refresh the repository at all, so it would never get the new version.
 
 ### The `HUB_ENABLED` switch
-The hourly job (`.github/workflows/hub.yml`) does nothing until the repository variable `HUB_ENABLED` is set to `true` (Settings → Secrets and variables → Actions → Variables).
+The daily job (`.github/workflows/hub.yml`) does nothing until the repository variable `HUB_ENABLED` is set to `true` (Settings → Secrets and variables → Actions → Variables).

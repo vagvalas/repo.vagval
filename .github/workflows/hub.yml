@@ -9,7 +9,8 @@ on:
       - ".github/workflows/hub.yml"
   pull_request:
   schedule:
-    - cron: "17 * * * *"
+    # Once a day, 03:17 UTC (05:17 in Greece in winter, 06:17 in summer).
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      # The tests run here too, so the hourly run never waits on (or is skipped by)
+      # The tests run here too, so the daily run never waits on (or is skipped by)
       # the 3.8 job above.
       - name: Test the hub tool
         run: pip install pytest && python -m pytest tests/test_hub_*.py -q

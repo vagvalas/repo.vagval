@@ -96,6 +96,7 @@ Edit that source's `pick` list in `hub/sources.json`. The daily workflow publish
 
 ### `overrides` and `never` in `hub/sources.json`
 - `overrides` lets the hub list an id that repository.vagval also serves. `plugin.video.fenlight` is there because `matrix/` still holds the orphan Fen Light 2.0.07, while the hub lists Fen Light+ from thejason40. Drop the override when that orphan is retired from `matrix/`.
+- `plugin.video.youtube` is picked from `redwizard` only: the official 7.4.4 stops after about a minute, and Red Wizard's 7.4.4rw has the fix. A Kodi that installed it from the hub still updates to an official version once that one is newer, so drop the pick when 8.0.0 is out of beta.
 - `never` lists ids the hub never lists, as a pick or as a dependency, whoever offers them: repository addons whose repos also serve piracy addons or YouTube forks, and piracy addons. Picking one is a config error. A repository addon is listed only when its own source picks it, never pulled in as a dependency.
 
 ### Linking a new developer
@@ -110,6 +111,9 @@ python _repo_generator.py
 `update` comes first because `release` refuses to run until every hub dir has a valid `addons.xml` and `addons.xml.md5` under `hub/`. If one dir is missing, Kodi stops refreshing the whole repository, the wizard included.
 
 Review the diff and commit. The bot never does this.
+
+### When a developer moves their files
+The sign is `<id> removed` in the bot's commit and "`<id>` not found in `<source>`" in its summary. Change `info` and `datadir` in `hub/sources.json`, keep the source and dir names, then run the same three commands as above with the next version. The release is needed because Kodi takes the download address from the installed repository addon: until a Kodi has the new version, it lists the addon but the download fails.
 
 ### Removing a developer
 Remove the source from `hub/sources.json`, then run by hand, from the repository root:

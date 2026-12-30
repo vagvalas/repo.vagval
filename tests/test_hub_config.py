@@ -1,11 +1,13 @@
 import json
 import os
+import xml.etree.ElementTree as ET
 
 import pytest
 
 from hub_fakes import *  # noqa: F401,F403
 from hublib.config import ConfigError, hub_dirs, load_config
 from hublib.feeds import parse_index
+from hublib.index import read_index
 from hublib.resolve import is_repository_addon
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -198,6 +200,16 @@ def test_real_sources_json_keeps_the_never_list():
     assert set(NEVER_LISTED) <= cfg.never  # load_config refuses a pick on it
 
 
+def test_youtube_comes_from_red_wizard_only():
+    """Several developers' repos carry their own build under the official id; the hub lists the one with the fix."""
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    assert [s.name for s in cfg.sources if "plugin.video.youtube" in s.pick] == ["redwizard"]
+    assert "plugin.video.youtube" in [s for s in cfg.sources if s.name == "umbrella"][0].exclude
+    hub = os.path.join(REPO, "hub")
+    listing = sorted(d.name for d in hub_dirs(cfg) if "plugin.video.youtube" in (read_index(hub, d.name) or {}))
+    assert listing == ["redwizard-main-nexus", "redwizard-main-omega", "redwizard-main-piers"]
+
+
 def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addons():
     cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
     source_of = {d.name: d.source for d in hub_dirs(cfg)}
@@ -218,3 +230,20 @@ def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addon
                 bad.append("%s: repository addon %s is not a pick of its source"
                            % (name, addon_id))
     assert bad == []
+
+
+def test_released_repository_downloads_from_the_configured_addresses():
+    """Kodi takes the zips' address (datadir) from the released repository addon, not from
+    sources.json: after a source moves, only a new repository.vagval release brings it to
+    users. Without one the hub lists addons whose download fails."""
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    configured = {d.name: d.datadir for d in hub_dirs(cfg)}
+    root = ET.parse(os.path.join(REPO, "repo", "repository.vagval", "addon.xml")).getroot()
+    released = {}
+    for el in root.iter("dir"):
+        info = el.findtext("info")
+        if info.startswith(cfg.base_url):
+            released[info[len(cfg.base_url):].split("/")[0]] = el.findtext("datadir")
+    assert released
+    assert {name: url for name, url in released.items() if name in configured} == {
+        name: configured[name] for name in released if name in configured}

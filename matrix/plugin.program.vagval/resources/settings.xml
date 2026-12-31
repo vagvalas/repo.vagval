@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <settings version="1">
     <section id="plugin.program.vagval">
+        <category id="updates" label="30333" help="">
+            <group id="repositories">
+                <setting id="repo_check" type="boolean" label="30330" help="">
+                    <level>0</level>
+                    <default>true</default>
+                    <control type="toggle"/>
+                </setting>
+            </group>
+        </category>
         <category id="advanced" label="30001" help="">
             <group id="hidden">
                 <setting id="presets_url" type="string" label="30006" help="">

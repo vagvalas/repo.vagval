@@ -20,5 +20,5 @@ def test_every_s_id_is_in_strings_po():
 
 def test_every_string_is_used():
     code = "".join(open(p, encoding="utf-8").read() for p in glob(os.path.join(KODI_DIR, "*.py")))
-    used = {v for k, v in vars(S).items() if k.isupper() and ("S." + k) in code} | {30001, 30006}
+    used = {v for k, v in vars(S).items() if k.isupper() and ("S." + k) in code} | {30001, 30006, 30330, 30333}  # settings.xml
     assert used == set(po(EN))

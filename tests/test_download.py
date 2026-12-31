@@ -116,7 +116,7 @@ class FakeOpener:
 def test_fetch_bytes(tmp_path):
     op = FakeOpener(b'{"schema": 1}')
     assert fetch_bytes("https://vagval.com/repo.vagval/presets/presets.json", op) == b'{"schema": 1}'
-    assert op.requests == [{"User-Agent": "VAGVAL-Wizard/2.0.0"}] and op.responses[0].closed
+    assert op.requests == [{"User-Agent": "VAGVAL-Wizard/2.0.1"}] and op.responses[0].closed
 
 
 def test_fetch_bytes_reads_all_of_a_multi_chunk_body():

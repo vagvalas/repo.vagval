@@ -103,7 +103,7 @@
 			Rework for Seren 2.0
 		</news>
 	</extension>
-</addon><addon id="plugin.program.vagval" version="2.0.0" name="VAGVAL Wizard" provider-name="vagvalas">
+</addon><addon id="plugin.program.vagval" version="2.0.1" name="VAGVAL Wizard" provider-name="vagvalas">
   <requires>
     <import addon="xbmc.python" version="3.0.1" />
     <import addon="script.module.certifi" version="2023.5.7" />
@@ -118,7 +118,7 @@
     <platform>all</platform>
     <license>GPL-3.0-only</license>
     <source>https://github.com/vagvalas/repo.vagval</source>
-    <news>v2.0.0: presets instead of builds — choose the parts, On top or Smart reset, FULL reset, DNS check, Greek</news>
+    <news>v2.0.1: Kodi looks for addon updates when it starts and every 6 hours, not once a day (Maintenance turns it off)[CR]v2.0.0: presets instead of builds — choose the parts, On top or Smart reset, FULL reset, DNS check, Greek</news>
     <assets><icon>icon.png</icon><fanart>fanart.png</fanart></assets>
   </extension>
 </addon><addon id="plugin.video.fenlight" name="Fen Light" provider-name="Tikipeter" version="2.0.07">

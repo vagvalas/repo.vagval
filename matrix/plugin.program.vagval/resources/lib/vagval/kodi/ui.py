@@ -205,6 +205,10 @@ class S:
     STAYS_SYSTEM = 30320
     OLD_ADDON = 30321
     RETRY_FAILED_BUTTON = 30322
+    REPO_CHECK = 30330  # settings.xml
+    REPO_CHECK_ON = 30331
+    REPO_CHECK_OFF = 30332
+    UPDATES = 30333  # settings.xml
 
 
 # ---- strings and the log ---------------------------------------------------------------------------
@@ -377,6 +381,15 @@ def load_keepmap_and_fetch_error(opener: Opener) -> Tuple[KeepMap, str]:
     if fetch_error:
         log("the keepmap could not be fetched (%s): using the %s one" % (fetch_error, source or "bundled"))
     return (km if km is not None else bundled_keepmap()), fetch_error  # the bundled one always parses; if not, say why
+
+
+def repo_check_wanted() -> bool:
+    """The repo_check setting (on by default): check the repositories when Kodi starts."""
+    return _addon().getSetting("repo_check").strip().lower() != "false"
+
+
+def set_repo_check(on: bool) -> None:
+    _addon().setSetting("repo_check", "true" if on else "false")
 
 
 def presets_url() -> str:

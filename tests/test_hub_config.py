@@ -200,14 +200,16 @@ def test_real_sources_json_keeps_the_never_list():
     assert set(NEVER_LISTED) <= cfg.never  # load_config refuses a pick on it
 
 
-def test_youtube_comes_from_red_wizard_only():
-    """Several developers' repos carry their own build under the official id; the hub lists the one with the fix."""
+def test_youtube_is_our_own_build():
+    """Several developers' repos carry their own build under the official id; since 7.4.5 we serve ours, so no hub dir may list one."""
     cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
-    assert [s.name for s in cfg.sources if "plugin.video.youtube" in s.pick] == ["redwizard"]
-    assert "plugin.video.youtube" in [s for s in cfg.sources if s.name == "umbrella"][0].exclude
+    assert [s.name for s in cfg.sources if "plugin.video.youtube" in s.pick] == []
+    for name in ("umbrella", "redwizard"):
+        assert "plugin.video.youtube" in [s for s in cfg.sources if s.name == name][0].exclude
     hub = os.path.join(REPO, "hub")
-    listing = sorted(d.name for d in hub_dirs(cfg) if "plugin.video.youtube" in (read_index(hub, d.name) or {}))
-    assert listing == ["redwizard-main-nexus", "redwizard-main-omega", "redwizard-main-piers"]
+    assert [d.name for d in hub_dirs(cfg) if "plugin.video.youtube" in (read_index(hub, d.name) or {})] == []
+    with open(os.path.join(REPO, "matrix", "zips", "addons.xml"), "rb") as f:
+        assert "plugin.video.youtube" in parse_index(f.read())
 
 
 def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addons():

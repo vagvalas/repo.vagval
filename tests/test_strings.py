@@ -45,7 +45,7 @@ def test_greek_keeps_the_fields_of_each_string():
         assert sorted(re.findall(r"{(\w+)}", msgid)) == sorted(re.findall(r"{(\w+)}", msgstr)), sid
 
 
-def test_settings_xml_has_only_the_preset_list_address():
+def test_settings_xml_has_the_repository_check_and_the_preset_list_address():
     settings = ET.parse(SETTINGS_XML).getroot()
-    assert [s.get("id") for s in settings.iter("setting")] == ["presets_url"]
-    assert settings.find(".//setting/default").text == "https://vagval.com/repo.vagval/presets/presets.json"
+    assert [s.get("id") for s in settings.iter("setting")] == ["repo_check", "presets_url"]
+    assert settings.find(".//setting[@id='presets_url']/default").text == "https://vagval.com/repo.vagval/presets/presets.json"

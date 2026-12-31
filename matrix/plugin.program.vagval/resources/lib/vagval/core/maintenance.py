@@ -13,6 +13,7 @@ from typing import Callable
 from .fs import FS
 
 UPDATE_CHECK_EVERY = datetime.timedelta(hours=24)
+REPO_CHECK_EVERY = datetime.timedelta(hours=6)  # Kodi itself looks once in 24 h
 
 _TEXTURES_DB = re.compile(r"Textures.*\.db(-journal|-wal|-shm)?\Z", re.IGNORECASE)
 
@@ -77,8 +78,8 @@ def _parse_iso(value: str) -> datetime.datetime:
     return datetime.datetime.fromisoformat(value)
 
 
-def should_check_updates(last_iso: str, now_iso: str) -> bool:
-    """True when the update check is due: no valid last check, or it was 24 h or more before now.
+def should_check_updates(last_iso: str, now_iso: str, every: datetime.timedelta = UPDATE_CHECK_EVERY) -> bool:
+    """True when a check is due: no valid last check, or it was `every` (24 h) or more before now.
 
     A last check that cannot be compared with now (in the future after a clock change, or one with a time zone and
     the other without) counts as invalid. Raises ValueError when now_iso is not an ISO date and time.
@@ -89,4 +90,4 @@ def should_check_updates(last_iso: str, now_iso: str) -> bool:
         elapsed = now - last
     except (ValueError, TypeError):
         return True
-    return elapsed < datetime.timedelta(0) or elapsed >= UPDATE_CHECK_EVERY
+    return elapsed < datetime.timedelta(0) or elapsed >= every

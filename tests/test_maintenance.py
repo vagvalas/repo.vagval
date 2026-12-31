@@ -7,7 +7,13 @@ import pytest
 from helpers import LockingFS, make_profile
 
 from vagval.core.fs import LocalFS
-from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails, should_check_updates
+from vagval.core.maintenance import (
+    REPO_CHECK_EVERY,
+    clear_cache,
+    clear_packages,
+    clear_thumbnails,
+    should_check_updates,
+)
 
 NOW = "2026-10-20T20:00:00"
 
@@ -130,6 +136,15 @@ def test_should_check():
 )
 def test_should_check_edges(last, now, due):
     assert should_check_updates(last, now) is due
+
+
+@pytest.mark.parametrize("last, due", [
+    ("2026-10-20T14:00:00", True),  # exactly 6 h
+    ("2026-10-20T14:00:01", False),
+    ("", True),
+])  # fmt: skip
+def test_the_repositories_are_due_every_six_hours(last, due):
+    assert should_check_updates(last, NOW, REPO_CHECK_EVERY) is due
 
 
 def test_should_check_needs_a_valid_now():

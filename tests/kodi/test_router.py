@@ -5,6 +5,7 @@ these tests also pin the string ids. The network is STATE.opener (a FakeOpener),
 """
 
 import datetime
+import json
 import os
 import runpy
 import sys
@@ -144,7 +145,7 @@ def test_the_last_fetched_keepmap_is_cached_for_offline_use(fakes):
 
 def test_addon_xml_requirements():
     x = ET.parse(ADDON_XML).getroot()
-    assert x.get("version") == "2.0.0" and {(i.get("addon"), i.get("version")) for i in x.iter("import")} == {
+    assert x.get("version") == "2.0.1" and {(i.get("addon"), i.get("version")) for i in x.iter("import")} == {
         ("xbmc.python", "3.0.1"),
         ("script.module.certifi", "2023.5.7"),
     }
@@ -160,9 +161,9 @@ def test_addon_xml_entry_points_and_version():
     assert root.get("version") == VERSION
 
 
-def test_addon_xml_is_2_0_0_for_presets():
+def test_addon_xml_is_2_0_1_for_presets():
     root = ET.parse(ADDON_XML).getroot()
-    assert (root.get("id"), root.get("version")) == ("plugin.program.vagval", "2.0.0") and VERSION == "2.0.0"
+    assert (root.get("id"), root.get("version")) == ("plugin.program.vagval", "2.0.1") and VERSION == "2.0.1"
     assert {(i.get("addon"), i.get("version")) for i in root.iter("import")} == {
         ("xbmc.python", "3.0.1"), ("script.module.certifi", "2023.5.7")}
     meta = root.find("extension[@point='xbmc.addon.metadata']")
@@ -428,9 +429,11 @@ def test_an_unexpected_restore_error_is_logged_not_shown(fakes, monkeypatch):
 def test_settings_xml():
     root = ET.parse(SETTINGS_XML).getroot()
     assert root.get("version") == "1"
-    assert [c.get("id") for c in root.iter("category")] == ["advanced"]
-    assert [s.get("id") for s in root.iter("setting")] == ["presets_url"]  # the keep_* toggles are gone
-    presets = next(root.iter("setting"))
+    assert [c.get("id") for c in root.iter("category")] == ["updates", "advanced"]
+    assert [s.get("id") for s in root.iter("setting")] == ["repo_check", "presets_url"]  # the keep_* toggles are gone
+    repo_check, presets = root.iter("setting")
+    assert repo_check.get("type") == "boolean" and repo_check.findtext("default") == "true"
+    assert repo_check.findtext("level") == "0" and repo_check.find("visible") is None
     assert presets.get("type") == "string" and presets.get("label") == "30006"
     assert presets.findtext("default") == "https://vagval.com/repo.vagval/presets/presets.json"
     assert presets.findtext("level") == "4" and presets.findtext("visible") == "false"
@@ -697,11 +700,11 @@ def test_maintenance_items(fakes):
     route(argv("maintenance"))
     assert fakes.items == [
         "Clear cache", "Clear packages", "Clear thumbnails (closes Kodi)", "View the Kodi log", "Copy the Kodi log",
-        "Finish setup",
+        "Finish setup", "Check for addon updates when Kodi starts: On",
     ]  # fmt: skip
     ops = [params_of(entry["url"]) for entry in fakes.listing]
     assert ops == [{"action": "maint", "op": op} for op in (
-        "cache", "packages", "thumbnails", "viewlog", "copylog", "finish_setup")]  # fmt: skip
+        "cache", "packages", "thumbnails", "viewlog", "copylog", "finish_setup", "repo_check")]  # fmt: skip
 
 
 def test_clear_cache_shows_what_was_freed(fakes):
@@ -974,7 +977,7 @@ def test_about(fakes, fake_conditions):
     fakes.kodi_version("21.2.0")
     route(argv("about"))
     assert fakes.items == [
-        "VAGVAL Wizard v2.0.0", "Kodi 21 (21.2.0) on Windows", "Presets and source: github.com/vagvalas/repo.vagval",
+        "VAGVAL Wizard v2.0.1", "Kodi 21 (21.2.0) on Windows", "Presets and source: github.com/vagvalas/repo.vagval",
     ]  # fmt: skip
 
 
@@ -1064,6 +1067,82 @@ def test_service_restore_that_fails_says_why(fakes, monkeypatch):
     service_main()
     calls[0]["restore"]("/backups/auto.zip")
     assert messages() == ["This backup can't be restored on this Kodi.[CR]not a zip"] and not fakes.force_closed
+
+
+# ---- the check of the repositories at Kodi start -----------------------------------------------------
+
+ALARM = "AlarmClock(vagval.repos,UpdateAddonRepos,6:00:00,silent,loop)"
+
+
+def repo_builtins(fakes):
+    return [b for b in fakes.builtins if "UpdateAddonRepos" in b]
+
+
+def checked_hours_ago(hours, **more):
+    then = datetime.datetime.now().replace(microsecond=0) - datetime.timedelta(hours=hours)
+    put(wizard_paths().settings_state, json.dumps(dict(more, last_repo_check=then.isoformat())).encode())
+
+
+def test_kodi_start_checks_the_repositories_and_again_every_six_hours(fakes):
+    service_main()
+    assert repo_builtins(fakes) == ["UpdateAddonRepos", ALARM]
+    assert fakes.dialogs == [] and fakes.waits == []  # says nothing, and leaves nothing running
+    last = datetime.datetime.fromisoformat(read_json(LocalFS(), wizard_paths().settings_state)["last_repo_check"])
+    assert abs(datetime.datetime.now() - last) < datetime.timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("hours, builtins", [(1, [ALARM]), (7, ["UpdateAddonRepos", ALARM])])
+def test_a_start_soon_after_the_last_check_only_sets_the_timer(fakes, hours, builtins):
+    checked_hours_ago(hours)
+    service_main()
+    assert repo_builtins(fakes) == builtins
+
+
+@pytest.mark.parametrize("mode, checks", [(0, True), (1, True), (2, False)])  # install them, only notify, never check
+def test_the_users_choice_never_to_check_is_kept(fakes, mode, checks):
+    fakes.kodi_settings["general.addonupdates"] = mode
+    service_main()
+    assert bool(repo_builtins(fakes)) is checks
+
+
+def test_the_wizards_setting_switches_it_off(fakes):
+    fakes.settings["repo_check"] = "false"
+    service_main()
+    assert repo_builtins(fakes) == []
+
+
+def test_maintenance_switches_it_off_and_on(fakes):
+    run("maint", op="repo_check")
+    assert fakes.settings["repo_check"] == "false"
+    assert fakes.builtins == ["CancelAlarm(vagval.repos,silent)", "Container.Refresh"]
+    route(argv("maintenance"))
+    assert fakes.items[-1] == "Check for addon updates when Kodi starts: Off"
+    del fakes.builtins[:]
+    run("maint", op="repo_check")
+    assert fakes.settings["repo_check"] == "true"
+    assert fakes.builtins == [ALARM, "Container.Refresh"]
+
+
+def test_no_check_of_the_repositories_while_kodi_shuts_down(fakes):
+    fakes.abort_requested = True
+    service_main()
+    assert repo_builtins(fakes) == []
+
+
+def test_the_two_daily_checks_keep_each_others_time(fakes):
+    checked_hours_ago(7, last_update_check="2026-10-20T09:00:00")
+    service_main()
+    assert read_json(LocalFS(), wizard_paths().settings_state)["last_update_check"] == "2026-10-20T09:00:00"
+
+
+def test_a_failed_check_of_the_repositories_is_only_logged(fakes, monkeypatch):
+
+    def broken():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(router.kodi, "wants_addon_updates", broken)
+    service_main()
+    assert messages() == [] and any("boom" in line for line in errors_logged())
 
 
 # ---- strings ---------------------------------------------------------------------------------------

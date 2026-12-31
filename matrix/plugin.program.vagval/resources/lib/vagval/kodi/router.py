@@ -4,7 +4,8 @@ route(sys.argv) runs one plugin call: argv is [base_url, handle, "?action=...&..
 maintenance, about) is a directory listing; every other action is what a clicked item does (Kodi runs it
 with handle -1) and shows dialogs. service_main() runs once at Kodi start: it finishes a pending install, runs Phase B
 of a waiting preset (after a smart reset, or an On top setup Kodi stopped; offline or while Kodi shuts down it waits
-for the next start), checks for a preset update once a day, and returns.
+for the next start), checks for a preset update once a day, has Kodi check its repositories every 6 hours (the
+repo_check setting, also in Maintenance), and returns.
 
 Installing a preset (the "preset" action, spec §6.3-6.4): refused while another preset's setup waits (Finish setup
 goes first), then the checklist (everything ticked), the mode question (On top or Smart reset), the question that says
@@ -63,7 +64,13 @@ from vagval.core.installer import (
     start_preset,
 )
 from vagval.core.keepmap import KeepMap
-from vagval.core.maintenance import clear_cache, clear_packages, clear_thumbnails, should_check_updates
+from vagval.core.maintenance import (
+    REPO_CHECK_EVERY,
+    clear_cache,
+    clear_packages,
+    clear_thumbnails,
+    should_check_updates,
+)
 from vagval.core.package import PackageError
 from vagval.core.presetrun import REPOSITORY_ID, SetupResult, replaced_addons, run_preset_setup
 from vagval.core.presets import (
@@ -305,6 +312,7 @@ def _maintenance(listing: Listing, params: Params) -> None:
         (S.FINISH_SETUP, "finish_setup"),
     ):
         listing.add(text(label), "maint", op=op)
+    listing.add(text(S.REPO_CHECK_ON if ui.repo_check_wanted() else S.REPO_CHECK_OFF), "maint", op="repo_check")
 
 
 def _about(listing: Listing, params: Params) -> None:
@@ -816,6 +824,17 @@ def _installs_left(marker: PresetMarker, ops: KodiPlatformOps) -> bool:
     )
 
 
+def _toggle_repo_check() -> None:
+    """Switch the repo_check setting. It counts at once for the time Kodi stays open, and from the next start."""
+    on = not ui.repo_check_wanted()
+    ui.set_repo_check(on)
+    if on and kodi.wants_addon_updates():
+        kodi.check_repositories_every(REPO_CHECK_EVERY)
+    else:
+        kodi.stop_checking_repositories()
+    xbmc.executebuiltin("Container.Refresh")
+
+
 def _finish_setup() -> None:
     if _while_holding(HOLDER_FIRSTRUN, _finish_setup_now):
         xbmc.executebuiltin("Container.Refresh")
@@ -860,6 +879,7 @@ _MAINTENANCE = {
     "viewlog": _view_log,
     "copylog": _copy_log,
     "finish_setup": _finish_setup,
+    "repo_check": _toggle_repo_check,
 }  # type: Dict[str, Callable[[], None]]
 
 
@@ -1021,9 +1041,29 @@ def _update_check() -> None:
         ui.notify(text(S.UPDATE_NOTICE, name=update.name, version=update.version))
 
 
+def _repo_check() -> None:
+    """Have Kodi look for addon updates more often than its own once a day: now, unless it did in the last 6 h, and
+    every 6 h while it stays open. Not when the repo_check setting is off, when Kodi is set to never check, or while
+    it is shutting down."""
+    if xbmc.Monitor().abortRequested() or not ui.repo_check_wanted() or not kodi.wants_addon_updates():
+        return
+    fs, paths = KodiFS(), ui.wizard_paths()
+    state = _read_state(fs, paths)
+    last = state.get("last_repo_check")
+    now = datetime.datetime.now().replace(microsecond=0).isoformat()
+    if should_check_updates(last if isinstance(last, str) else "", now, REPO_CHECK_EVERY):
+        kodi.check_repositories()
+        state["last_repo_check"] = now
+        try:
+            write_json(fs, paths.settings_state, state)
+        except OSError as exc:
+            ui.log("cannot write %s: %s" % (paths.settings_state, ui.describe(exc)), xbmc.LOGWARNING)
+    kodi.check_repositories_every(REPO_CHECK_EVERY)
+
+
 def service_main() -> None:
-    """Kodi start: finish a pending install and a waiting preset's setup, then the daily update check; then return
-    (not a monitor loop). A failure of the first never stops the second."""
+    """Kodi start: finish a pending install and a waiting preset's setup, then the daily update check and the check of
+    the repositories; then return (not a monitor loop). A failure of one never stops the next."""
     try:
         _first_start()
     except Exception:
@@ -1032,3 +1072,7 @@ def service_main() -> None:
         _update_check()
     except Exception:  # a background check: logged, never shown
         ui.log_exception("the update check")
+    try:
+        _repo_check()
+    except Exception:
+        ui.log_exception("the check of the repositories")

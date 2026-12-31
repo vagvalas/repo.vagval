@@ -567,3 +567,19 @@ msgstr "Παλιό {name} (δεν αφαιρέθηκε)"
 msgctxt "#30322"
 msgid "Retry what failed"
 msgstr "Ξαναδοκίμασε ό,τι απέτυχε"
+
+msgctxt "#30330"
+msgid "Check for addon updates when Kodi starts"
+msgstr "Έλεγχος για ενημερώσεις πρόσθετων όταν ξεκινά το Kodi"
+
+msgctxt "#30331"
+msgid "Check for addon updates when Kodi starts: On"
+msgstr "Έλεγχος για ενημερώσεις πρόσθετων όταν ξεκινά το Kodi: Ναι"
+
+msgctxt "#30332"
+msgid "Check for addon updates when Kodi starts: Off"
+msgstr "Έλεγχος για ενημερώσεις πρόσθετων όταν ξεκινά το Kodi: Όχι"
+
+msgctxt "#30333"
+msgid "Updates"
+msgstr "Ενημερώσεις"

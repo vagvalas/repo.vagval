@@ -26,13 +26,14 @@ Also every time the repository has an update it pushes it as "repository.vagval.
 
 ## VAGVAL Wizard 2.0 — presets
 
-`plugin.program.vagval` 2.0.0 is the preset wizard. It supports **Kodi 20 (Nexus) and Kodi 21 (Omega)** and should work on Kodi 22 (not acceptance-tested). It needs Kodi 20 or newer (it declares `xbmc.python` 3.0.1), so Kodi 19 and older cannot install it; they use the addons in the repo only.
+`plugin.program.vagval` is the preset wizard (2.0.1). It supports **Kodi 20 (Nexus) and Kodi 21 (Omega)** and should work on Kodi 22 (not acceptance-tested). It needs Kodi 20 or newer (it declares `xbmc.python` 3.0.1), so Kodi 19 and older cannot install it; they use the addons in the repo only.
 
 What it does:
 - You pick a preset and untick what you don't want: video addons by category, the skin and language, Greek subtitles and their look, Kodi settings and the owner's addon settings.
 - Kodi installs every addon from its own repositories, so nothing device-specific is shipped and it works on any device.
 - Three ways to apply a preset: **On top** (adds to what you have), **Smart reset** (resets, keeps your logins) and **FULL reset** (keeps only the repo and the wizard). A backup is made before any reset.
 - A **DNS check** with help for your device.
+- **Addon updates sooner** (since 2.0.1): Kodi looks for them when it starts and every 6 hours, instead of once a day. A setting, also in Maintenance, turns it off.
 - English and Greek.
 - No telemetry: it fetches only the preset list, the keepmap, the DNS help and what Kodi installs itself.
 

@@ -8,6 +8,7 @@ rmtree returns what it could not remove.
 Waits go through xbmc.Monitor().waitForAbort and stop at once when Kodi is shutting down.
 """
 
+import datetime
 import json
 import os
 import shutil
@@ -197,6 +198,31 @@ _PLATFORMS = (
     ("Windows", "windows"),
     ("UWP", "windows"),
 )
+
+
+REPO_ALARM = "vagval.repos"
+NEVER_CHECK = 2  # Kodi's "Never check for updates"
+
+
+def wants_addon_updates() -> bool:
+    """False when Kodi is set to never check for addon updates (the builtin below would check anyway)."""
+    result = _rpc("Settings.GetSettingValue", {"setting": "general.addonupdates"}).get("result")
+    return not (isinstance(result, dict) and result.get("value") == NEVER_CHECK)
+
+
+def check_repositories() -> None:
+    """Kodi looks for new addon versions now, silently, and installs or tells as it is set to."""
+    xbmc.executebuiltin("UpdateAddonRepos")
+
+
+def check_repositories_every(every: datetime.timedelta) -> None:
+    """The same check again and again while Kodi is open, from Kodi's own timer: nothing of the wizard keeps
+    running. Kodi forgets the timer when it closes."""
+    xbmc.executebuiltin("AlarmClock(%s,UpdateAddonRepos,%s,silent,loop)" % (REPO_ALARM, every))
+
+
+def stop_checking_repositories() -> None:
+    xbmc.executebuiltin("CancelAlarm(%s,silent)" % REPO_ALARM)
 
 
 def detect_platform() -> str:

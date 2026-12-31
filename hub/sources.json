@@ -184,8 +184,8 @@
     },
     {
       "name": "redwizard", "kind": "feed",
-      "pick": ["plugin.video.redlight", "plugin.video.youtube"],
-      "exclude": ["script.module.gearsscrapers", "plugin.video.gratisred"],
+      "pick": ["plugin.video.redlight"],
+      "exclude": ["script.module.gearsscrapers", "plugin.video.gratisred", "plugin.video.youtube"],
       "user_agent": "Kodi/21.3 (Windows NT 10.0; Win64; x64) App_Bitness/64 Version/21.3-(21.3.0)-Git:20251031",
       "dirs": [
         {"name": "main",

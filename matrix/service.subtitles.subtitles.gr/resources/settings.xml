@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="utf-8"?>
+<settings version="2">
+	<section id="service.subtitles.subtitles.gr">
+		<category id="providers" label="30218">
+			<group id="1" label="30225">
+				<setting id="subtitles" type="boolean" label="30308" help="30285">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="tvsubtitlesgr" type="boolean" label="30297" help="30337">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="subztv" type="boolean" label="30309" help="30286">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="s4f" type="boolean" label="30310" help="30287">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="yifi" type="boolean" label="30311" help="30288">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="tvsubs" type="boolean" label="30312" help="30289">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="moviesubs" type="boolean" label="30313" help="30290">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+			</group>
+			<group id="2" label="30284">
+				<setting id="s4f_series" type="boolean" label="30314" help="30291">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="subdl" type="boolean" label="30315" help="30292">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="addic7ed" type="boolean" label="30324" help="30325">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="translate" type="boolean" label="30316" help="30317">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+			</group>
+		</category>
+		<category id="general" label="30219">
+			<group id="1">
+				<setting id="sorting" type="integer" label="30220" help="30293">
+					<level>0</level>
+					<default>1</default>
+					<constraints>
+						<options>
+							<option label="30221">0</option>
+							<option label="30222">1</option>
+							<option label="30223">2</option>
+							<option label="30224">3</option>
+						</options>
+					</constraints>
+					<control type="list" format="string">
+						<heading>30220</heading>
+					</control>
+				</setting>
+				<setting id="cache" type="boolean" label="30003" help="30294">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="queries" type="boolean" label="30228" help="30295">
+					<level>0</level>
+					<default>true</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="timeout" type="integer" label="30226" help="30296">
+					<level>0</level>
+					<default>30</default>
+					<constraints>
+						<minimum>10</minimum>
+						<step>10</step>
+						<maximum>240</maximum>
+					</constraints>
+					<control type="slider" format="integer">
+						<popup>false</popup>
+					</control>
+				</setting>
+				<setting id="sync_probability" type="integer" label="30231" help="30298">
+					<level>0</level>
+					<default>75</default>
+					<constraints>
+						<minimum>50</minimum>
+						<step>5</step>
+						<maximum>100</maximum>
+					</constraints>
+					<control type="slider" format="integer">
+						<popup>false</popup>
+					</control>
+				</setting>
+				<setting id="keep_subs" type="boolean" label="30004" help="30299">
+					<level>0</level>
+					<default>false</default>
+					<control type="toggle"/>
+				</setting>
+				<setting id="browse_saved" type="boolean" label="30388" help="30389">
+					<level>0</level>
+					<default>false</default>
+					<dependencies>
+						<dependency type="visible">
+							<condition operator="is" setting="keep_subs">true</condition>
+						</dependency>
+					</dependencies>
+					<control type="toggle"/>
+				</setting>
+			</group>
+			<group id="2" label="30032">
+				<setting id="keep_zips" type="boolean" label="30006" help="30300">
+					<level>0</level>
+					<default>false</default>
+					<dependencies>
+						<dependency type="visible">
+							<condition operator="is" setting="keep_subs">true</condition>
+						</dependency>
+					</dependencies>
+					<control type="toggle"/>
+				</setting>
+				<setting id="extract" type="boolean" label="30012" help="30301">
+					<level>0</level>
+					<default>true</default>
+					<dependencies>
+						<dependency type="visible">
+							<and>
+								<condition operator="is" setting="keep_subs">true</condition>
+								<condition operator="is" setting="keep_zips">true</condition>
+							</and>
+						</dependency>
+					</dependencies>
+					<control type="toggle"/>
+				</setting>
+				<setting id="destination" type="integer" label="30009" help="30302">
+					<level>0</level>
+					<default>1</default>
+					<constraints>
+						<options>
+							<option label="30010">0</option>
+							<option label="30011">1</option>
+							<option label="30016">2</option>
+						</options>
+					</constraints>
+					<dependencies>
+						<dependency type="visible">
+							<condition operator="is" setting="keep_subs">true</condition>
+						</dependency>
+					</dependencies>
+					<control type="list" format="string">
+						<heading>30009</heading>
+					</control>
+				</setting>
+				<setting id="output_folder" type="path" label="30005" help="30303">
+					<level>0</level>
+					<default>special://profile/addon_data/service.subtitles.subtitles.gr/saved/</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<dependencies>
+						<dependency type="visible">
+							<condition operator="is" setting="keep_subs">true</condition>
+						</dependency>
+					</dependencies>
+					<control type="button" format="path">
+						<heading>30005</heading>
+					</control>
+				</setting>
+			</group>
+		</category>
+		<category id="series" label="30240">
+			<group id="1" label="30241">
+				<setting id="s4f_capture_action" type="action" label="30328" help="30329">
+					<level>0</level>
+					<data>RunScript(special://home/addons/service.subtitles.subtitles.gr/resources/lib/utils/s4f_capture.py)</data>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="button" format="action"/>
+				</setting>
+				<setting id="s4f.capture_port" type="string" label="30349" help="30350">
+					<level>0</level>
+					<default>50190</default>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="integer">
+						<heading>30349</heading>
+					</control>
+				</setting>
+				<setting id="s4f.session" type="string" label="30242" help="30304">
+					<level>0</level>
+					<default/>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30242</heading>
+					</control>
+				</setting>
+				<setting id="s4f.capture_token" type="string" label="30352" help="30353">
+					<level>0</level>
+					<default/>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="edit" format="string">
+						<heading>30352</heading>
+					</control>
+				</setting>
+			</group>
+		</category>
+		<category id="tools" label="30216">
+			<group id="1">
+				<setting id="clear_cache_action" type="action" label="30217" help="30306">
+					<level>0</level>
+					<data>RunScript(special://home/addons/service.subtitles.subtitles.gr/resources/lib/utils/clear_cache.py)</data>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="button" format="action"/>
+				</setting>
+				<setting id="delete_saved_action" type="action" label="30318" help="30319">
+					<level>0</level>
+					<data>RunScript(special://home/addons/service.subtitles.subtitles.gr/resources/lib/utils/delete_saved.py)</data>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="button" format="action"/>
+				</setting>
+				<setting id="add_greek_action" type="action" label="30383" help="30384">
+					<level>0</level>
+					<data>RunScript(special://home/addons/service.subtitles.subtitles.gr/resources/lib/utils/add_greek_language.py)</data>
+					<constraints>
+						<allowempty>true</allowempty>
+					</constraints>
+					<control type="button" format="action"/>
+				</setting>
+			</group>
+		</category>
+	</section>
+</settings>

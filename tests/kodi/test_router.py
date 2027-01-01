@@ -145,7 +145,7 @@ def test_the_last_fetched_keepmap_is_cached_for_offline_use(fakes):
 
 def test_addon_xml_requirements():
     x = ET.parse(ADDON_XML).getroot()
-    assert x.get("version") == "2.0.1" and {(i.get("addon"), i.get("version")) for i in x.iter("import")} == {
+    assert x.get("version") == "2.0.2" and {(i.get("addon"), i.get("version")) for i in x.iter("import")} == {
         ("xbmc.python", "3.0.1"),
         ("script.module.certifi", "2023.5.7"),
     }
@@ -161,9 +161,9 @@ def test_addon_xml_entry_points_and_version():
     assert root.get("version") == VERSION
 
 
-def test_addon_xml_is_2_0_1_for_presets():
+def test_addon_xml_is_2_0_2_for_presets():
     root = ET.parse(ADDON_XML).getroot()
-    assert (root.get("id"), root.get("version")) == ("plugin.program.vagval", "2.0.1") and VERSION == "2.0.1"
+    assert (root.get("id"), root.get("version")) == ("plugin.program.vagval", "2.0.2") and VERSION == "2.0.2"
     assert {(i.get("addon"), i.get("version")) for i in root.iter("import")} == {
         ("xbmc.python", "3.0.1"), ("script.module.certifi", "2023.5.7")}
     meta = root.find("extension[@point='xbmc.addon.metadata']")
@@ -977,7 +977,7 @@ def test_about(fakes, fake_conditions):
     fakes.kodi_version("21.2.0")
     route(argv("about"))
     assert fakes.items == [
-        "VAGVAL Wizard v2.0.1", "Kodi 21 (21.2.0) on Windows", "Presets and source: github.com/vagvalas/repo.vagval",
+        "VAGVAL Wizard v2.0.2", "Kodi 21 (21.2.0) on Windows", "Presets and source: github.com/vagvalas/repo.vagval",
     ]  # fmt: skip
 
 

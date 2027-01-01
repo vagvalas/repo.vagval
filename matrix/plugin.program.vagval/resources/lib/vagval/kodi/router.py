@@ -1042,8 +1042,9 @@ def _update_check() -> None:
 
 
 def _repo_check() -> None:
-    """Have Kodi look for addon updates more often than its own once a day: now, unless it did in the last 6 h, and
-    every 6 h while it stays open. Not when the repo_check setting is off, when Kodi is set to never check, or while
+    """Have Kodi look for addon updates: now, unless the wizard did in the last 6 h, and every 6 h while it stays
+    open. Kodi's official repository asks for the same, and Kodi then checks every repository; this covers a Kodi
+    where it is off, which checks once in 24 h. Not when the repo_check setting is off, when Kodi is set to never check, or while
     it is shutting down."""
     if xbmc.Monitor().abortRequested() or not ui.repo_check_wanted() or not kodi.wants_addon_updates():
         return

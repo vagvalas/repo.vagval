@@ -13,7 +13,7 @@ from typing import Callable
 from .fs import FS
 
 UPDATE_CHECK_EVERY = datetime.timedelta(hours=24)
-REPO_CHECK_EVERY = datetime.timedelta(hours=6)  # Kodi itself looks once in 24 h
+REPO_CHECK_EVERY = datetime.timedelta(hours=6)  # as often as Kodi's official repository asks for
 
 _TEXTURES_DB = re.compile(r"Textures.*\.db(-journal|-wal|-shm)?\Z", re.IGNORECASE)
 

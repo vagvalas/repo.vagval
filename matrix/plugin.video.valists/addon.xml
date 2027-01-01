@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.valists" name="Valists" version="0.7.0" provider-name="vagvalas">
+    <requires>
+        <import addon="xbmc.python" version="3.0.1"/>
+        <import addon="plugin.video.umbrella" version="6.7.0" optional="true"/>
+        <import addon="plugin.video.youtube" version="7.0.0" optional="true"/>
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="default.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en_GB">268 saved movie and TV lists, opened with Umbrella, Red Light or Fen Light+</summary>
+        <summary lang="el_GR">268 αποθηκευμένες λίστες ταινιών και σειρών, που ανοίγουν με Umbrella, Red Light ή Fen Light+</summary>
+        <description lang="el_GR">Δες και ψάξε σε 268 αποθηκευμένες λίστες. Όποια ταινία ή σειρά διαλέξεις ανοίγει στο Umbrella, το Red Light ή το Fen Light+.[CR][CR]Τις λίστες τις έφτιαξε ο χρήστης Kodi-Lists στο IMDb.</description>
+        <description lang="en_GB">Browse and search 268 saved lists. Choosing a movie or show opens it in Umbrella, Red Light or Fen Light+.[CR][CR]The lists were put together by Kodi-Lists, a user of IMDb.</description>
+        <disclaimer lang="en_GB">Not connected with IMDb or endorsed by it. Posters, plots, Greek titles and trailers come from TMDB: this product uses the TMDB API but is not endorsed or certified by TMDB.</disclaimer>
+        <platform>all</platform>
+        <license>GPL-3.0-only</license>
+        <source>https://github.com/vagvalas/repo.vagval</source>
+        <news>v0.7.0: first public version</news>
+        <assets>
+            <icon>resources/icon.png</icon>
+        </assets>
+    </extension>
+</addon>

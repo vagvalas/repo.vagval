@@ -1,0 +1,77 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: el_GR\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr "Γενικά"
+
+msgctxt "#30001"
+msgid "Language"
+msgstr "Γλώσσα"
+
+msgctxt "#30002"
+msgid "Language of the menus, list names, movie titles and plots. Automatic follows the language of Kodi."
+msgstr "Η γλώσσα για τα μενού, τα ονόματα των λιστών, τους τίτλους και τις περιγραφές. Το «Αυτόματα» ακολουθεί τη γλώσσα του Kodi."
+
+msgctxt "#30003"
+msgid "Automatic (same as Kodi)"
+msgstr "Αυτόματα (ίδια με το Kodi)"
+
+msgctxt "#30004"
+msgid "English"
+msgstr "English"
+
+msgctxt "#30005"
+msgid "Greek"
+msgstr "Ελληνικά"
+
+msgctxt "#30006"
+msgid "Greek movie titles"
+msgstr "Ελληνικοί τίτλοι ταινιών"
+
+msgctxt "#30007"
+msgid "When the language is Greek, show the Greek title of a movie or show if there is one. Off keeps the English titles."
+msgstr "Όταν η γλώσσα είναι ελληνικά, δείχνει τον ελληνικό τίτλο της ταινίας ή της σειράς, αν υπάρχει. Αν το κλείσεις, μένουν οι αγγλικοί τίτλοι."
+
+msgctxt "#30008"
+msgid "Open titles with"
+msgstr "Άνοιγμα τίτλων με"
+
+msgctxt "#30009"
+msgid "The add-on that opens a movie or show. If it is not installed, or cannot open a title, another one is used. Long-press a title for \"Open with...\". Red Light opens the page of the movie, where you press Play, because it does not let other add-ons start playback."
+msgstr "Το πρόσθετο που ανοίγει την ταινία ή τη σειρά. Αν δεν είναι εγκατεστημένο ή δεν μπορεί να ανοίξει έναν τίτλο, χρησιμοποιείται άλλο. Κράτησε πατημένο έναν τίτλο για «Άνοιγμα με...». Το Red Light ανοίγει τη σελίδα της ταινίας, όπου πατάς Play, γιατί δεν αφήνει άλλα πρόσθετα να ξεκινούν αναπαραγωγή."
+
+msgctxt "#30010"
+msgid "Ask every time"
+msgstr "Ερώτηση κάθε φορά"
+
+msgctxt "#30011"
+msgid "Umbrella"
+msgstr "Umbrella"
+
+msgctxt "#30012"
+msgid "Red Light"
+msgstr "Red Light"
+
+msgctxt "#30013"
+msgid "Fen Light+"
+msgstr "Fen Light+"
+
+msgctxt "#30014"
+msgid "Set up views"
+msgstr "Ρύθμιση προβολών"
+
+msgctxt "#30015"
+msgid "Choose the view for each kind of screen, e.g. a list for the lists and posters for the movies inside them."
+msgstr "Διάλεξε προβολή για κάθε είδος οθόνης, π.χ. λίστα για τις λίστες και αφίσες για τις ταινίες μέσα τους."
+
+msgctxt "#30016"
+msgid "Reset saved views"
+msgstr "Επαναφορά αποθηκευμένων προβολών"
+
+msgctxt "#30017"
+msgid "Forgets the views you kept. Screens you already opened keep their last view until you change it."
+msgstr "Ξεχνάει τις προβολές που κράτησες. Όσες οθόνες έχεις ήδη ανοίξει κρατούν την τελευταία τους προβολή μέχρι να την αλλάξεις."
+

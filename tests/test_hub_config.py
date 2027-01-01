@@ -223,6 +223,19 @@ def test_greek_subs_is_our_own_build():
         assert "url = 'https://yifysubtitles.org/' + url" not in f.read()
 
 
+def test_subtitles_gr_is_our_own_build_and_its_modules_stay_in_the_hub():
+    """Twilight0's 4.4.0 with surer downloads; the modules it needs still come from Twilight0's repository."""
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    hub = os.path.join(REPO, "hub")
+    listed = {d.name: set(read_index(hub, d.name) or {}) for d in hub_dirs(cfg)}
+    assert [name for name, ids in listed.items() if "service.subtitles.subtitles.gr" in ids] == []
+    with open(os.path.join(REPO, "matrix", "zips", "addons.xml"), "rb") as f:
+        needed = {r.addon_id for r in parse_index(f.read())["service.subtitles.subtitles.gr"].requires if r.addon_id.startswith("script.module.")}
+    assert len(needed) == 5
+    for tier in ("nexus", "omega", "piers"):
+        assert needed <= set().union(*(ids for name, ids in listed.items() if name.endswith("-" + tier)))
+
+
 def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addons():
     cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
     source_of = {d.name: d.source for d in hub_dirs(cfg)}

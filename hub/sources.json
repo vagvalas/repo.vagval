@@ -114,8 +114,7 @@
       "name": "twilight0", "kind": "feed",
       "pick": ["plugin.video.alivegr", "plugin.video.ert.gr", "plugin.video.skai.gr",
                "plugin.video.star.gr", "plugin.video.antenna.gr", "plugin.video.alphatv.gr",
-               "plugin.video.megatv.com", "plugin.video.novasports.gr", "plugin.audio.eradio.gr",
-               "service.subtitles.subtitles.gr", "repository.twilight0",
+               "plugin.video.megatv.com", "plugin.video.novasports.gr", "plugin.audio.eradio.gr", "repository.twilight0",
                "repository.twilight0.libs"],
       "dirs": [
         {"name": "main",

@@ -14,8 +14,10 @@ import re
 import sys
 import traceback
 
-from resources.lib.utils.files import fetch, unpack
-from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, randomagent, clean_title
+from resources.lib.utils.files import fetch, steady, unpack
+from resources.lib.utils.tools import (
+    Cancelled, cache_duration, cache_method, clean_title, failed, randomagent
+)
 from tulip import kodi as control
 from netclient import Net
 from tulip.cleantitle import replaceHTMLCodes
@@ -138,7 +140,7 @@ class Tvsubs:
 
             traceback.print_tb(tb)
 
-            log_debug('Tvsubs failed at get function, reason: ' + str(e))
+            failed('tvsubs', e)
 
             return
 
@@ -190,16 +192,16 @@ class Tvsubs:
             timeout = int(control.setting('timeout'))
             net = Net(user_agent=self.user_agent, timeout=timeout)
 
-            page = net.http_GET(
+            page = steady(lambda: net.http_GET(
                 url, headers={'Referer': url}
-            ).nodecode(True).content.decode('utf-8', errors='replace')
+            ).nodecode(True).content).decode('utf-8', errors='replace')
 
             wait_id = re.search(r'href="(download-\d+\.html)"', page, flags=re.I).groups()[0]
             wait_url = self.base_link + wait_id
 
-            raw = net.http_GET(
+            raw = steady(lambda: net.http_GET(
                 wait_url, headers={'Referer': url}
-            ).nodecode(True).content
+            ).nodecode(True).content)
 
             if isinstance(raw, bytes) and raw[:2] == b'\x1f\x8b':
                 # payload arrived still compressed, decompress manually
@@ -252,8 +254,7 @@ class Tvsubs:
 
             log_debug('Tvsubs download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 

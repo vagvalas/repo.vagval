@@ -19,8 +19,11 @@ from io import BytesIO
 from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, build_opener
 
-from resources.lib.utils.files import NotASubtitle, is_page, subtitles
-from resources.lib.utils.tools import Cancelled, pick, cache_method, cache_duration, clean_title
+from resources.lib.utils.files import NotASubtitle, is_page, save, steady, subtitles, unpack
+from resources.lib.utils.match import episodes
+from resources.lib.utils.tools import (
+    Cancelled, cache_duration, cache_method, clean_title, failed, pick
+)
 from tulip import kodi as control
 from domparsers import parseDOM
 from tulip.cleantitle import replaceHTMLCodes
@@ -164,9 +167,9 @@ class Subztv:
 
             match = re.findall(r'^(?P<title>.+)[\s+\(|\s+](?P<year>\d{4})', query)
 
-            if len(match) > 0:
+            if not episodes(query) and (match or imdb.startswith('tt')):
 
-                title = match[0][0].strip()
+                title = match[0][0].strip() if match else ''
 
                 if imdb.startswith('tt'):
                     cards = self._cards(opener, imdb, timeout)
@@ -275,7 +278,7 @@ class Subztv:
 
             traceback.print_tb(tb)
 
-            log_debug('Subztv failed at get function, reason: ' + str(e))
+            failed('subztv', e)
 
             return
 
@@ -387,15 +390,13 @@ class Subztv:
         if extract and len(subs) > 1 and keep:
             log_debug('Subztv archive holds {0} subtitles'.format(len(subs)))
 
-        zip_file.extractall(path)
-
         if len(subs) > 1 and control.setting('extract') == 'true':
             # a pack covers the whole season, so let the user pick the episode
             selected = pick(subs)
         else:
             selected = subs[0]
 
-        return control.join(path, selected)
+        return save(path, selected, zip_file.read(selected))
 
     def _renew(self, frame, dll, timeout):
 
@@ -426,7 +427,7 @@ class Subztv:
         for key, value in headers.items():
             req.add_header(key, value)
 
-        init = opener.open(req, timeout=timeout).read().decode('utf-8', errors='replace')
+        init = steady(lambda: opener.open(req, timeout=timeout).read()).decode('utf-8', errors='replace')
 
         try:
             imdb = parseDOM(init, 'input', ret='value', attrs={'name': 'uid'})[0]
@@ -447,7 +448,7 @@ class Subztv:
         if session:
             req.add_header('Cookie', 'PHPSESSID=' + session)
 
-        result = opener.open(req, timeout=timeout).read()
+        result = steady(lambda: opener.open(req, timeout=timeout).read())
 
         if is_page(result):
             raise NotASubtitle('the site sent a web page instead of the file')
@@ -479,28 +480,13 @@ class Subztv:
 
                 return self._archive(path, sub, result, timeout)
 
-            filename = re.sub(r'[\\/:*?"<>|]', '_', sub)
-            if not filename.lower().endswith(('.srt', '.sub')):
-                filename += '.srt'
-
-            f = control.join(path, filename)
-
-            with open(f, 'wb') as subFile:
-                subFile.write(result)
-
-            _dirs, files = control.listDir(path)
-
-            if len(files) == 0:
-                return
-
-            return f
+            return unpack(path, sub, result)
 
         except Cancelled:
 
             log_debug('Subztv download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 

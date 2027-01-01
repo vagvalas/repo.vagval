@@ -28,7 +28,7 @@ from urllib.parse import quote_plus, unquote_plus
 
 from resources.lib.utils import transport
 from resources.lib.utils.files import fetch, unzip
-from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, randomagent
+from resources.lib.utils.tools import Cancelled, cache_duration, cache_method, failed, randomagent
 from tulip import kodi as control
 from tulip.log import log as log_debug
 from tulip.cleantitle import replaceHTMLCodes
@@ -54,7 +54,9 @@ class Subdl:
         '''
 
         names = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh',
-                 'eighth', 'ninth', 'tenth']
+                 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth',
+                 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth',
+                 'nineteenth', 'twentieth']
 
         seasons = {'{0}-season'.format(n): i for i, n in enumerate(names, 1)}
 
@@ -384,7 +386,7 @@ class Subdl:
 
             traceback.print_tb(tb)
 
-            log_debug('Subdl failed at get function, reason: ' + str(e))
+            failed('subdl', e)
 
             return
 
@@ -496,16 +498,13 @@ class Subdl:
             if data[:4] != b'PK\x03\x04':
                 raise Exception('Subdl did not return an archive')
 
-            filename = re.sub(r'[\\/:*?"<>|]', '_', url.rpartition('/')[2].split('?')[0])
-            filename = filename or 'subtitle.zip'
-
-            return self._extract(path, filename, data)
+            return unzip(path, data)
 
         except Cancelled:
 
             log_debug('Subdl download cancelled by user')
 
-            return
+            raise
 
         except Exception as e:
 
@@ -516,37 +515,3 @@ class Subdl:
             log_debug('Subdl subtitle download failed for the following reason: ' + str(e))
 
             return
-
-    def _extract(self, path, filename, data):
-
-        '''Unpacks the archive, converting Greek windows-1253 subs to UTF-8.'''
-
-        target = unzip(path, data)
-
-        with open(target, 'rb') as subFile:
-            raw = subFile.read()
-
-        with open(target, 'wb') as subFile:
-            subFile.write(self._to_utf8(raw))
-
-        return target
-
-    @staticmethod
-    def _to_utf8(raw):
-
-        '''
-        SubDL serves Greek subs in windows-1253. UTF-8 is tried first because
-        some releases genuinely are UTF-8, and the common case of Greek text
-        decoding cleanly as windows-1253 always wins.
-        '''
-
-        try:
-            raw.decode('utf-8')
-            return raw
-        except UnicodeDecodeError:
-            pass
-
-        try:
-            return raw.decode('cp1253').encode('utf-8')
-        except UnicodeDecodeError:
-            return raw

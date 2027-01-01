@@ -212,6 +212,17 @@ def test_youtube_is_our_own_build():
         assert "plugin.video.youtube" in parse_index(f.read())
 
 
+def test_greek_subs_is_our_own_build():
+    """Bugatsinho's 2.0.14 downloads YIFY subtitles from an address that no longer gives them; ours uses the new one."""
+    cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
+    hub = os.path.join(REPO, "hub")
+    assert [d.name for d in hub_dirs(cfg) if "service.subtitles.greeksubs" in (read_index(hub, d.name) or {})] == []
+    with open(os.path.join(REPO, "matrix", "zips", "addons.xml"), "rb") as f:
+        assert "service.subtitles.greeksubs" in parse_index(f.read())
+    with open(os.path.join(REPO, "matrix", "service.subtitles.greeksubs", "resources", "lib", "yifi.py"), encoding="utf-8") as f:
+        assert "url = 'https://yifysubtitles.org/' + url" not in f.read()
+
+
 def test_generated_hub_indexes_list_no_never_id_and_only_picked_repository_addons():
     cfg = load_config(os.path.join(REPO, "hub", "sources.json"))
     source_of = {d.name: d.source for d in hub_dirs(cfg)}

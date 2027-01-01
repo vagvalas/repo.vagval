@@ -137,7 +137,7 @@
     },
     {
       "name": "bugatsinho", "kind": "feed",
-      "pick": ["service.subtitles.greeksubs", "plugin.video.cartoonsgr",
+      "pick": ["plugin.video.cartoonsgr",
                "plugin.video.skylinecctv"],
       "dirs": [
         {"name": "main",

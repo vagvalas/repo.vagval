@@ -16,8 +16,9 @@ import sys
 import json
 import traceback
 
-from resources.lib.utils.files import fetch, unpack
-from resources.lib.utils.tools import Cancelled, cache_method, cache_duration, randomagent
+from resources.lib.utils.files import fetch, steady, unpack
+from resources.lib.utils.match import episodes
+from resources.lib.utils.tools import Cancelled, cache_duration, cache_method, failed, randomagent
 from tulip import cleantitle
 from tulip import kodi as control
 from netclient import Net
@@ -83,11 +84,11 @@ class Yifi:
 
             match = re.findall(r'^(?P<title>.+)[\s+\(|\s+](?P<year>\d{4})', query)
 
-            if len(match) == 0:
+            if episodes(query) or not (match or imdb.startswith('tt')):
                 log_debug('Yifi offers subtitles for movies only')
                 return self.list
 
-            title, year = match[0][0].strip(), match[0][1]
+            title, year = (match[0][0].strip(), match[0][1]) if match else ('', '')
             timeout = int(control.setting('timeout'))
 
             if not imdb.startswith('tt'):
@@ -150,36 +151,20 @@ class Yifi:
 
             traceback.print_tb(tb)
 
-            log_debug('Yifi failed at get function, reason: ' + str(e))
+            failed('yifi', e)
 
             return
 
         for name, href in urls:
 
-            try:
-
-                subpage = self._text(Net(user_agent=randomagent(), timeout=timeout).http_GET(
-                    self._absolute(self.detail_link, href)
-                ).nodecode(True).content.decode('utf-8', errors='replace'))
-                dl = parseDOM(
-                    subpage, 'a', ret='href', attrs={'class': 'btn-icon download-subtitle'}
-                )[0]
-                # file endpoint is Cloudflare-gated on .org, served plain on .ch
-                dl = self._absolute(self.base_link, replaceHTMLCodes(dl))
-
-                self.list.append(
-                    {
-                        'name': name, 'url': dl,
-                        'source': 'yifi_tr' if language != 'greek' else 'yifi',
-                        'rating': 5, 'title': name, 'downloads': '0'
-                    }
-                )
-
-            except Exception as e:
-
-                log_debug('Yifi failed at self.list formation function, reason: ' + str(e))
-
-                continue
+            # The page behind each row is opened only when the user picks it
+            self.list.append(
+                {
+                    'name': name, 'url': self._absolute(self.base_link, href),
+                    'source': 'yifi_tr' if language != 'greek' else 'yifi',
+                    'rating': 5, 'title': name, 'downloads': '0'
+                }
+            )
 
         return self.list
 
@@ -189,13 +174,25 @@ class Yifi:
 
             timeout = int(control.setting('timeout'))
 
+            page = url
+
+            if '/subtitles/' in url:
+
+                shown = self._text(steady(lambda: Net(user_agent=randomagent(), timeout=timeout).http_GET(
+                    url
+                ).nodecode(True).content))
+                url = parseDOM(shown, 'a', ret='href', attrs={'class': 'btn-icon download-subtitle'})[0]
+                # file endpoint is Cloudflare-gated on .org, served plain on .ch
+                url = self._absolute(self.base_link, url)
+
+            else:
+
+                # a result saved by an older version
+                page = re.sub(r'\.zip$', '', url.replace('/subtitle/', '/subtitles/'))
+
             req = Request(url)
             req.add_header('User-Agent', randomagent())
-
-            referer = url.replace('/subtitle/', '/subtitles/')
-            if referer.endswith('.zip'):
-                referer = referer[:-4]
-            req.add_header('Referer', referer)
+            req.add_header('Referer', page)
 
             data = fetch(lambda: urlopen(req, timeout=timeout).read())
 
@@ -208,8 +205,7 @@ class Yifi:
 
             log_debug('Yifi download cancelled by user')
 
-
-            return
+            raise
 
         except Exception as e:
 

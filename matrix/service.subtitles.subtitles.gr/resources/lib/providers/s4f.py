@@ -17,9 +17,9 @@ import traceback
 from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, build_opener
 
-from resources.lib.utils.files import is_page, unpack
+from resources.lib.utils.files import is_page, steady, unpack
 from resources.lib.utils.tools import (
-    Cancelled, Gated, NeedsPass, cache_method, cache_duration, randomagent
+    Cancelled, Gated, NeedsPass, cache_duration, cache_method, failed, randomagent
 )
 from resources.lib.utils import transport
 from tulip import kodi as control
@@ -175,19 +175,18 @@ class S4f:
                 divs = parseDOM(result, 'div', attrs={'class': 'movie-download'})
                 divs = [i for i in divs if '/subtitles-in-greek' in i]
 
-                urls = [
-                    (
-                        parseDOM(i, 'a', ret='href')[0],
-                        parseDOM(i, 'a', ret='title')[0],
-                        re.findall(r'<b>(\d+)</b>DLs', i, flags=re.I)[0]
-                    )
-                    for i in divs if i
-                ]
+                urls = []
 
-                urls = [
-                    (self._absolute(self.base_link, i[0]), i[1].split('for ', 1)[1], i[2])
-                    for i in urls if i
-                ]
+                for i in divs:
+
+                    try:
+                        count = re.findall(r'<b>(\d+)</b>DLs', i, flags=re.I) or ['0']
+                        urls.append((
+                            self._absolute(self.base_link, parseDOM(i, 'a', ret='href')[0]),
+                            parseDOM(i, 'a', ret='title')[0].split('for ', 1)[-1], count[0]
+                        ))
+                    except IndexError:
+                        continue
 
             else:
 
@@ -222,7 +221,7 @@ class S4f:
 
             traceback.print_tb(tb)
 
-            log_debug('S4f failed at get function, reason: ' + str(e))
+            failed('s4f', e)
 
             return
 
@@ -328,7 +327,7 @@ class S4f:
                 # asked again. Each time needs the new id the page carries.
                 for _i in range(0, 3):
 
-                    page = self._open(opener, url, headers, timeout)
+                    page = steady(lambda: self._open(opener, url, headers, timeout))
                     control.sleep(3000)
 
                     pos = parseDOM(page, 'div', attrs={'class': 'download-btn'})[0]
@@ -337,8 +336,8 @@ class S4f:
                     post_url = self.base_link + '/getSub.php'
                     post = {'id': pos, 'x': '107', 'y': '35'}
 
-                    surl = self._post_url(opener, post_url, post, headers, timeout)
-                    data = self._read(opener, surl, headers, timeout)
+                    surl = steady(lambda: self._post_url(opener, post_url, post, headers, timeout))
+                    data = steady(lambda: self._read(opener, surl, headers, timeout))
 
                     if not is_page(data):
                         break
@@ -354,8 +353,7 @@ class S4f:
 
             log_debug('S4f download cancelled by user')
 
-
-            return
+            raise
 
         except Gated:
 
